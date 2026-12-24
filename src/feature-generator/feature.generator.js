@@ -257,12 +257,22 @@ async function findConflicts(projectRoot, config, files) {
     }
 
     const full = path.join(projectRoot, file.relativePath);
-    if (await pathExists(full)) {
+    if ((await pathExists(full)) && !(await isUntouchedSample(full, file))) {
       conflicts.push(file.relativePath);
     }
   }
 
   return [...new Set(conflicts)];
+}
+
+/**
+ * Whether the file on disk is still the sample page this planned file replaces.
+ *
+ * @param {string} fullPath
+ * @param {{ replacesSample?: string }} file
+ */
+async function isUntouchedSample(fullPath, file) {
+  return Boolean(file.replacesSample) && (await fs.readFile(fullPath, 'utf8')).trim() === file.replacesSample;
 }
 
 /**
@@ -287,7 +297,7 @@ async function writePlannedFile(projectRoot, file, force) {
     return;
   }
 
-  if (await pathExists(fullPath)) {
+  if ((await pathExists(fullPath)) && !(await isUntouchedSample(fullPath, file))) {
     throw new Error(`Refusing to overwrite existing file: ${file.relativePath}`);
   }
 

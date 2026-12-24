@@ -2,10 +2,13 @@ import { describeField, storedMediaImports } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
+/** The page new projects have at /categories. A Category feature takes it over. */
+const SAMPLE_PUBLIC_PAGE = 'export { default } from "@/modules/category/pages/CategoriesPage";';
+
 /**
  * Plan the Next.js App Router files that wrap a React feature module.
  * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
+ * @returns {{ relativePath: string, contents: string, replacesSample?: string }[]}
  */
 export function planNextFeatureFiles(config) {
   const {
@@ -18,7 +21,7 @@ export function planNextFeatureFiles(config) {
   const surface = config.surface ?? { dashboard: true, public: false };
   const src = (name) => frontendSourceName(config, name);
 
-  /** @type {{ relativePath: string, contents: string }[]} */
+  /** @type {{ relativePath: string, contents: string, replacesSample?: string }[]} */
   const files = [];
 
   if (surface.dashboard) {
@@ -62,6 +65,7 @@ export function planNextFeatureFiles(config) {
     files.push({
       relativePath: publicBase(src('page.tsx')),
       contents: renderPublicListPage(config),
+      replacesSample: SAMPLE_PUBLIC_PAGE,
     });
 
     if (ops.getById) {

@@ -160,6 +160,16 @@ function insertBeforeArrayClose(contents, declaration, entry, token) {
     return contents;
   }
 
+  // New projects route "categories" to the sample pages. A Category feature takes
+  // the path over, because Angular only ever uses the first match.
+  const routePath = entry.match(/^ {4}path: "[^"]+",$/m)?.[0];
+  const current = routePath
+    ? (body.match(/^ {2}\{\n[\s\S]*?^ {2}\},\n/gm) ?? []).find((block) => block.includes(`\n${routePath}\n`))
+    : undefined;
+  if (current) {
+    return contents.slice(0, start) + body.replace(current, () => entry) + contents.slice(closeIndex);
+  }
+
   const before = contents.slice(0, closeIndex);
   const after = contents.slice(closeIndex);
   const separator = before.endsWith('\n') ? '' : '\n';

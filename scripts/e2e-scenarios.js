@@ -42,6 +42,8 @@ const PRODUCT = [
 ];
 
 const FEATURES = [CATEGORY, TAG, PRODUCT];
+/** New projects already have sample pages at /categories. */
+const PUBLIC_FEATURES = [[...CATEGORY, '--surface', 'both'], TAG, PRODUCT];
 const ALL_MODULES = ['permissions', 'users', 'notifications', 'audit'];
 
 /**
@@ -141,20 +143,20 @@ export const SCENARIOS = [
   { id: 'razor-ef-services-cookies', group: 'backend', args: backend({ 'backend-type': 'razor-pages', architecture: 'services', auth: 'cookies', db: 'sqlserver' }), modules: ['permissions'], features: FEATURES, migration: true },
 
   // React
-  { id: 'vite-zustand-ts', group: 'react', args: [...react({ ui: 'shadcn' }), '--signalr'], modules: [...ALL_MODULES, 'rich-text'], features: FEATURES },
+  { id: 'vite-zustand-ts', group: 'react', args: [...react({ ui: 'shadcn' }), '--signalr'], modules: [...ALL_MODULES, 'rich-text'], features: PUBLIC_FEATURES },
   { id: 'vite-redux-ts', group: 'react', args: react({ state: 'redux', architecture: 'services' }), modules: [...ALL_MODULES, 'rich-text'], features: FEATURES },
   { id: 'vite-none-ts', group: 'react', args: react({ state: 'none', styling: 'bootstrap', http: 'fetch', auth: 'cookies' }), modules: ALL_MODULES, features: FEATURES },
   { id: 'vite-zustand-js', group: 'react', args: react({ language: 'javascript' }), modules: ALL_MODULES, features: FEATURES },
-  { id: 'vite-redux-js', group: 'react', args: react({ language: 'javascript', state: 'redux', forms: 'none', 'backend-type': 'minimal-api' }), modules: ALL_MODULES, features: FEATURES },
+  { id: 'vite-redux-js', group: 'react', args: react({ language: 'javascript', state: 'redux', forms: 'none', 'backend-type': 'minimal-api' }), modules: ALL_MODULES, features: PUBLIC_FEATURES },
   { id: 'vite-dapper', group: 'react', args: [...react({ orm: 'dapper', auth: 'none' }), '--localization'], features: FEATURES },
-  { id: 'next-redux-ts', group: 'react', args: react({ 'frontend-tooling': 'next', state: 'redux', ui: 'shadcn' }), modules: [...ALL_MODULES, 'rich-text'], features: FEATURES },
+  { id: 'next-redux-ts', group: 'react', args: react({ 'frontend-tooling': 'next', state: 'redux', ui: 'shadcn' }), modules: [...ALL_MODULES, 'rich-text'], features: PUBLIC_FEATURES },
   { id: 'next-zustand-ts', group: 'react', args: react({ 'frontend-tooling': 'next', forms: 'none' }), modules: ALL_MODULES, features: FEATURES },
   { id: 'next-none-ts', group: 'react', args: react({ 'frontend-tooling': 'next', state: 'none', http: 'fetch', auth: 'none' }), features: FEATURES },
-  { id: 'next-redux-js', group: 'react', args: react({ 'frontend-tooling': 'next', language: 'javascript', state: 'redux' }), modules: ALL_MODULES, features: FEATURES },
+  { id: 'next-redux-js', group: 'react', args: react({ 'frontend-tooling': 'next', language: 'javascript', state: 'redux' }), modules: ALL_MODULES, features: PUBLIC_FEATURES },
   { id: 'vite-frontend-only', group: 'react', args: [...flags({ type: 'frontend', frontend: 'react', 'frontend-tooling': 'vite', language: 'typescript', styling: 'tailwind', state: 'zustand', http: 'axios', forms: 'rhf-zod', ui: 'none' }), '--rich-text'], features: FEATURES },
 
   // Angular
-  { id: 'angular-ngrx', group: 'angular', args: [...angular({}), '--signalr'], modules: ALL_MODULES, features: FEATURES },
+  { id: 'angular-ngrx', group: 'angular', args: [...angular({}), '--signalr'], modules: ALL_MODULES, features: PUBLIC_FEATURES },
   { id: 'angular-none', group: 'angular', args: angular({ state: 'none', auth: 'none', styling: 'bootstrap' }), features: FEATURES },
 ];
 

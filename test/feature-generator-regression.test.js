@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
@@ -245,4 +250,102 @@ test('hasBackend is false when backend.enabled is false', () => {
   const config = frontendConfig();
   assert.equal(config.backend.enabled, false);
   assert.equal(config.authentication, 'none');
+});
+
+const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'templates', 'frontend');
+
+/** Plans a Category feature for a project that still has the sample Category pages. */
+async function categoryRoutes(frontend, template) {
+  const base = frontendConfig(frontend, 'both');
+  const config = buildFeatureConfig({
+    singularName: 'Category',
+    pluralName: 'Categories',
+    fields: [{ name: 'Name', type: 'string' }],
+    surface: 'both',
+    manifest: {
+      projectName: 'TestApp',
+      backend: { enabled: false, authentication: 'none' },
+      frontend: base.frontend,
+      paths: { backend: null, frontend: 'Frontend' },
+    },
+    projectRoot: '/test',
+    projectName: 'TestApp',
+    frontendStrategy: { library: base.frontend.library, framework: base.frontend.framework },
+    mode: 'frontend',
+  });
+  const { registryUpdates } = await planFrontendFeature(config);
+  const entry = registryUpdates.find((update) => update.relativePath.includes('generated-routes'));
+  const sample = fs.readFileSync(path.join(TEMPLATES, ...template), 'utf8').replaceAll('\r\n', '\n');
+  const routes = entry.update(sample);
+  assert.equal(entry.update(routes), routes, 'the update is idempotent');
+  return routes;
+}
+
+test('A Category feature takes over the sample route in Vite without duplicate imports', async () => {
+  const routes = await categoryRoutes(
+    { framework: 'vite' },
+    ['react', 'vite', 'src', 'app', 'router', 'generated-routes.tsx'],
+  );
+  const names = [...routes.matchAll(/^import (\w+) from/gm)].map((match) => match[1]);
+  assert.equal(new Set(names).size, names.length, `duplicate import in\n${routes}`);
+  assert.equal(routes.match(/path: "\/categories"/g).length, 1);
+  assert.match(routes, /path: "\/categories", element: <CategoriesPublicPage \/>/);
+  assert.match(routes, /path: "\/dashboard\/categories", element: <FeatureCategoriesPage \/>/);
+  assert.match(routes, /path: "\/dashboard\/category", element: <CategoriesPage \/>/);
+});
+
+test('A Category feature takes over the sample route in Angular', async () => {
+  const routes = await categoryRoutes(
+    { library: 'angular', framework: null, state: 'ngrx' },
+    ['angular', 'src', 'app', 'router', 'generated-routes.ts'],
+  );
+  const [website, dashboard] = routes.split('export const generatedDashboardRoutes');
+  assert.equal(website.match(/path: "categories"/g).length, 1);
+  assert.match(website, /categoryPublicRoutes/);
+  assert.match(dashboard, /path: "category",/);
+  assert.match(dashboard, /path: "categories",/);
+});
+
+test('A Category feature replaces the untouched sample page in Next.js, but not an edited one', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flatron-sample-'));
+  const cli = path.join(TEMPLATES, '..', '..', '..', 'bin', 'flatron.js');
+  const page = path.join(root, 'Frontend', 'src', 'app', '(website)', 'categories', 'page.tsx');
+  const sample = fs.readFileSync(
+    path.join(TEMPLATES, 'react', 'next', 'src', 'app', '(website)', 'categories', 'page.tsx'),
+    'utf8',
+  );
+  const create = () =>
+    spawnSync(
+      process.execPath,
+      [cli, 'create', 'feature', 'Category', '--plural', 'Categories', '--field', 'Name:string:required', '--surface', 'both', '--yes'],
+      { cwd: root, encoding: 'utf8' },
+    );
+  try {
+    fs.mkdirSync(path.dirname(page), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, '.fullstack-app.json'),
+      JSON.stringify({
+        projectName: 'TestApp',
+        mode: 'frontend-only',
+        backend: { enabled: false },
+        frontend: frontendConfig().frontend,
+        paths: { backend: null, frontend: 'Frontend' },
+        modules: {},
+        features: {},
+      }),
+    );
+
+    fs.writeFileSync(page, `${sample}// edited\n`);
+    const refused = create();
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stdout + refused.stderr, /conflicts with/);
+    assert.match(fs.readFileSync(page, 'utf8'), /\/\/ edited/);
+
+    fs.writeFileSync(page, sample);
+    const created = create();
+    assert.equal(created.status, 0, created.stdout + created.stderr);
+    assert.doesNotMatch(fs.readFileSync(page, 'utf8'), /modules\/category\//);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

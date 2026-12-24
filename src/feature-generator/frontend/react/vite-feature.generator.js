@@ -33,54 +33,25 @@ export function buildViteRouteRegistryUpdate(config, existingContents) {
       ? existingContents
       : defaultRegistry();
 
+  const pages = `@/modules/${kebabPlural}/pages`;
+  /** @type {(array: string, path: string, component: string) => void} */
+  const addPage = (array, routePath, component) => {
+    content = registerPage(content, array, { component, from: `${pages}/${component}`, path: routePath });
+  };
+
   if (surface.dashboard) {
-    content = ensureImport(
-      content,
-      `import ${Plural}Page from "@/modules/${kebabPlural}/pages/${Plural}Page";`,
-    );
+    const base = `/dashboard/${kebabPlural}`;
+    addPage('generatedDashboardRoutes', base, `${Plural}Page`);
     if (ops.create) {
-      content = ensureImport(
-        content,
-        `import Create${Singular}Page from "@/modules/${kebabPlural}/pages/Create${Singular}Page";`,
-      );
+      addPage('generatedDashboardRoutes', `${base}/create`, `Create${Singular}Page`);
     }
     if (ops.update) {
-      content = ensureImport(
-        content,
-        `import Edit${Singular}Page from "@/modules/${kebabPlural}/pages/Edit${Singular}Page";`,
-      );
-    }
-    content = ensureRouteInArray(
-      content,
-      'generatedDashboardRoutes',
-      `  { path: "/dashboard/${kebabPlural}", element: <${Plural}Page /> },`,
-    );
-    if (ops.create) {
-      content = ensureRouteInArray(
-        content,
-        'generatedDashboardRoutes',
-        `  { path: "/dashboard/${kebabPlural}/create", element: <Create${Singular}Page /> },`,
-      );
-    }
-    if (ops.update) {
-      content = ensureRouteInArray(
-        content,
-        'generatedDashboardRoutes',
-        `  { path: "/dashboard/${kebabPlural}/:id/edit", element: <Edit${Singular}Page /> },`,
-      );
+      addPage('generatedDashboardRoutes', `${base}/:id/edit`, `Edit${Singular}Page`);
     }
   }
 
   if (surface.public) {
-    content = ensureImport(
-      content,
-      `import ${Plural}PublicPage from "@/modules/${kebabPlural}/pages/${Plural}PublicPage";`,
-    );
-    content = ensureRouteInArray(
-      content,
-      'generatedWebsiteRoutes',
-      `  { path: "/${kebabPlural}", element: <${Plural}PublicPage /> },`,
-    );
+    addPage('generatedWebsiteRoutes', `/${kebabPlural}`, `${Plural}PublicPage`);
   }
 
   return content;
@@ -92,15 +63,35 @@ export function buildViteRouteRegistryUpdate(config, existingContents) {
  * @param {{ component: string, from: string, path: string }} page
  * @returns {(existing: string) => string}
  */
-export function viteDashboardRouteUpdate({ component, from, path }) {
-  return (existing) => {
-    const content = existing?.trim() ? existing : defaultRegistry();
-    return ensureRouteInArray(
-      ensureImport(content, `import ${component} from "${from}";`),
-      'generatedDashboardRoutes',
-      `  { path: "${path}", element: <${component} /> },`,
-    );
-  };
+export function viteDashboardRouteUpdate(page) {
+  return (existing) =>
+    registerPage(existing?.trim() ? existing : defaultRegistry(), 'generatedDashboardRoutes', page);
+}
+
+/**
+ * Import a page and route to it. A route that already uses the path is replaced:
+ * new projects route "/categories" to the sample page, and a Category feature
+ * has to take it over.
+ *
+ * @param {string} content
+ * @param {string} arrayName
+ * @param {{ component: string, from: string, path: string }} page
+ */
+function registerPage(content, arrayName, { component, from, path }) {
+  const imported = content.match(new RegExp(`^import (\\w+) from "${from}";`, 'm'));
+  let name = imported?.[1] ?? component;
+  if (!imported) {
+    // The sample module and a feature can both have a "CategoriesPage".
+    while (new RegExp(`^import ${name} from `, 'm').test(content)) {
+      name = `Feature${name}`;
+    }
+  }
+  return ensureRouteInArray(
+    ensureImport(content, `import ${name} from "${from}";`),
+    arrayName,
+    path,
+    `  { path: "${path}", element: <${name} /> },`,
+  );
 }
 
 /**
@@ -145,9 +136,10 @@ function ensureImport(content, importLine) {
 /**
  * @param {string} content
  * @param {string} arrayName
+ * @param {string} routePath
  * @param {string} entryLine
  */
-function ensureRouteInArray(content, arrayName, entryLine) {
+function ensureRouteInArray(content, arrayName, routePath, entryLine) {
   if (content.includes(entryLine.trim())) {
     return content;
   }
@@ -168,7 +160,13 @@ function ensureRouteInArray(content, arrayName, entryLine) {
     `(export const ${arrayName}(?:: RouteObject\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
   );
   return content.replace(filledPattern, (match, open, inner, close) => {
-    const body = inner.replace(/\s+$/, '');
-    return `${open}${body}\n${entryLine}${close}`;
+    const lines = inner.replace(/\s+$/, '').split('\n');
+    const current = lines.findIndex((line) => line.trim().startsWith(`{ path: "${routePath}", `));
+    if (current === -1) {
+      lines.push(entryLine);
+    } else {
+      lines[current] = entryLine;
+    }
+    return `${open}${lines.join('\n')}${close}`;
   });
 }
