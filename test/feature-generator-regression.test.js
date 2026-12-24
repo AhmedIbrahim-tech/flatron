@@ -226,7 +226,7 @@ test('Fetch api client supports generics, FormData, and interceptors', () => {
   assert.match(source, /send<T>/);
   assert.match(source, /interceptors/);
   assert.match(source, /headers\.set/);
-  assert.match(source, /headers\["Content-Type"\] = "application\/json"/);
+  assert.match(source, /headers\.set\("Content-Type", "application\/json"\)/);
 });
 
 test('AutoMapper mapping generates a profile instead of a manual ToDto class', () => {
