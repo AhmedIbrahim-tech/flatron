@@ -415,6 +415,12 @@ async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy
   if (protectedFiles.length > 0) {
     logger.info(`Existing endpoints now require sign-in:\n${protectedFiles.map((file) => `  - ${file}`).join('\n')}`);
   }
+  const publicFeatures = Object.values(manifest?.features ?? {}).filter((feature) => feature.publicRead);
+  if (publicFeatures.length > 0) {
+    logger.info(
+      `Visitors can still read these public features: ${publicFeatures.map((feature) => feature.plural).join(', ')}. Changing their data requires sign-in.`,
+    );
+  }
   await mergeAuthAppsettings(projectRoot, frontendStrategy, manifest);
   await ensureAuthPackages(projectRoot, manifest);
   await ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest);

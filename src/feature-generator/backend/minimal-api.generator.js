@@ -223,7 +223,7 @@ function renderEndpoint(config, endpoint) {
     'using Microsoft.AspNetCore.Http;',
     'using Microsoft.AspNetCore.Routing;',
     `using ${ns}.API.Contracts;`,
-    ...endpointAuthorizationUsings(config),
+    ...endpointAuthorizationUsings(config, endpoint.route),
     ...(isServices
       ? [`using ${ns}.Application.Modules.${pluralName}.Interfaces;`]
       : ['using MediatR;']),
@@ -249,7 +249,7 @@ public static class ${endpoint.name}Endpoint
             return result.IsSuccess
                 ? ${endpoint.result}
                 : EndpointResults.Problem(result.Error);
-        })${endpointAuthorization(config, endpoint.action)}
+        })${endpointAuthorization(config, endpoint.action, endpoint.route)}
         .WithName("${endpoint.endpointName ?? endpoint.name}")
         .WithTags("${pluralName}");
     }

@@ -1,5 +1,6 @@
 import { groupFields } from '../fields/field-types.js';
 import { acceptedExtensions } from './file-policy.js';
+import { allowsPublicRead } from '../feature-profile.js';
 import { fieldLabel } from './web-forms.js';
 
 /**
@@ -16,6 +17,20 @@ const LONG_TEXT_LENGTH = 500;
 const richText = (expression) => `<div style="white-space: pre-wrap">${expression}</div>`;
 
 /**
+ * Visitors can open the page of a public feature but cannot use its management links.
+ * @param {object} config
+ * @param {string} markup
+ * @param {string} indent
+ */
+function forSignedInUsers(config, markup, indent) {
+  if (!markup || !allowsPublicRead(config)) {
+    return markup;
+  }
+  const body = markup.replace(/^(?=.)/gm, '    ');
+  return `${indent}@if (User.Identity?.IsAuthenticated == true)\n${indent}{\n${body}${indent}}\n`;
+}
+
+/**
  * @param {object} config
  * @param {ViewTarget} target
  * @param {string} model - expression of the PaginationResult
@@ -29,11 +44,16 @@ export function renderIndexBody(config, target, model, searchTerm) {
     ...[...groups.scalar.filter((field) => !field.richText), ...groups.enums].map((field) => [field.name, `item.${field.name}`]),
     ...groups.toOne.map((field) => [field.name, `item.${field.displayName}`]),
   ];
-  const links = [
-    'Details',
-    ...(ops.update ? ['Edit'] : []),
-    ...(ops.delete ? ['Delete'] : []),
-  ];
+  const rowLink = (action) => `<a ${target.link(action, 'item.Id')}>${action}</a>`;
+  const manageLinks = [...(ops.update ? ['Edit'] : []), ...(ops.delete ? ['Delete'] : [])];
+  const rowLinks =
+    allowsPublicRead(config) && manageLinks.length > 0
+      ? `                    ${rowLink('Details')}
+                    @if (User.Identity?.IsAuthenticated == true)
+                    {
+                        <text>| ${manageLinks.map(rowLink).join(' | ')}</text>
+                    }`
+      : ['Details', ...manageLinks].map((action) => `                    ${rowLink(action)}`).join(' |\n');
   const searchable = groups.scalar.some((field) => field.type === 'string' && field.searchable);
   const pageLink = (offset, label) =>
     `<a ${target.link('Index')} asp-route-pageNumber="@(${model}.CurrentPage ${offset})" asp-route-searchTerm="@${searchTerm}" class="btn btn-outline-secondary">${label}</a>`;
@@ -44,10 +64,10 @@ export function renderIndexBody(config, target, model, searchTerm) {
 
 <h1>${fieldLabel(pluralName)}</h1>
 ${ops.create ? `
-<p>
+${forSignedInUsers(config, `<p>
     <a ${target.link('Create')} class="btn btn-primary">Create New</a>
 </p>
-` : ''}${searchable ? `
+`, '')}` : ''}${searchable ? `
 <form method="get" class="row g-2 mb-3">
     <div class="col-auto">
         <input type="search" name="searchTerm" value="@${searchTerm}" class="form-control" placeholder="Search" aria-label="Search" />
@@ -70,7 +90,7 @@ ${columns.map(([name]) => `            <th>${fieldLabel(name)}</th>`).join('\n')
             <tr>
 ${columns.map(([, value]) => `                <td>@${value}</td>`).join('\n')}
                 <td>
-${links.map((action) => `                    <a ${target.link(action, 'item.Id')}>${action}</a>`).join(' |\n')}
+${rowLinks}
                 </td>
             </tr>
         }
@@ -300,7 +320,7 @@ export function renderDetailsBody(config, target, item) {
 ${definitionList(config, item)}
 </div>
 <div>
-${config.operations.update ? `    <a ${target.link('Edit', `${item}.Id`)} class="btn btn-primary">Edit</a>\n` : ''}    <a ${target.link('Index')} class="btn btn-secondary ms-2">Back to List</a>
+${forSignedInUsers(config, config.operations.update ? `    <a ${target.link('Edit', `${item}.Id`)} class="btn btn-primary">Edit</a>\n` : '', '    ')}    <a ${target.link('Index')} class="btn btn-secondary ms-2">Back to List</a>
 </div>
 `;
 }

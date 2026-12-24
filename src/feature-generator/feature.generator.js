@@ -137,10 +137,17 @@ async function writeFeature(context) {
   }
 
   logger.success(`Feature ${config.feature.singularName} generated.`);
-  if (config.surface.public && config.generation.backend && hasAuthentication(manifest)) {
-    logger.warn(
-      `The API still requires sign-in, so visitors cannot load the public ${config.feature.pluralName} pages. To make this data public, add [AllowAnonymous] (or .AllowAnonymous()) to its Search and ById endpoints.`,
-    );
+  if (config.surface.public && hasAuthentication(manifest)) {
+    const { pluralName } = config.feature;
+    if (config.generation.backend) {
+      logger.warn(
+        `${pluralName} is public: visitors can read all its fields, files, and related names without signing in. Creating, updating, deleting, and restoring still require sign-in. Keep private data in a separate dashboard feature.`,
+      );
+    } else if (hasBackendCode(manifest) && !manifest.features[config.feature.camelPluralName].publicRead) {
+      logger.warn(
+        `Only frontend code was generated. Visitors cannot load the public ${pluralName} pages until the API allows it: generate the backend with --surface public too.`,
+      );
+    }
   }
   if (config.migration && !usesEfMigrations) {
     logger.info(
@@ -341,12 +348,16 @@ async function updateFeatureMetadata(projectRoot, manifest, config) {
   if (config.surface.public) surfaces.push('public');
 
   manifest.features = manifest.features ?? {};
+  // A feature can be generated one side at a time.
+  const previous = manifest.features[key];
+  const publicRead = config.generation.backend ? config.surface.public : previous?.publicRead === true;
   manifest.features[key] = {
     entity: config.feature.singularName,
     plural: config.feature.pluralName,
-    backend: config.generation.backend,
-    frontend: config.generation.frontend,
+    backend: config.generation.backend || previous?.backend === true,
+    frontend: config.generation.frontend || previous?.frontend === true,
     surface: surfaces,
+    ...(publicRead ? { publicRead } : {}),
     generatedWith: FEATURE_GENERATOR_VERSION,
     fields: config.fields.map(serializeFieldMetadata),
   };
@@ -412,6 +423,13 @@ async function maybeWriteLocalization(projectRoot, config) {
  */
 function migrationName(config) {
   return `Add${config.feature.pluralName}Feature`;
+}
+
+/**
+ * @param {object} manifest
+ */
+function hasBackendCode(manifest) {
+  return manifest?.backend?.enabled === true;
 }
 
 /**

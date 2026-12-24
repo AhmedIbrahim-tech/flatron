@@ -11,6 +11,7 @@ import {
   planFileStorageInfrastructure,
   planFileStorageRegistry,
 } from './file-storage.generator.js';
+import { planPublicFileAccess } from './public-access.js';
 import { assertBackendFeatureSupported } from './feature-support.js';
 import { preserveBom } from './source-text.js';
 import { planWebFormFiles, planWebFormRegistryUpdates } from './web-forms.js';
@@ -110,6 +111,7 @@ export function planBackendRegistryUpdates(config, context = {}) {
   if (hasMediaField(config.fields)) {
     updates.push(...planFileFeatureUpdates(config));
   }
+  updates.push(...planPublicFileAccess(config));
 
   return updates.map((entry) => ({ ...entry, update: preserveBom(entry.update) }));
 }

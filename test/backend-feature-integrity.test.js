@@ -10,6 +10,7 @@ import {
   planBackendRegistryUpdates,
 } from '../src/feature-generator/backend/backend-feature.generator.js';
 import { requireAuthorizationInSource, requireAuthorizationOnGeneratedEndpoints } from '../src/feature-generator/backend/authorization.js';
+import { allowPublicFilesInSource, planPublicFileAccess } from '../src/feature-generator/backend/public-access.js';
 import { extendFileUploadPolicy, renderFileUploadPolicy } from '../src/feature-generator/backend/file-policy.js';
 import { preserveBom } from '../src/feature-generator/backend/source-text.js';
 import {
@@ -313,6 +314,163 @@ test('Endpoints generated without authentication are closed when it is added', a
 
   const open = '[AllowAnonymous]\npublic sealed class AController : ControllerBase\n{\n}\n';
   assert.equal(requireAuthorizationInSource(open), open);
+});
+
+/** Generated actions with their authorization, e.g. `{ Search: 'anonymous', Create: 'protected' }`. */
+function actionAccess(files, presentation) {
+  const text = (suffix) => files.find((file) => file.relativePath.replaceAll('\\', '/').endsWith(suffix))?.contents;
+  if (presentation === 'minimal-api') {
+    return Object.fromEntries(
+      files
+        .filter((file) => /Products[\\/]\w+Endpoint\.cs$/.test(file.relativePath))
+        .map((file) => [
+          /Router\.Products\.(\w+)/.exec(file.contents)[1],
+          file.contents.includes('.AllowAnonymous()')
+            ? 'anonymous'
+            : file.contents.includes('.RequireAuthorization(') ? 'protected' : 'open',
+        ]),
+    );
+  }
+  if (presentation === 'razor-pages') {
+    return Object.fromEntries(
+      ['Index', 'Details', 'Create', 'Edit', 'Delete'].map((page) => [
+        page,
+        text(`Products/${page}.cshtml.cs`).includes('[AllowAnonymous]') ? 'anonymous' : 'protected',
+      ]),
+    );
+  }
+  const controller = text('ProductsController.cs');
+  assert.match(controller, /^\[Authorize\]/m);
+  return Object.fromEntries(
+    [...controller.matchAll(/((?:^ {4}\[.*\]\r?\n)*) {4}public (?:async Task<IActionResult>|IActionResult) (\w+)\(/gm)].map(
+      ([, attributes, name]) => [name, attributes.includes('[AllowAnonymous]') ? 'anonymous' : 'protected'],
+    ),
+  );
+}
+
+const anonymousActions = (access) => Object.keys(access).filter((name) => access[name] !== 'protected').sort();
+
+test('Visitors can only read a public feature of a project with authentication', () => {
+  const reads = {
+    controllers: ['GetById', 'Search'],
+    'minimal-api': ['ById', 'Search'],
+    mvc: ['Details', 'Index'],
+    'razor-pages': ['Details', 'Index'],
+  };
+  for (const [presentation, expected] of Object.entries(reads)) {
+    for (const architecture of ['cqrs-mediatr', 'services']) {
+      for (const permissions of [true, false]) {
+        for (const surface of ['dashboard', 'public', 'both']) {
+          const config = makeConfig({ presentation, architecture, permissions, surface, authentication: 'identity' });
+          const access = actionAccess(planBackendFeature(config), presentation);
+          const label = `${presentation} ${architecture} ${surface} ${permissions}`;
+          assert.ok(Object.keys(access).length > expected.length, label);
+          assert.deepEqual(anonymousActions(access), surface === 'dashboard' ? [] : expected, label);
+        }
+      }
+    }
+  }
+});
+
+test('Files stay protected unless a public feature shows them', () => {
+  const projectFeatures = {
+    Secret: { entity: 'Secret', plural: 'Secrets', surface: ['public'], fields: [{ name: 'Scan', kind: 'file', multiple: false }] },
+    Album: { entity: 'Album', plural: 'Albums', publicRead: true, fields: [{ name: 'Art', kind: 'image', multiple: false }] },
+  };
+  for (const presentation of ['controllers', 'minimal-api', 'mvc', 'razor-pages']) {
+    const apply = (options) => {
+      const config = makeConfig({ presentation, authentication: 'identity', ...options });
+      config.projectFeatures = { ...PROJECT_FEATURES, ...projectFeatures };
+      if (options.surface === 'dashboard') delete config.projectFeatures.Album;
+      const files = planBackendFeature(config);
+      const contents = new Map(files.map((file) => [file.relativePath, file.contents]));
+      const registrations = 'public static class InfrastructureServiceExtensions\n{\n    public static IServiceCollection RegisterFeatureInfrastructure(this IServiceCollection services)\n    {\n        return services;\n    }\n}\n';
+      for (const { relativePath, update } of planPublicFileAccess(config)) {
+        const missing = relativePath.endsWith('InfrastructureServiceExtensions.cs') ? registrations : '';
+        contents.set(relativePath, update(contents.get(relativePath) ?? missing));
+      }
+      const named = (suffix) =>
+        [...contents].find(([file]) => file.replaceAll('\\', '/').endsWith(suffix))?.[1];
+      return { named, endpoint: named('FilesController.cs') ?? named('FilesEndpoints.cs') ?? named('Files/Download.cshtml.cs') };
+    };
+
+    const open = apply({ surface: 'both' });
+    const access = open.named('Services/PublicFileAccess.cs');
+    assert.match(access, /Set<Product>\(\)[\s\S]*entity\.CoverId == fileId[\s\S]*entity\.Photos\.Any\(file => file\.Id == fileId\)/);
+    assert.match(access, /Set<Album>\(\)/);
+    assert.doesNotMatch(access, /Secret/, 'a feature whose API is protected does not share files');
+    assert.match(open.named('InfrastructureServiceExtensions.cs'), /AddScoped<IPublicFileAccess, PublicFileAccess>/);
+    assert.match(open.endpoint, /\[AllowAnonymous\]\s+\[FileReadAccess\]|\.AllowPublicFiles\(\)/);
+    assert.equal(open.endpoint.match(/FileReadAccess\]|AllowPublicFiles/g).length, 1);
+    assert.equal(allowPublicFilesInSource(open.endpoint), open.endpoint, 'idempotent');
+    if (presentation === 'minimal-api') {
+      assert.match(open.endpoint, /RequireAuthorization\(\)\s+\.WithTags\("Files"\)\s+\.WithName\("UploadFile"\)/);
+    } else if (presentation === 'controllers') {
+      assert.match(open.endpoint, /\n\[Authorize\]\n/);
+    }
+
+    const closed = apply({ surface: 'dashboard' });
+    assert.equal(closed.named('PublicFileAccess.cs'), undefined);
+    assert.doesNotMatch(closed.endpoint, /AllowAnonymous|AllowPublicFiles/);
+  }
+});
+
+test('Adding authentication keeps public features readable and closes everything else', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'flatron-public-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  await Promise.all(['controllers', 'minimal-api', 'mvc', 'razor-pages'].map(async (presentation) => {
+    const projectRoot = path.join(root, presentation);
+    const planned = planBackendFeature(makeConfig({ presentation, surface: 'both' }));
+    for (const file of planned) {
+      const target = path.join(projectRoot, file.relativePath);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, file.contents);
+    }
+    const manifest = {
+      projectName: 'Acme',
+      paths: { backend: '.' },
+      backend: { presentation },
+      features: {
+        products: {
+          entity: 'Product', plural: 'Products', backend: true, surface: ['dashboard', 'public'],
+          fields: [{ name: 'Cover', kind: 'image', multiple: false }],
+        },
+      },
+    };
+    await requireAuthorizationOnGeneratedEndpoints(projectRoot, manifest);
+    assert.equal(manifest.features.products.publicRead, true);
+
+    const files = await Promise.all(planned.map(async (file) => ({
+      relativePath: file.relativePath,
+      contents: await fs.readFile(path.join(projectRoot, file.relativePath), 'utf8'),
+    })));
+    const access = actionAccess(files, presentation);
+    assert.equal(anonymousActions(access).length, 2, `${presentation}: ${JSON.stringify(access)}`);
+    const endpoint = files.find((file) => /FilesController|FilesEndpoints|Download\.cshtml\.cs/.test(file.relativePath));
+    assert.match(endpoint.contents, /FileReadAccess|AllowPublicFiles/);
+    const list = await fs.readFile(path.join(projectRoot, 'Infrastructure', 'Services', 'PublicFileAccess.cs'), 'utf8');
+    assert.match(list, /entity\.CoverId == fileId/);
+
+    const before = JSON.stringify(files);
+    await requireAuthorizationOnGeneratedEndpoints(projectRoot, manifest);
+    const after = await Promise.all(planned.map(async (file) => ({
+      relativePath: file.relativePath,
+      contents: await fs.readFile(path.join(projectRoot, file.relativePath), 'utf8'),
+    })));
+    assert.equal(JSON.stringify(after), before, 'idempotent');
+  }));
+});
+
+test('Pages of a public feature show management links to signed-in users only', () => {
+  for (const presentation of ['mvc', 'razor-pages']) {
+    const index = (surface) =>
+      planBackendFeature(makeConfig({ presentation, surface, authentication: 'identity' })).find((file) =>
+        /Index\.cshtml$/.test(file.relativePath),
+      ).contents;
+    assert.equal(index('both').match(/User\.Identity\?\.IsAuthenticated == true/g).length, 2);
+    assert.doesNotMatch(index('dashboard'), /IsAuthenticated/);
+  }
 });
 
 test('Shared C# files keep a leading byte order mark at the start', () => {

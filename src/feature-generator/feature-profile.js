@@ -159,6 +159,14 @@ export function usesIdentityAuth(config) {
 }
 
 /**
+ * True when visitors may read this feature although the project has authentication.
+ * @param {object} config
+ */
+export function allowsPublicRead(config) {
+  return usesIdentityAuth(config) && config.surface?.public === true;
+}
+
+/**
  * @param {object} config
  */
 export function isAutoMapper(config) {

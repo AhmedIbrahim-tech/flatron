@@ -3,8 +3,9 @@ import path from 'node:path';
 import { pathExists, writeFile } from '../../utils/filesystem.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import { upsertUsing } from '../../utils/csharp-source.js';
-import { usesIdentityAuth } from '../feature-profile.js';
+import { allowsPublicRead, usesIdentityAuth } from '../feature-profile.js';
 import { isMvc, isRazorPages } from './architecture.js';
+import { planPublicFileAccess } from './public-access.js';
 import { preserveBom } from './source-text.js';
 
 /**
@@ -27,6 +28,15 @@ export function methodPermissionAttribute(config, action) {
 }
 
 /**
+ * Authorization of the list and details actions, which visitors may use when the feature
+ * has a public surface.
+ * @param {object} config
+ */
+export function publicReadAttribute(config) {
+  return allowsPublicRead(config) ? '    [AllowAnonymous]\n' : methodPermissionAttribute(config, 'View');
+}
+
+/**
  * Class-level authorization for a Razor Page, where a page maps to one action.
  * @param {object} config
  * @param {'View' | 'Create' | 'Update' | 'Delete'} action
@@ -34,6 +44,10 @@ export function methodPermissionAttribute(config, action) {
 export function pageAuthorizationAttribute(config, action) {
   if (!usesIdentityAuth(config)) {
     return '';
+  }
+  // The View pages are the list and the details page.
+  if (action === 'View' && allowsPublicRead(config)) {
+    return '[AllowAnonymous]\n';
   }
   return usesPermissionAttributes(config)
     ? `[HasPermission(PermissionConstants.${config.feature.pluralName}${action})]\n`
@@ -44,10 +58,14 @@ export function pageAuthorizationAttribute(config, action) {
  * Endpoint convention call for Minimal APIs, indented for a mapped route.
  * @param {object} config
  * @param {'View' | 'Create' | 'Update' | 'Delete' | 'Restore'} action
+ * @param {string} route
  */
-export function endpointAuthorization(config, action) {
+export function endpointAuthorization(config, action, route) {
   if (!usesIdentityAuth(config)) {
     return '';
+  }
+  if (isPublicRoute(config, route)) {
+    return '\n        .AllowAnonymous()';
   }
   return usesPermissionAttributes(config)
     ? `\n        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.${config.feature.pluralName}${action})`
@@ -56,9 +74,18 @@ export function endpointAuthorization(config, action) {
 
 /**
  * @param {object} config
+ * @param {string} route
  */
-export function endpointAuthorizationUsings(config) {
-  if (!usesPermissionAttributes(config)) {
+function isPublicRoute(config, route) {
+  return allowsPublicRead(config) && ['Search', 'ById'].includes(route);
+}
+
+/**
+ * @param {object} config
+ * @param {string} route
+ */
+export function endpointAuthorizationUsings(config, route) {
+  if (!usesPermissionAttributes(config) || isPublicRoute(config, route)) {
     return [];
   }
   return [
@@ -127,9 +154,30 @@ export function requireAuthorizationInSource(source) {
 }
 
 /**
+ * Keep the list and details of a public feature open after its endpoints were closed.
+ * @param {string} source Output of `requireAuthorizationInSource`
+ * @returns {string}
+ */
+export function allowPublicReadInSource(source) {
+  if (/\.WithTags\(/.test(source)) {
+    return /Router\.\w+\.(?:Search|ById)\b/.test(source)
+      ? source.replaceAll('.RequireAuthorization()', '.AllowAnonymous()')
+      : source;
+  }
+  if (/class (?:Index|Details)Model\b/.test(source)) {
+    return source.replace(/^\[Authorize\](?=\r?\n)/m, '[AllowAnonymous]');
+  }
+  return source.replace(
+    /^([ \t]*)(?=\[Http(?:Post|Get)\(Router\.\w+\.(?:Search|ById)\)\]|public async Task<IActionResult> (?:Index|Details)\()/gm,
+    '$1[AllowAnonymous]\n$1',
+  );
+}
+
+/**
  * Require authentication on every generated feature and file endpoint of a project.
  * The auth module installer calls this when authentication is added to a project that
- * already has features.
+ * already has features. Visitors keep read access to features with a public surface,
+ * which are marked with `publicRead` in the manifest.
  *
  * @param {string} projectRoot
  * @param {object} manifest
@@ -137,13 +185,13 @@ export function requireAuthorizationInSource(source) {
  */
 export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, manifest) {
   const presentation = manifest?.backend?.presentation ?? 'controllers';
-  const plurals = Object.values(manifest?.features ?? {})
-    .filter((feature) => feature?.backend !== false)
-    .map((feature) => feature.plural);
+  const features = Object.values(manifest?.features ?? {}).filter((feature) => feature?.backend !== false);
+  const plurals = features.map((feature) => feature.plural);
   const at = (...segments) => getBackendFilePath(manifest, ...segments);
 
   /** @type {string[]} */
   const candidates = [];
+  const publicFiles = new Set();
   if (presentation === 'minimal-api') {
     for (const plural of [...plurals, 'Files']) {
       candidates.push(...(await csharpFilesIn(projectRoot, at('API', 'Endpoints', plural))));
@@ -159,6 +207,22 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
     }
   }
 
+  for (const feature of features) {
+    if (!feature.surface?.includes?.('public')) {
+      continue;
+    }
+    feature.publicRead = true;
+    const folders = [at('API', 'Endpoints', feature.plural), at('Web', 'Pages', feature.plural)];
+    for (const relative of candidates) {
+      if (
+        folders.includes(path.dirname(relative))
+        || path.basename(relative) === `${feature.plural}Controller.cs`
+      ) {
+        publicFiles.add(relative);
+      }
+    }
+  }
+
   /** @type {string[]} */
   const changed = [];
   for (const relative of candidates) {
@@ -169,8 +233,27 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
     const source = await fs.readFile(absolute, 'utf8');
     const next = preserveBom(requireAuthorizationInSource)(source);
     if (next !== source) {
-      await writeFile(absolute, next);
+      await writeFile(absolute, publicFiles.has(relative) ? preserveBom(allowPublicReadInSource)(next) : next);
       changed.push(relative);
+    }
+  }
+
+  const fileAccess = planPublicFileAccess({
+    manifest,
+    paths: manifest.paths,
+    projectRoot,
+    projectName: manifest.projectName,
+    projectFeatures: manifest.features ?? {},
+    presentation,
+    // The manifest records the new mode only after the module is installed.
+    authentication: 'identity',
+  });
+  for (const { relativePath, update } of fileAccess) {
+    const absolute = path.join(projectRoot, relativePath);
+    const source = (await pathExists(absolute)) ? await fs.readFile(absolute, 'utf8') : '';
+    const next = preserveBom(update)(source);
+    if (next !== source) {
+      await writeFile(absolute, next);
     }
   }
   return changed;

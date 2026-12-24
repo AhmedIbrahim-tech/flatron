@@ -266,7 +266,8 @@ Options:
   --fullstack                Generate backend + frontend (default)
   --backend-only             Generate backend only
   --frontend-only            Generate frontend only
-  --surface <surface>        dashboard | public | both
+  --surface <surface>        dashboard | public | both. With public or both, visitors
+                             can read the data without signing in
   --type <type>              crud | readonly
   --field <definition>       Add a field (can be repeated)
   --add-relationship <def>   Add a relationship field (shorthand)

@@ -3,6 +3,7 @@ import {
   authorizationUsings,
   controllerAuthorizationAttribute,
   methodPermissionAttribute,
+  publicReadAttribute,
 } from './authorization.js';
 import { formHasDependencies, formLimitAttributes, formSteps, webNames } from './web-forms.js';
 import {
@@ -122,7 +123,7 @@ function renderMvcController(config) {
 ${steps.loadOptions('        ', 'model', 'null, ')}        return View(model);`;
 
   const actions = [
-    `${permission('View')}    public async Task<IActionResult> Index(
+    `${publicReadAttribute(config)}    public async Task<IActionResult> Index(
         string? searchTerm,
         int pageNumber = 1,
         CancellationToken cancellationToken = default)
@@ -136,7 +137,7 @@ ${steps.loadOptions('        ', 'model', 'null, ')}        return View(model);`;
         ViewData["SearchTerm"] = searchTerm;
         return View(result.Value);
     }`,
-    `${permission('View')}    public async Task<IActionResult> Details(Guid id, CancellationToken cancellationToken)
+    `${publicReadAttribute(config)}    public async Task<IActionResult> Details(Guid id, CancellationToken cancellationToken)
     {
         var result = await ${names.call('get', 'id')};
         return result.IsSuccess ? View(result.Value) : NotFound();

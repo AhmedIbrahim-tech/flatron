@@ -105,8 +105,8 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
       message: 'Frontend surface:',
       choices: [
         { name: 'Dashboard (Management UI inside dashboard shell)', value: 'dashboard' },
-        { name: 'Public (Public website catalog / landing)', value: 'public' },
-        { name: 'Both (Dashboard management + Public catalog)', value: 'both' },
+        { name: 'Public (Website pages that visitors read without signing in)', value: 'public' },
+        { name: 'Both (Dashboard management + public website pages)', value: 'both' },
       ],
     });
   }

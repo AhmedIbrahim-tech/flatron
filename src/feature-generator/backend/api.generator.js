@@ -5,6 +5,7 @@ import {
   authorizationUsings,
   controllerAuthorizationAttribute,
   methodPermissionAttribute,
+  publicReadAttribute,
 } from './authorization.js';
 import { applicationFeatureName, planRouterUpdate } from './clean-architecture.js';
 
@@ -109,7 +110,7 @@ function renderController(config) {
   const actions = [];
 
   if (ops.list) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpPost(Router.${pluralName}.Search)]
+    actions.push(`${publicReadAttribute(config)}    [HttpPost(Router.${pluralName}.Search)]
     public async Task<IActionResult> Search(
         [FromBody] Search${pluralName}Query query,
         CancellationToken cancellationToken)
@@ -133,7 +134,7 @@ function renderController(config) {
   }
 
   if (ops.getById) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpGet(Router.${pluralName}.ById)]
+    actions.push(`${publicReadAttribute(config)}    [HttpGet(Router.${pluralName}.ById)]
     public async Task<IActionResult> GetById(
         Guid id,
         CancellationToken cancellationToken)
@@ -232,7 +233,7 @@ function renderServiceController(config) {
   const actions = [];
 
   if (ops.list) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpPost(Router.${pluralName}.Search)]
+    actions.push(`${publicReadAttribute(config)}    [HttpPost(Router.${pluralName}.Search)]
     public async Task<IActionResult> Search(
         [FromBody] Search${pluralName}Dto request,
         CancellationToken cancellationToken)
@@ -255,7 +256,7 @@ function renderServiceController(config) {
   }
 
   if (ops.getById) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpGet(Router.${pluralName}.ById)]
+    actions.push(`${publicReadAttribute(config)}    [HttpGet(Router.${pluralName}.ById)]
     public async Task<IActionResult> GetById(
         Guid id,
         CancellationToken cancellationToken)
