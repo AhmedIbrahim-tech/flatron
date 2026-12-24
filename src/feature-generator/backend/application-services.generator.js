@@ -97,7 +97,7 @@ export function planServiceApplicationFiles(config) {
     },
   ];
 
-  if (ops.search) {
+  if (ops.list) {
     files.push(
       {
         relativePath: base('DTOs', `Search${pluralName}Dto.cs`),
@@ -306,7 +306,7 @@ export function renderServiceInterface(config) {
   const ops = config.operations;
   const methods = [];
 
-  if (ops.search) {
+  if (ops.list) {
     methods.push(
       `    Task<Result<PaginationResult<${singularName}Dto>>> SearchAsync(Search${pluralName}Dto request, CancellationToken cancellationToken = default);`,
     );
@@ -346,7 +346,7 @@ export function renderServiceInterface(config) {
     `using ${ns}.Application.Common.Results;`,
     `using ${ns}.Application.Modules.${pluralName}.DTOs;`,
   ];
-  if (ops.search || canBeLookupTarget(config)) {
+  if (ops.list || canBeLookupTarget(config)) {
     usings.push(`using ${ns}.Application.Common.Models;`);
   }
 
@@ -490,7 +490,7 @@ ${predicates});
   /** @type {string[]} */
   const methods = [];
 
-  if (ops.search) {
+  if (ops.list) {
     if (readsWithDapper) {
       methods.push(`    public async Task<Result<PaginationResult<${singularName}Dto>>> SearchAsync(
         Search${pluralName}Dto request,

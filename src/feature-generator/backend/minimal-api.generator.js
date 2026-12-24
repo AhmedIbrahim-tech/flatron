@@ -53,7 +53,7 @@ export function planMinimalApiRegistryUpdates(config) {
 
   /** @type {{ name: string, suffix?: string }[]} */
   const routes = [{ name: 'Root' }];
-  if (ops.search) routes.push({ name: 'Search', suffix: '/Search' });
+  if (ops.list) routes.push({ name: 'Search', suffix: '/Search' });
   if (canBeLookupTarget(config)) routes.push({ name: 'Lookup', suffix: '/Lookup' });
   if (ops.getById) routes.push({ name: 'ById', suffix: '/{id:guid}' });
   if (ops.create) routes.push({ name: 'Create' });
@@ -111,7 +111,7 @@ function describeEndpoints(config) {
   /** @type {EndpointSpec[]} */
   const endpoints = [];
 
-  if (ops.search) {
+  if (ops.list) {
     endpoints.push({
       name: `Get${pluralName}`,
       endpointName: `Search${pluralName}`,

@@ -222,6 +222,13 @@ export function planAuthBackend(config) {
     },
   );
 
+  if (!isWebProject) {
+    files.push({
+      relativePath: api('Middleware', 'TrustedOriginMiddleware.cs'),
+      contents: renderTrustedOriginMiddleware(ctx),
+    });
+  }
+
   // --- Infrastructure/Persistence ----------------------------------------
   if (isJwt) {
     files.push(
@@ -1973,6 +1980,70 @@ public static class AuthApplicationBuilderExtensions
 /* ====================================================================== */
 /* Infrastructure/Persistence renderers                                   */
 /* ====================================================================== */
+
+/** @param {{ ns: string }} ctx */
+function renderTrustedOriginMiddleware({ ns }) {
+  return `using Microsoft.Extensions.Primitives;
+
+namespace ${ns}.API.Middleware;
+
+/// <summary>
+/// Rejects state-changing requests that a browser sends from a site outside
+/// "Cors:AllowedOrigins". CORS only hides the response of such a request: the request
+/// itself would still run with the user's cookies.
+/// </summary>
+public sealed class TrustedOriginMiddleware
+{
+    private readonly RequestDelegate _next;
+    private readonly HashSet<string> _allowedOrigins;
+
+    public TrustedOriginMiddleware(RequestDelegate next, IConfiguration configuration)
+    {
+        _next = next;
+        _allowedOrigins = new HashSet<string>(
+            configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [],
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    public Task InvokeAsync(HttpContext context)
+    {
+        if (IsStateChanging(context.Request) && !IsTrusted(context.Request))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }
+
+        return _next(context);
+    }
+
+    private static bool IsStateChanging(HttpRequest request) =>
+        !HttpMethods.IsGet(request.Method)
+        && !HttpMethods.IsHead(request.Method)
+        && !HttpMethods.IsOptions(request.Method);
+
+    private bool IsTrusted(HttpRequest request)
+    {
+        // Browsers always set Origin on cross-site POST, PUT, PATCH and DELETE requests.
+        // Other clients do not, and they never carry the user's cookies by themselves.
+        var origin = request.Headers.Origin;
+        if (StringValues.IsNullOrEmpty(origin) || _allowedOrigins.Contains(origin.ToString()))
+        {
+            return true;
+        }
+
+        // Set by the browser, not by page scripts. It stays correct behind a reverse proxy.
+        var site = request.Headers["Sec-Fetch-Site"];
+        if (!StringValues.IsNullOrEmpty(site))
+        {
+            return site == "same-origin";
+        }
+
+        return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+            && string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
+    }
+}
+`;
+}
 
 /** @param {{ ns: string }} ctx */
 function renderRefreshTokenEntity({ ns }) {

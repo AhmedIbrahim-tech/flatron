@@ -28,6 +28,7 @@ import { planNotificationsModule } from '../src/module-generator/notifications/n
 import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { readManifest } from '../src/feature-generator/utils/manifest.js';
 import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit.generator.js';
+import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'flatron.js');
@@ -296,6 +297,19 @@ test('audit endpoints get a permission check when authentication is added later'
       assert.equal(contents.match(/PermissionConstants\.AuditView/g).length, 2);
     }
   }
+});
+
+test('--no-search keeps the list endpoint a generated client depends on', () => {
+  const build = (mode) =>
+    buildFeatureConfig({
+      singularName: 'Product',
+      mode,
+      operations: { search: false },
+      fields: [{ name: 'Name', type: 'string' }],
+    }).operations;
+  assert.equal(build('fullstack').list, true);
+  assert.equal(build('fullstack').search, false);
+  assert.equal(build('backend').list, false);
 });
 
 test('the contract exposes every module and option', () => {

@@ -581,6 +581,13 @@ async function patchProgramCs(projectRoot, projectName, manifest) {
       result.changed = true;
     }
   }
+  if (!isWeb && !result.contents.includes('TrustedOriginMiddleware')) {
+    result.contents = result.contents.replace(
+      /^([ \t]*)app\.UseAuthentication\(\);/m,
+      `$1app.UseMiddleware<${projectName}.API.Middleware.TrustedOriginMiddleware>();\n$&`,
+    );
+    result.changed = true;
+  }
   if (result.changed) {
     await writeFile(programPath, result.contents);
     logger.success(`Program.cs patched (${result.applied.join(', ')})`);

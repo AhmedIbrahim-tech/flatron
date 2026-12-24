@@ -2,6 +2,7 @@ import { FEATURE_GENERATOR_VERSION } from './feature.arguments.js';
 import { registerFeaturePermissions } from '../module-generator/permissions/permissions.generator.js';
 import { pathExists, ensureDir, writeFile } from '../utils/filesystem.js';
 import { logger } from '../utils/logger.js';
+import { normalizeAuthenticationMode } from '../models/backend.js';
 import { createEfMigration, describeMigrationCommand } from '../utils/ef-migrations.js';
 import { buildFeatureConfig } from './feature.config.js';
 import { planBackendFeature, backendConflictPaths, planBackendRegistryUpdates } from './backend/backend-feature.generator.js';
@@ -136,6 +137,11 @@ async function writeFeature(context) {
   }
 
   logger.success(`Feature ${config.feature.singularName} generated.`);
+  if (config.surface.public && config.generation.backend && hasAuthentication(manifest)) {
+    logger.warn(
+      `The API still requires sign-in, so visitors cannot load the public ${config.feature.pluralName} pages. To make this data public, add [AllowAnonymous] (or .AllowAnonymous()) to its Search and ById endpoints.`,
+    );
+  }
   if (config.migration && !usesEfMigrations) {
     logger.info(
       config.generation.backend
@@ -396,6 +402,16 @@ async function maybeWriteLocalization(projectRoot, config) {
  */
 function migrationName(config) {
   return `Add${config.feature.pluralName}Feature`;
+}
+
+/**
+ * @param {object} manifest
+ */
+function hasAuthentication(manifest) {
+  return (
+    Boolean(manifest?.modules?.auth?.enabled) ||
+    normalizeAuthenticationMode(manifest?.backend?.authentication) !== 'none'
+  );
 }
 
 /**

@@ -102,7 +102,7 @@ export function dapperQueryUsings(config) {
   /** @type {string[]} */
   const usings = [];
 
-  if (ops.search) {
+  if (ops.list) {
     usings.push(
       isServices
         ? `using ${applicationModuleNamespace(config, 'DTOs')};`
@@ -133,7 +133,7 @@ function renderRepositoryInterface(config) {
   const searchQueryType = isServices ? `Search${pluralName}Dto` : `Search${pluralName}Query`;
   const methods = [];
 
-  if (ops.search) {
+  if (ops.list) {
     methods.push(
       `    Task<(IReadOnlyList<${singularName}> Items, int TotalCount)> SearchAsync(${searchQueryType} query, CancellationToken cancellationToken);`,
     );
@@ -221,7 +221,7 @@ function renderRepositoryImplementation(config) {
   const writes = isDapperOnly(config.orm);
   const saves = writes && (ops.create || ops.update);
   const validates = saves && hasReferences(config);
-  const reads = ops.search || needsGetById(config);
+  const reads = ops.list || needsGetById(config);
 
   const usings = [
     'using System.Data;',
@@ -238,7 +238,7 @@ function renderRepositoryImplementation(config) {
   }
 
   const methods = [];
-  if (ops.search) methods.push(renderSearchMethod(model));
+  if (ops.list) methods.push(renderSearchMethod(model));
   if (canBeLookupTarget(config) && display) methods.push(renderLookupMethod(model, display));
   if (needsGetById(config)) methods.push(renderGetByIdMethod(model));
   if (validates) methods.push(renderValidateReferences(model));

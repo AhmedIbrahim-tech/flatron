@@ -34,7 +34,7 @@ export function planApiRegistryUpdates(config) {
   /** @type {{ name: string, suffix?: string }[]} */
   const routes = [{ name: 'Root' }];
 
-  if (ops.search) {
+  if (ops.list) {
     routes.push({ name: 'Search', suffix: '/Search' });
   }
   if (canBeLookupTarget(config)) {
@@ -77,7 +77,7 @@ function renderController(config) {
     ...authorizationUsings(config),
   ];
 
-  if (ops.search) {
+  if (ops.list) {
     usings.push(`using ${ns}.Application.Features.${applicationFeatureName(config)}.Queries.Search;`);
   }
 
@@ -108,7 +108,7 @@ function renderController(config) {
   /** @type {string[]} */
   const actions = [];
 
-  if (ops.search) {
+  if (ops.list) {
     actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpPost(Router.${pluralName}.Search)]
     public async Task<IActionResult> Search(
         [FromBody] Search${pluralName}Query query,
@@ -224,14 +224,14 @@ function renderServiceController(config) {
     ...authorizationUsings(config),
   ];
 
-  if (ops.search || canBeLookupTarget(config)) {
+  if (ops.list || canBeLookupTarget(config)) {
     usings.push(`using ${ns}.Application.Common.Models;`);
   }
 
   /** @type {string[]} */
   const actions = [];
 
-  if (ops.search) {
+  if (ops.list) {
     actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpPost(Router.${pluralName}.Search)]
     public async Task<IActionResult> Search(
         [FromBody] Search${pluralName}Dto request,

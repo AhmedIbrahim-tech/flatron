@@ -1178,27 +1178,6 @@ public sealed class SendNotificationToUserCommandValidator
 /**
  * @param {string} ns
  */
-function renderRouter(ns) {
-  return `namespace ${ns}.API.Routing;
-
-public static partial class Router
-{
-    public static class Notifications
-    {
-        public const string Root = Rule + "/Notifications";
-        public const string Mine = Root + "/Mine";
-        public const string UnreadCount = Root + "/UnreadCount";
-        public const string Read = Root + "/{id:guid}/Read";
-        public const string ReadAll = Root + "/ReadAll";
-        public const string Send = Root + "/Send";
-    }
-}
-`;
-}
-
-/**
- * @param {string} ns
- */
 function renderNotificationsServiceRequests(ns) {
   return `using ${ns}.Application.Common.Models;
 

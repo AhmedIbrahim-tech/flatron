@@ -49,7 +49,7 @@ export function planApplicationFiles(config) {
     },
   ];
 
-  if (ops.search) {
+  if (ops.list) {
     files.push(
       {
         relativePath: base('Queries', 'Search', `Search${pluralName}Query.cs`),

@@ -750,27 +750,6 @@ public sealed class ChangeUserRolesCommandValidator : AbstractValidator<ChangeUs
 /**
  * @param {string} ns
  */
-function renderRouter(ns) {
-  return `namespace ${ns}.API.Routing;
-
-public static partial class Router
-{
-    public static class Users
-    {
-        public const string Root = Rule + "/Users";
-        public const string Search = Root + "/Search";
-        public const string ById = Root + "/{id:guid}";
-        public const string Create = Root;
-        public const string Update = Root + "/{id:guid}";
-        public const string ChangeRoles = Root + "/{id:guid}/Roles";
-    }
-}
-`;
-}
-
-/**
- * @param {string} ns
- */
 function renderUsersServiceRequests(ns) {
   return `using ${ns}.Application.Common.Models;
 

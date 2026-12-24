@@ -256,7 +256,6 @@ export async function planAuditModule(config) {
  * @returns {Promise<{ hasAuditUserFields: boolean, files: { relativePath: string, contents: string, writeMode?: string }[], notes: string[] }>}
  */
 async function resolveBaseEntityUpgrade(config) {
-  const ns = config.projectName;
   const relative = paths.domain('Common', 'BaseEntity.cs');
 
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
@@ -951,24 +950,6 @@ public sealed class GetAuditLogByIdQueryHandler
         }
 
         return Result.Success(AuditLogMappings.ToDto(entity));
-    }
-}
-`;
-}
-
-/**
- * @param {string} ns
- */
-function renderAuditRouter(ns) {
-  return `namespace ${ns}.API.Routing;
-
-public static partial class Router
-{
-    public static class AuditLogs
-    {
-        public const string Root = Rule + "/AuditLogs";
-        public const string Search = Root + "/Search";
-        public const string ById = Root + "/{id:guid}";
     }
 }
 `;

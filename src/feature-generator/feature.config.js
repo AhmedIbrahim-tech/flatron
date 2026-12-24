@@ -50,7 +50,8 @@ export function buildFeatureConfig(input) {
   const ops = input.operations ?? {};
 
   const operations = {
-    list: true,
+    // The client's list page needs the query endpoint even when it has no search box.
+    list: ops.search !== false || generation.frontend,
     getById: true,
     create: featureType === 'crud' && ops.create !== false,
     update: featureType === 'crud' && ops.update !== false,
