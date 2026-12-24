@@ -2772,7 +2772,7 @@ function ngBellUpdate(existing) {
   return `import { NotificationBellComponent } from "../../features/notifications/components/notification-bell/notification-bell.component";\n${existing}`
     .replace(placeholder, '<app-notification-bell />')
     .replace(/^ *readonly notifyOpen = signal\(false\);\r?\n/m, '')
-    .replace(/imports: \[(?=RouterLink)/, 'imports: [NotificationBellComponent, ');
+    .replace(/imports: \[/, 'imports: [NotificationBellComponent, ');
 }
 
 function ngProviders() {

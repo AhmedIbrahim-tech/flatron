@@ -522,16 +522,24 @@ async function ensureAngularStyles(clientDir, isTailwind = true) {
     return;
   }
 
-  const buildOptions = angularJson.projects[projectName]?.architect?.build?.options;
-  if (!buildOptions) {
+  const build = angularJson.projects[projectName]?.architect?.build;
+  if (!build?.options) {
     return;
   }
 
-  const styles = Array.isArray(buildOptions.styles) ? buildOptions.styles : [];
+  const styles = Array.isArray(build.options.styles) ? build.options.styles : [];
   if (!styles.includes('src/styles.css')) {
-    buildOptions.styles = ['src/styles.css', ...styles];
-    await fs.writeFile(angularJsonPath, `${JSON.stringify(angularJson, null, 2)}\n`, 'utf8');
+    build.options.styles = ['src/styles.css', ...styles];
   }
+
+  // Bootstrap's stylesheet alone is about 230 kB of the initial bundle, which
+  // lazy routes cannot reduce. The hard limit of the Angular CLI stays in place.
+  const budget = build.configurations?.production?.budgets?.find(({ type }) => type === 'initial');
+  if (!isTailwind && budget) {
+    budget.maximumWarning = '750kB';
+  }
+
+  await fs.writeFile(angularJsonPath, `${JSON.stringify(angularJson, null, 2)}\n`, 'utf8');
 }
 
 async function removeAngularCliBoilerplate(clientDir) {

@@ -724,6 +724,20 @@ test('signing out ends the server session, clears the client and opens the login
   assert.match(layout, /<app-account-menu \/>/);
   assert.match(layout, /imports: \[AccountMenuComponent, /);
   assert.equal(update(layout), layout);
+
+  // Modules patch the same layout, in whichever order they are installed.
+  const bell = planNotificationsModule({ manifest, frontendStrategy: { library: 'angular' } })
+    .registryUpdates.find((entry) => entry.relativePath.endsWith('dashboard-layout.component.ts')).update;
+  const original = fs.readFileSync(
+    path.join(templatesRoot(), 'frontend/angular/src/app/layouts/dashboard-layout/dashboard-layout.component.ts'),
+    'utf8',
+  );
+  for (const patched of [bell(update(original)), update(bell(original))]) {
+    const imports = /imports: \[([^\]]*)\]/.exec(patched)[1];
+    for (const name of ['AccountMenuComponent', 'NotificationBellComponent']) {
+      assert.ok(imports.includes(name), `${name} is imported by the layout`);
+    }
+  }
 });
 
 test('stored files are downloaded through the API client and lists work without search', async () => {

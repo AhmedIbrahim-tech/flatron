@@ -253,8 +253,11 @@ export function toBootstrapClassList(classes, tag = '') {
     return classes;
   }
 
+  const has = (/** @type {string} */ token) => tokens.includes(token);
+
   // Bootstrap lays grids out with rows, whose gutters replace the gap.
   const columns = tokens.map((token) => /^sm:grid-cols-(\d)$/.exec(token)).find(Boolean);
+  const list = /^[uo]l$/.test(tag) && !has('list-disc') && !has('list-decimal') ? ['list-unstyled', 'mb-0'] : [];
   const source = columns
     ? [
         'row',
@@ -265,7 +268,7 @@ export function toBootstrapClassList(classes, tag = '') {
       ]
     : (componentClasses(tokens, tag) ?? tokens);
 
-  const translated = source.flatMap((token) => translateToken(token).split(' ')).filter(Boolean);
+  const translated = [...list, ...source].flatMap((token) => translateToken(token).split(' ')).filter(Boolean);
   return [...new Set(translated)].join(' ');
 }
 

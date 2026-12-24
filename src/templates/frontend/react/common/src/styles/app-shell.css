@@ -58,7 +58,8 @@
 }
 
 .ui-page {
-  animation: ui-fade-up 420ms var(--ui-ease) both;
+  /* Nothing may remain of the animation: a transform would trap fixed dialogs. */
+  animation: ui-fade-up 420ms var(--ui-ease) backwards;
 }
 
 @keyframes ui-fade-up {
@@ -579,6 +580,8 @@ button.ui-side-link {
 }
 
 .ui-topbar {
+  position: relative;
+  z-index: 10;
   display: flex;
   height: var(--ui-nav-h);
   align-items: center;
