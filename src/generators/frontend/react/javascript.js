@@ -63,3 +63,11 @@ export function toJavaScriptFileName(filePath) {
   }
   return filePath;
 }
+
+export function toJavaScriptFile(file) {
+  return {
+    ...file,
+    relativePath: toJavaScriptFileName(file.relativePath),
+    contents: convertTypeScriptToJavaScript(file.contents),
+  };
+}

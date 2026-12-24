@@ -1,3 +1,4 @@
+import { ensureImport } from '../../utils/ts-source.js';
 import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular/signalr.js';
 import { isCookieAuthMode } from '../../models/backend.js';
 import { modulePaths } from '../modules-orchestrator-helpers.js';
@@ -955,26 +956,4 @@ export class RegisterPageComponent {
   }
 }
 `;
-}
-
-function ensureImport(content, importLine) {
-  if (content.includes(importLine)) {
-    return content;
-  }
-
-  const lines = content.split('\n');
-  let firstImport = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (/^import\s/.test(lines[index])) {
-      firstImport = index;
-      break;
-    }
-  }
-
-  if (firstImport === -1) {
-    return `${importLine}\n${content}`;
-  }
-
-  lines.splice(firstImport, 0, importLine);
-  return lines.join('\n');
 }

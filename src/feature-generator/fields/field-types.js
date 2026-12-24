@@ -1,3 +1,5 @@
+import { normalizeRelationshipType, validateDeleteBehavior } from './relationship.js';
+
 export const SCALAR_TYPES = Object.freeze([
   'string',
   'int',
@@ -18,13 +20,6 @@ export const FIELD_KINDS = Object.freeze([
   'relationship',
   'file',
   'image',
-]);
-
-export const RELATIONSHIP_TYPES = Object.freeze([
-  'many-to-one',
-  'one-to-many',
-  'many-to-many',
-  'one-to-one',
 ]);
 
 export const MEDIA_KINDS = Object.freeze(['file', 'image']);
@@ -184,7 +179,7 @@ function normalizeEnum(input) {
 }
 
 function normalizeRelationship(input) {
-  const relationshipType = normalizeRelationshipTypeValue(input.relationshipType);
+  const relationshipType = normalizeRelationshipType(input.relationshipType);
   const target = String(input.target ?? '').trim();
   if (!IDENTIFIER.test(target)) {
     throw new Error(`Invalid relationship target: ${input.target}`);
@@ -201,10 +196,11 @@ function normalizeRelationship(input) {
   const required = toMany ? false : input.required !== false;
   const nullable = toMany ? false : !required;
 
-  const deleteBehavior = normalizeDeleteBehaviorValue(
-    input.deleteBehavior,
-    relationshipType,
-  );
+  const deleteBehavior = input.deleteBehavior
+    ? validateDeleteBehavior(input.deleteBehavior)
+    : relationshipType === 'one-to-many'
+      ? 'Cascade'
+      : 'Restrict';
 
   const field = {
     name: input.name,
@@ -276,46 +272,6 @@ function normalizeMedia(input, kind) {
   }
 
   return field;
-}
-
-function normalizeRelationshipTypeValue(value) {
-  const normalized = String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, '-');
-
-  if (!RELATIONSHIP_TYPES.includes(normalized)) {
-    throw new Error(
-      `Invalid relationship type "${value}". Expected one of ${RELATIONSHIP_TYPES.join(', ')}.`,
-    );
-  }
-
-  return normalized;
-}
-
-function normalizeDeleteBehaviorValue(value, relationshipType) {
-  const map = {
-    restrict: 'Restrict',
-    cascade: 'Cascade',
-    setnull: 'SetNull',
-    'set-null': 'SetNull',
-    noaction: 'NoAction',
-    'no-action': 'NoAction',
-  };
-
-  if (value == null || value === '') {
-    return relationshipType === 'one-to-many' ? 'Cascade' : 'Restrict';
-  }
-
-  const key = String(value).trim().toLowerCase();
-  const resolved = map[key];
-  if (!resolved) {
-    throw new Error(
-      `Invalid delete behavior "${value}". Expected restrict, cascade, set-null, or no-action.`,
-    );
-  }
-
-  return resolved;
 }
 
 export function groupFields(fields) {

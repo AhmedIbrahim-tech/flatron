@@ -1,3 +1,5 @@
+import { ensureImport } from '../../../utils/ts-source.js';
+
 export function planViteFeatureFiles(_config) {
   return [];
 }
@@ -67,27 +69,6 @@ export const generatedWebsiteRoutes: RouteObject[] = [];
 
 export const generatedDashboardRoutes: RouteObject[] = [];
 `;
-}
-
-function ensureImport(content, importLine) {
-  if (content.includes(importLine)) {
-    return content;
-  }
-
-  const lines = content.split('\n');
-  let lastImport = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (/^import\s/.test(lines[index])) {
-      lastImport = index;
-    }
-  }
-
-  if (lastImport === -1) {
-    return `${importLine}\n${content}`;
-  }
-
-  lines.splice(lastImport + 1, 0, importLine);
-  return lines.join('\n');
 }
 
 function ensureRouteInArray(content, arrayName, routePath, entryLine) {

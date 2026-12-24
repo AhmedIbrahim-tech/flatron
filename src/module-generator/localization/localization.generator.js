@@ -8,9 +8,9 @@ import {
   minimalApiProgramUpdate,
   dbSetUpdates,
   moduleRegistrationFile,
-  reactDashboardNavUpdate,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { reactDashboardNavUpdate } from '../../feature-generator/frontend/react/react-registries.js';
 import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 
 export function planLocalizationModule(config) {

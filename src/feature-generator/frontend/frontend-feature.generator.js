@@ -5,8 +5,8 @@ import { planReactModuleFiles } from './react/react-feature.generator.js';
 import { planNextFeatureFiles } from './react/next-feature.generator.js';
 import { planViteFeatureFiles, buildViteRouteRegistryUpdate } from './react/vite-feature.generator.js';
 import {
-  buildGeneratedReducers,
-  buildGeneratedDashboardNav,
+  reactDashboardNavUpdate,
+  reactReducerUpdate,
 } from './react/react-registries.js';
 import { planSharedReactControls } from './react/shared-controls.generator.js';
 import { planAngularFeatureFiles } from './angular/angular-feature.generator.js';
@@ -51,7 +51,14 @@ export async function planFrontendFeature(config) {
       });
     }
 
+    const { camelPluralName, kebabPluralName, pluralName } = config.feature;
+
     if (isReduxState(config)) {
+      const updateReducers = reactReducerUpdate({
+        reducerKey: camelPluralName,
+        importName: `${camelPluralName}Reducer`,
+        importPath: `@/modules/${kebabPluralName}/slices/${camelPluralName}.slice`,
+      });
       registryUpdates.push({
         relativePath: getFrontendFilePath(
           config,
@@ -59,11 +66,16 @@ export async function planFrontendFeature(config) {
           'store',
           frontendSourceName(config, 'generated-reducers.ts'),
         ),
-        update: (existing) => emitSource(buildGeneratedReducers(config, existing), config),
+        update: (existing) => emitSource(updateReducers(existing), config),
       });
     }
 
     if (config.surface.dashboard) {
+      const updateNavigation = reactDashboardNavUpdate({
+        navKey: camelPluralName,
+        label: config.labels?.enPlural ?? pluralName,
+        href: `/dashboard/${kebabPluralName}`,
+      });
       registryUpdates.push({
         relativePath: getFrontendFilePath(
           config,
@@ -71,7 +83,7 @@ export async function planFrontendFeature(config) {
           'navigation',
           frontendSourceName(config, 'generated-dashboard-nav.ts'),
         ),
-        update: (existing) => emitSource(buildGeneratedDashboardNav(config, existing), config),
+        update: (existing) => emitSource(updateNavigation(existing), config),
       });
     }
   }

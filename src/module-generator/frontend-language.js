@@ -1,6 +1,7 @@
 import { applyBootstrapClasses } from '../generators/frontend/bootstrap-classes.js';
 import {
   convertTypeScriptToJavaScript,
+  toJavaScriptFile,
   toJavaScriptFileName,
 } from '../generators/frontend/react/javascript.js';
 import { getFrontendRelativePath } from '../utils/project-paths.js';
@@ -29,11 +30,7 @@ export function applyFrontendLanguage(modulePlan, manifest) {
     ...plan,
     files: plan.files.map((file) =>
       isTypeScriptSource(file.relativePath)
-        ? {
-            ...file,
-            relativePath: toJavaScriptFileName(file.relativePath),
-            contents: convertTypeScriptToJavaScript(file.contents),
-          }
+        ? toJavaScriptFile(file)
         : file,
     ),
     registryUpdates: (plan.registryUpdates ?? []).map((update) =>

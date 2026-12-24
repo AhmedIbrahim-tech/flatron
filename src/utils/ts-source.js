@@ -4,23 +4,16 @@ export function ensureImport(content, importLine) {
   }
 
   const lines = content.split('\n');
-  let lastImport = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (/^import\s/.test(lines[index])) {
-      lastImport = index;
-    }
+  const firstImport = lines.findIndex((line) => /^import\s/.test(line));
+  if (firstImport !== -1) {
+    lines.splice(firstImport, 0, importLine);
+    return lines.join('\n');
   }
 
-  if (lastImport === -1) {
-    const headerEnd = content.indexOf('\n\n');
-    if (headerEnd !== -1) {
-      return `${content.slice(0, headerEnd)}\n\n${importLine}${content.slice(headerEnd)}`;
-    }
-    return `${importLine}\n${content}`;
-  }
-
-  lines.splice(lastImport + 1, 0, importLine);
-  return lines.join('\n');
+  const headerEnd = /^\/\//.test(content) ? content.indexOf('\n\n') : -1;
+  return headerEnd === -1
+    ? `${importLine}\n\n${content.trimStart()}`
+    : `${content.slice(0, headerEnd)}\n\n${importLine}${content.slice(headerEnd)}`;
 }
 
 export function ensureObjectEntry(content, objectName, entryLine) {

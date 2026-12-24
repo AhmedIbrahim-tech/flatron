@@ -15,11 +15,10 @@ import {
   dbSetUpdates,
   currentUserAbstraction,
   moduleRegistrationFile,
-  reactReducerUpdate,
-  reactDashboardNavUpdate,
   finalizePlan,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { reactDashboardNavUpdate, reactReducerUpdate } from '../../feature-generator/frontend/react/react-registries.js';
 import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 import {
   buildAngularGeneratedRoutes,

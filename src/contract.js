@@ -12,7 +12,8 @@ import {
   BACKEND_REALTIMES,
   normalizeAuthenticationMode,
 } from './models/backend.js';
-import { FIELD_KINDS, FIELD_TYPES, MEDIA_KINDS, RELATIONSHIP_TYPES } from './feature-generator/fields/field-types.js';
+import { FIELD_KINDS, FIELD_TYPES, MEDIA_KINDS } from './feature-generator/fields/field-types.js';
+import { RELATIONSHIP_TYPES } from './feature-generator/fields/relationship.js';
 import { MODULE_GENERATOR_VERSION, MODULES } from './module-generator/module.registry.js';
 
 export const CONTRACT_VERSION = 1;

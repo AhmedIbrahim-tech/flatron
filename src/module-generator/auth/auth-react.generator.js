@@ -1,10 +1,10 @@
 import path from 'node:path';
 import { isCookieAuthMode } from '../../models/backend.js';
-import { ensureImport, ensureObjectEntry } from '../../utils/ts-source.js';
+import { reactReducerUpdate } from '../../feature-generator/frontend/react/react-registries.js';
 import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
 import { modulePaths } from '../modules-orchestrator-helpers.js';
 import {
-  convertTypeScriptToJavaScript,
+  toJavaScriptFile,
   toJavaScriptFileName,
 } from '../../generators/frontend/react/javascript.js';
 import { ACCESS_TOKEN_MODULE } from '../../generators/frontend/react/react-variants.js';
@@ -173,13 +173,17 @@ export function planAuthReactModule(config) {
                 ? toJavaScriptFileName('generated-reducers.ts')
                 : 'generated-reducers.ts',
             ),
-            update: (existing) => buildAuthReducerRegistry(existing),
+            update: reactReducerUpdate({
+              reducerKey: 'auth',
+              importName: 'authReducer',
+              importPath: '@/modules/auth/slices/auth.slice',
+            }),
           },
         ]
       : [];
 
   return {
-    files: applyAuthLanguage(files, profile.language),
+    files: profile.language === 'javascript' ? files.map(toJavaScriptFile) : files,
     registryUpdates,
     notes: hasAccountSlot
       ? []
@@ -187,38 +191,6 @@ export function planAuthReactModule(config) {
           'The dashboard shell has no account slot. Render <AccountMenu /> from "@/modules/auth" in your layout to let users sign out.',
         ],
   };
-}
-
-function applyAuthLanguage(files, language) {
-  if (language !== 'javascript') {
-    return files;
-  }
-
-  return files.map((file) => ({
-    ...file,
-    relativePath: toJavaScriptFileName(file.relativePath),
-    contents: convertTypeScriptToJavaScript(file.contents),
-  }));
-}
-
-export function buildAuthReducerRegistry(existingContents) {
-  const importLine = 'import authReducer from "@/modules/auth/slices/auth.slice";';
-  const entryLine = '  auth: authReducer,';
-
-  let content =
-    existingContents && existingContents.trim().length > 0
-      ? existingContents
-      : `
-export const generatedReducers = {};
-`;
-
-  if (content.includes(entryLine)) {
-    return content;
-  }
-
-  content = ensureImport(content, importLine);
-  content = ensureObjectEntry(content, 'generatedReducers', entryLine);
-  return content;
 }
 
 function planNextWiring(config, profile, hasAccountSlot) {

@@ -1,60 +1,55 @@
 import { ensureImport, ensureObjectEntry } from '../../../utils/ts-source.js';
 
-export function buildGeneratedReducers(config, existingContents) {
-  const { camelPluralName: camelPlural, kebabPluralName: kebabPlural } =
-    config.feature;
+export function reactReducerUpdate(options) {
+  const { reducerKey, importName, importPath } = options;
+  const importLine = `import ${importName} from "${importPath}";`;
+  const entryLine = `  ${reducerKey}: ${importName},`;
 
-  const importLine = `import ${camelPlural}Reducer from "@/modules/${kebabPlural}/slices/${camelPlural}.slice";`;
-  const entryLine = `  ${camelPlural}: ${camelPlural}Reducer,`;
+  return (existing) => {
+    let content =
+      existing && existing.trim().length > 0
+        ? existing
+        : `export const generatedReducers = {};\n`;
 
-  let content =
-    existingContents && existingContents.trim().length > 0
-      ? existingContents
-      : defaultReducers();
+    if (content.includes(entryLine)) {
+      return content;
+    }
 
-  if (content.includes(entryLine)) {
+    content = ensureImport(content, importLine);
+    content = ensureObjectEntry(content, 'generatedReducers', entryLine);
     return content;
-  }
-
-  content = ensureImport(content, importLine);
-  content = ensureObjectEntry(content, 'generatedReducers', entryLine);
-  return content;
+  };
 }
 
-export function buildGeneratedDashboardNav(config, existingContents) {
-  const { camelPluralName: camelPlural, kebabPluralName: kebabPlural } =
-    config.feature;
-  const enPlural = config.labels?.enPlural ?? config.feature.pluralName;
+export function reactDashboardNavUpdate(options) {
+  const { navKey, label, href, icon = 'Boxes' } = options;
 
-  let content =
-    existingContents && existingContents.trim().length > 0
-      ? existingContents
-      : defaultDashboardNav();
+  return (existing) => {
+    let content =
+      existing && existing.trim().length > 0
+        ? existing
+        : defaultReactNav();
 
-  const hrefMarker = `href: "/dashboard/${kebabPlural}"`;
-  if (content.includes(hrefMarker)) {
-    return content;
-  }
+    const hrefMarker = `href: "${href}"`;
+    if (content.includes(hrefMarker)) {
+      return content;
+    }
 
-  content = ensureImport(content, 'import { Boxes } from "lucide-react";');
+    content = ensureImport(content, `import { ${icon} } from "lucide-react";`);
 
-  const entry = `  {
-    labelKey: "nav.${camelPlural}",
-    label: ${JSON.stringify(enPlural)},
-    href: "/dashboard/${kebabPlural}",
-    icon: Boxes,
+    const entry = `  {
+    labelKey: "nav.${navKey}",
+    label: ${JSON.stringify(label)},
+    href: "${href}",
+    icon: ${icon},
   },`;
 
-  content = ensureArrayEntry(content, 'generatedDashboardNav', entry, hrefMarker);
-  return content;
+    content = ensureArrayEntry(content, 'generatedDashboardNav', entry, hrefMarker);
+    return content;
+  };
 }
 
-function defaultReducers() {
-  return `export const generatedReducers = {};
-`;
-}
-
-function defaultDashboardNav() {
+function defaultReactNav() {
   return `import type { LucideIcon } from "lucide-react";
 import { Boxes } from "lucide-react";
 
@@ -75,18 +70,17 @@ function ensureArrayEntry(content, arrayName, entry, marker) {
   }
 
   const emptyPattern = new RegExp(
-    `export const ${arrayName}(: DashboardNavItem\\[\\])? = \\[\\];`,
+    `(const ${arrayName}(?:: DashboardNavItem\\[\\])? = )\\[\\];`,
   );
   if (emptyPattern.test(content)) {
     return content.replace(
       emptyPattern,
-      (match, annotation = '') =>
-        `export const ${arrayName}${annotation} = [\n${entry}\n];`,
+      (match, declaration) => `${declaration}[\n${entry}\n];`,
     );
   }
 
   const filledPattern = new RegExp(
-    `(export const ${arrayName}(?:: DashboardNavItem\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
+    `(const ${arrayName}(?:: DashboardNavItem\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
   );
   return content.replace(filledPattern, (match, open, inner, close) => {
     const body = inner.replace(/\s+$/, '');

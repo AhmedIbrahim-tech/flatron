@@ -1,5 +1,6 @@
 import {
   convertTypeScriptToJavaScript,
+  toJavaScriptFile,
   toJavaScriptFileName,
 } from '../../generators/frontend/react/javascript.js';
 import { isTypeScript } from '../feature-profile.js';
@@ -16,11 +17,7 @@ export function emitFrontendLanguage(files, config) {
     return files;
   }
 
-  return files.map((file) => ({
-    ...file,
-    relativePath: toJavaScriptFileName(file.relativePath),
-    contents: convertTypeScriptToJavaScript(file.contents),
-  }));
+  return files.map(toJavaScriptFile);
 }
 
 export function frontendSourceName(config, tsName) {

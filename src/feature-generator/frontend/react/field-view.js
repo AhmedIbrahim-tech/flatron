@@ -1,24 +1,11 @@
-import { toTypeScriptType } from '../../fields/field-types.js';
-import { toCamelCase } from '../../utils/feature-naming.js';
-import { pluralizePascal } from '../../utils/feature-naming.js';
+import { SCALAR_TYPES, toTypeScriptType } from '../../fields/field-types.js';
+import { pluralizePascal, toCamelCase } from '../../utils/feature-naming.js';
 import { toPascalCase } from '../../../utils/naming.js';
 
 const GUID_SCHEMA = 'z.guid()';
 
 const NUMERIC_TYPES = new Set(['int', 'long', 'decimal', 'double']);
 const DATE_TYPES = new Set(['DateTime', 'DateTimeOffset']);
-
-const SCALAR_TYPES = new Set([
-  'string',
-  'int',
-  'long',
-  'decimal',
-  'double',
-  'boolean',
-  'Guid',
-  'DateTime',
-  'DateTimeOffset',
-]);
 
 export function classifyField(field) {
   const kind = field.kind;
@@ -35,10 +22,10 @@ export function classifyField(field) {
 }
 
 function resolveScalarType(field) {
-  if (typeof field.type === 'string' && SCALAR_TYPES.has(field.type)) {
+  if (typeof field.type === 'string' && SCALAR_TYPES.includes(field.type)) {
     return field.type;
   }
-  if (typeof field.kind === 'string' && SCALAR_TYPES.has(field.kind)) {
+  if (typeof field.kind === 'string' && SCALAR_TYPES.includes(field.kind)) {
     return field.kind;
   }
   return 'string';
