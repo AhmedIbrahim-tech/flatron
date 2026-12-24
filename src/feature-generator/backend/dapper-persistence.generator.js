@@ -208,7 +208,6 @@ function needsGetById(config) {
  * @param {object} config
  */
 function renderRepositoryImplementation(config) {
-  const { singularName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
   const interfaceName = dapperReadRepositoryName(config);

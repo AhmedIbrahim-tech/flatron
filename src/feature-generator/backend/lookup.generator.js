@@ -57,7 +57,7 @@ export function planLookupFiles(config) {
     return [];
   }
 
-  const { singularName, pluralName } = config.feature;
+  const { pluralName } = config.feature;
   const base = (...segments) => applicationFeatureBase(config, ...segments);
 
   return [

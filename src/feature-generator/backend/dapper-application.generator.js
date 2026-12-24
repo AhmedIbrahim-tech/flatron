@@ -172,7 +172,7 @@ public sealed class Search${pluralName}QueryHandler
  * @param {object} config
  */
 export function renderDapperGetByIdHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `${mappingUsing(config)}using MediatR;
@@ -216,7 +216,7 @@ public sealed class Get${singularName}ByIdQueryHandler
  * @param {object} config
  */
 export function renderDapperCreateHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `${mappingUsing(config)}using MediatR;
@@ -252,7 +252,7 @@ ${dapperCreateBody(config)}
  * @param {object} config
  */
 export function renderDapperUpdateHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `${mappingUsing(config)}using MediatR;
@@ -287,7 +287,7 @@ ${dapperUpdateBody(config, 'request.Id')}
  * @param {object} config
  */
 export function renderDapperDeleteHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
@@ -328,7 +328,7 @@ public sealed class Delete${singularName}CommandHandler
  * @param {object} config
  */
 export function renderDapperRestoreHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `${mappingUsing(config)}using MediatR;
@@ -364,7 +364,7 @@ ${dapperRestoreBody(config, 'request.Id')}
  * @param {string} display
  */
 export function renderDapperLookupHandler(config, display) {
-  const { singularName, pluralName } = config.feature;
+  const { pluralName } = config.feature;
   const ns = config.projectName;
   void display;
 

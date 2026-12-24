@@ -1674,7 +1674,7 @@ public sealed class AdminUserSeeder
 
 /** @param {{ ns: string, isJwt: boolean, isCookieAuth: boolean, architecture: string }} ctx */
 function renderAuthDependencyInjection(ctx) {
-  const { ns, isJwt, isCookieAuth, architecture } = ctx;
+  const { ns, isCookieAuth, architecture } = ctx;
   const isServices = architecture === 'services';
 
   if (isCookieAuth) {

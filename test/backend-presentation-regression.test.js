@@ -651,11 +651,10 @@ test('planLocalizationModule emits Minimal API endpoints when presentation is mi
   assert.ok(minimalPaths.some((p) => p.endsWith('API/Endpoints/Languages/LanguageEndpoints.cs')));
   assert.ok(!minimalPaths.some((p) => p.includes('API/Controllers')));
 
-  const programUpdate = minimalPlan.registryUpdates.find((u) =>
-    u.relativePath.replace(/\\/g, '/').endsWith('API/Program.cs'),
-  );
-  assert.ok(programUpdate, 'Localization module should register LanguageEndpoints in Program.cs for minimal-api');
-  const patchedProgram = programUpdate.update('var app = builder.Build();\napp.Run();\n');
+  const patchedProgram = minimalPlan.registryUpdates
+    .filter((u) => u.relativePath.replace(/\\/g, '/').endsWith('API/Program.cs'))
+    .reduce((source, u) => u.update(source), 'var app = builder.Build();\napp.Run();\n');
+  assert.match(patchedProgram, /await LanguageSeeder\.SeedAsync\(app\.Services\);/);
   assert.match(patchedProgram, /using MinimalLocApp\.API\.Endpoints\.Languages;/);
   assert.match(patchedProgram, /app\.MapLanguageEndpoints\(\);/);
 

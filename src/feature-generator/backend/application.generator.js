@@ -5,7 +5,6 @@ import {
 } from '../fields/field-mappers.js';
 import { toCamelCase } from '../utils/feature-naming.js';
 import { planLookupFiles, canBeLookupTarget } from './lookup.generator.js';
-import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isDapperOnly, isServicesArchitecture, usesDapper } from './architecture.js';
 import { applicationFeatureBase, entityClrName } from './clean-architecture.js';
 import { fileFieldKey } from './file-policy.js';
@@ -580,7 +579,7 @@ public sealed class Search${pluralName}QueryValidator : AbstractValidator<Search
  * @param {object} config
  */
 export function renderGetByIdQuery(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
@@ -845,7 +844,7 @@ export function storageUsing(config) {
  * @param {object} config
  */
 export function renderCreateCommand(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
   const props = commandPropertyLines(groups).join('\n\n');
@@ -958,7 +957,7 @@ ${initializerLines.join('\n')}
  * @param {object} config
  */
 export function renderUpdateCommand(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
   const props = commandPropertyLines(groups).join('\n\n');
@@ -1230,7 +1229,7 @@ export function rowVersionRule(param) {
  * @param {object} config
  */
 export function renderCreateValidator(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const rules = renderFieldValidators(config);
   const rulesBlock = rules ? `\n${rules}\n` : '\n';
@@ -1251,7 +1250,7 @@ public sealed class Create${singularName}CommandValidator : AbstractValidator<Cr
  * @param {object} config
  */
 export function renderUpdateValidator(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const rules = renderFieldValidators(config);
   const rulesBlock = rules ? `\n\n${rules}` : '';
@@ -1281,7 +1280,7 @@ ${rowVersionRule('command')}${rulesBlock}
  * @param {object} config
  */
 export function renderDeleteCommand(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
@@ -1350,7 +1349,7 @@ public sealed class Delete${singularName}CommandHandler
  * @param {object} config
  */
 export function renderRestoreCommand(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
