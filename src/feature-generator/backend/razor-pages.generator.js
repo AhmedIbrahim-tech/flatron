@@ -11,12 +11,6 @@ import {
 
 const PAGE_SIZE = 20;
 
-/**
- * Razor Pages and their page models. Form models and mapping come from planWebFormFiles.
- *
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planRazorPagesFiles(config) {
   const { ns, plural, singular, modelNamespace } = webNames(config);
   const ops = config.operations;
@@ -64,10 +58,6 @@ export function planRazorPagesFiles(config) {
   return files;
 }
 
-/**
- * @param {object} config
- * @param {{ page: string, permission: string, operations: string[], form?: boolean, members: string[] }} options
- */
 function renderPageModel(config, { page, permission, operations, form = false, members }) {
   const names = webNames(config);
   const { ns, plural, app } = names;
@@ -110,9 +100,6 @@ ${members.join('\n\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
 function renderIndexPageModel(config) {
   const names = webNames(config);
   const { plural, singular } = names;
@@ -140,7 +127,6 @@ function renderIndexPageModel(config) {
   });
 }
 
-/** Read-only pages load one record or return 404. */
 function itemMembers(names) {
   return [
     `    public ${names.singular}Dto Item { get; private set; } = null!;`,
@@ -158,9 +144,6 @@ function itemMembers(names) {
   ];
 }
 
-/**
- * @param {object} config
- */
 function renderDetailsPageModel(config) {
   return renderPageModel(config, {
     page: 'Details',
@@ -170,9 +153,6 @@ function renderDetailsPageModel(config) {
   });
 }
 
-/**
- * @param {object} config
- */
 function renderDeletePageModel(config) {
   const names = webNames(config);
   return renderPageModel(config, {
@@ -190,9 +170,6 @@ function renderDeletePageModel(config) {
   });
 }
 
-/**
- * Body of the save handlers after any route checks.
- */
 function saveBody(config, operation, argument) {
   const names = webNames(config);
   const prefix = 'nameof(Input) + "."';
@@ -218,9 +195,6 @@ function saveBody(config, operation, argument) {
 ${steps.loadOptions('        ', 'Input', 'null, ')}        return Page();`;
 }
 
-/**
- * @param {object} config
- */
 function renderCreatePageModel(config) {
   const names = webNames(config);
   const steps = formSteps(config, 'Input', '');
@@ -247,9 +221,6 @@ ${saveBody(config, 'create', `${names.form}.ToCreate(Input)`)}
   });
 }
 
-/**
- * @param {object} config
- */
 function renderEditPageModel(config) {
   const names = webNames(config);
   const steps = formSteps(config, 'Input', '');

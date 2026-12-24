@@ -63,7 +63,6 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
 
         if (exception is BadHttpRequestException badRequestException)
         {
-            // Raised by the server for malformed or oversized request bodies.
             _logger.LogWarning(
                 badRequestException,
                 "Rejected request while processing {Method} {Path}",

@@ -16,12 +16,6 @@ import {
 
 const PAGE_SIZE = 20;
 
-/**
- * MVC controller and views. Form models and mapping come from planWebFormFiles.
- *
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planMvcFiles(config) {
   const { ns, plural, singular, dtoNamespace, modelNamespace } = webNames(config);
   const ops = config.operations;
@@ -68,9 +62,6 @@ export function planMvcFiles(config) {
   return files;
 }
 
-/**
- * @param {object} config
- */
 function renderMvcController(config) {
   const names = webNames(config);
   const { ns, plural, singular, form, app } = names;

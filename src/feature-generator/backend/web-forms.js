@@ -6,18 +6,9 @@ import { fieldMaxUploadBytes, fileFieldKey } from './file-policy.js';
 import { ensureTrailingNewline, upsertUsing } from '../../utils/csharp-source.js';
 import { resolveTarget } from './schema-naming.js';
 
-/**
- * Form models and form handling shared by the MVC and Razor Pages generators.
- */
-
-/** Files counted per multiple-media field when it declares no max-files. */
 const DEFAULT_FILES_PER_FORM = 10;
 const FORM_OVERHEAD_BYTES = 1048576;
 
-/**
- * Names used by the generated web code of one feature.
- * @param {object} config
- */
 export function webNames(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -39,11 +30,9 @@ export function webNames(config) {
     createRequest: services ? `Create${singularName}Dto` : `Create${singularName}Command`,
     updateRequest: services ? `Update${singularName}Dto` : `Update${singularName}Command`,
     searchRequest: services ? `Search${pluralName}Dto` : `Search${pluralName}Query`,
-    /** Constructor dependency that reaches the application layer. */
     app: services
       ? { type: `I${singularName}Service`, field: '_service', parameter: 'service' }
       : { type: 'ISender', field: '_sender', parameter: 'sender' },
-    /** @param {'search' | 'get' | 'create' | 'update' | 'delete'} operation */
     call: (operation, argument) => {
       const calls = services
         ? {
@@ -62,7 +51,6 @@ export function webNames(config) {
           };
       return calls[operation];
     },
-    /** @param {('search' | 'get' | 'create' | 'update' | 'delete')[]} operations */
     applicationUsings: (...operations) => {
       if (services) {
         return [`using ${application}.DTOs;`, `using ${application}.Interfaces;`];
@@ -83,27 +71,15 @@ export function webNames(config) {
   };
 }
 
-/**
- * Whether forms need select options or uploads, which come from injected services.
- * @param {object} config
- */
 export function formHasDependencies(config) {
   const groups = groupFields(config.fields);
   return hasOptions(groups) || groups.media.length > 0;
 }
 
-/** @param {ReturnType<typeof groupFields>} groups */
 function hasOptions(groups) {
   return groups.toOne.length + groups.toMany.length > 0;
 }
 
-/**
- * Pieces of the save action that depend on whether the form has options or uploads.
- *
- * @param {object} config
- * @param {string} model - C# expression of the posted form model
- * @param {string} prefix - C# expression of the ModelState key prefix
- */
 export function formSteps(config, model, prefix) {
   const groups = groupFields(config.fields);
   const loads = hasOptions(groups);
@@ -111,16 +87,12 @@ export function formSteps(config, model, prefix) {
     condition: groups.media.length > 0
       ? `ModelState.IsValid && await _form.SaveUploadsAsync(${model}, ModelState, ${prefix}, cancellationToken)`
       : 'ModelState.IsValid',
-    /** @param {string} indent */
     loadOptions: (indent, target = model, current = '') =>
       loads ? `${indent}await _form.LoadOptionsAsync(${target}, ${current}cancellationToken);\n` : '',
     loads,
   };
 }
 
-/**
- * @param {object} config
- */
 export function planWebFormFiles(config) {
   if (!config.operations.create && !config.operations.update) {
     return [];
@@ -162,7 +134,6 @@ public class Update${names.singular}ViewModel : ${names.singular}ViewModel
 {
     public Guid Id { get; set; }
 
-    /// <summary>Version read with the record, so a concurrent change is detected on save.</summary>
     public string RowVersion { get; set; } = string.Empty;
 }
 `,
@@ -171,9 +142,6 @@ public class Update${names.singular}ViewModel : ${names.singular}ViewModel
   return files;
 }
 
-/**
- * @param {object} config
- */
 export function planWebFormRegistryUpdates(config) {
   const { ns, form } = webNames(config);
   const usesForm = config.operations.create || config.operations.update;
@@ -183,13 +151,6 @@ export function planWebFormRegistryUpdates(config) {
   return [planWebServiceRegistration(config, `using ${ns}.Web.Forms;`, `services.AddScoped<${form}>();`)];
 }
 
-/**
- * Register a service in AddWebServices.
- *
- * @param {object} config
- * @param {string} usingLine
- * @param {string} statement
- */
 export function planWebServiceRegistration(config, usingLine, statement) {
   return {
     relativePath: getBackendFilePath(config, 'Web', 'DependencyInjection', 'WebServiceExtensions.cs'),
@@ -208,17 +169,12 @@ export function planWebServiceRegistration(config, usingLine, statement) {
   };
 }
 
-/** `ReleasedAt` -> `Released At` */
 export function fieldLabel(name) {
   return String(name)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
 }
 
-/**
- * Largest multipart body a form of this feature can post.
- * @param {object} config
- */
 export function formRequestLimit(config) {
   const files = groupFields(config.fields).media.map(
     (field) =>
@@ -228,11 +184,6 @@ export function formRequestLimit(config) {
   return files.reduce((total, size) => total + size, FORM_OVERHEAD_BYTES);
 }
 
-/**
- * Request limit attributes for form posts with files.
- * @param {object} config
- * @param {string} indent
- */
 export function formLimitAttributes(config, indent) {
   if (groupFields(config.fields).media.length === 0) {
     return '';
@@ -244,16 +195,12 @@ ${indent}[RequestFormLimits(MultipartBodyLengthLimit = ${form}.MaxRequestBytes)]
 
 const isUtcInput = (field) => field.type === 'DateTime';
 
-/**
- * @param {object} config
- */
 function renderFormModel(config) {
   const { ns, singular, modelNamespace } = webNames(config);
   const groups = groupFields(config.fields);
   const property = (attributes, declaration) =>
     `${attributes.map((attribute) => `    [${attribute}]\n`).join('')}    public ${declaration}`;
   const display = (name, suffix = '') => `Display(Name = "${fieldLabel(name)}${suffix}")`;
-  /** @type {string[]} */
   const lines = [];
 
   for (const field of [...groups.scalar, ...groups.enums]) {
@@ -312,7 +259,6 @@ function renderFormModel(config) {
 
 namespace ${modelNamespace};
 
-/// <summary>Form fields shared by the create and edit pages.</summary>
 public class ${singular}ViewModel
 {
 ${lines.join('\n\n')}
@@ -322,9 +268,6 @@ ${lines.join('\n\n')}
 
 const isRequiredMedia = (field) => field.required && !field.nullable;
 
-/**
- * @param {object} config
- */
 function renderForm(config) {
   const names = webNames(config);
   const { ns, singular, form, modelNamespace } = names;
@@ -367,8 +310,7 @@ function renderForm(config) {
 
   const members = [];
   if (uploads) {
-    members.push(`    /// <summary>Largest form post: every file field at its size limit.</summary>
-    public const long MaxRequestBytes = ${formRequestLimit(config)};`);
+    members.push(`    public const long MaxRequestBytes = ${formRequestLimit(config)};`);
   }
   if (injected) {
     members.push(`${dependencies.map(({ type, name }) => `    private readonly ${type} _${name};`).join('\n')}
@@ -401,8 +343,7 @@ ${dtoLines(groups)}
     };`);
   }
   if (loads) {
-    members.push(`    /// <summary>Keep selected records that are not among the loaded options.</summary>
-    private static List<SelectListItem> ToOptions(
+    members.push(`    private static List<SelectListItem> ToOptions(
         IEnumerable<LookupItemDto> items,
         IEnumerable<LookupItemDto> selected)
     {
@@ -417,7 +358,6 @@ ${dtoLines(groups)}
 
 namespace ${ns}.Web.Forms;
 
-/// <summary>Maps the ${singular} form to application requests${loads ? ', loads its select options' : ''}${uploads ? ', and stores its uploads' : ''}.</summary>
 public ${injected ? 'sealed' : 'static'} class ${form}
 {
 ${members.join('\n\n')}
@@ -425,9 +365,6 @@ ${members.join('\n\n')}
 `;
 }
 
-/**
- * How to load the options of a relationship target.
- */
 function targetLookup(config, names, field) {
   const target = resolveTarget(config, field);
   const isSelf = target.singular === config.feature.singularName;
@@ -477,8 +414,7 @@ function renderLoadOptions({ singular }, groups, targets) {
     ),
   ];
 
-  return `    /// <param name="current">Saved record, used to label selected items missing from the options.</param>
-    public async Task LoadOptionsAsync(
+  return `    public async Task LoadOptionsAsync(
         ${singular}ViewModel model,
         ${singular}Dto? current,
         CancellationToken cancellationToken)
@@ -508,7 +444,6 @@ function renderSaveUploads(config, groups) {
             }
         }
 
-        // Render the stored ids, not the posted ones, when the form is shown again.
         modelState.Remove(prefix + nameof(model.${field.commandIdsName}));`;
     blocks.push(
       field.maxFiles == null
@@ -554,11 +489,7 @@ ${isRequiredMedia(field) ? '\n' : ''}${remove}
         model.Remove${field.name} = false;`}`);
   }
 
-  return `    /// <summary>
-    /// Stores the posted files and puts their ids in the model, so they survive a failed save.
-    /// Returns false, with ModelState errors, when a file is rejected.
-    /// </summary>
-    public async Task<bool> SaveUploadsAsync(
+  return `    public async Task<bool> SaveUploadsAsync(
         ${singular}ViewModel model,
         ModelStateDictionary modelState,
         string prefix,
@@ -570,7 +501,6 @@ ${blocks.join('\n\n')}
     }`;
 }
 
-/** @param {ReturnType<typeof groupFields>} groups */
 function requestLines(groups) {
   const lines = [
     ...[...groups.scalar, ...groups.enums].map((field) => {
@@ -597,7 +527,6 @@ function requestLines(groups) {
   return lines.map(([name, value]) => `        ${name} = ${value},`).join('\n');
 }
 
-/** @param {ReturnType<typeof groupFields>} groups */
 function dtoLines(groups) {
   return [
     ...[...groups.scalar, ...groups.enums].map((field) => [field.name, `item.${field.name}`]),
@@ -606,9 +535,6 @@ function dtoLines(groups) {
   ].map(([name, value]) => `        ${name} = ${value},`).join('\n');
 }
 
-/**
- * @param {string} ns
- */
 function renderModelStateExtensions(ns) {
   return `using Microsoft.AspNetCore.Mvc.ModelBinding;
 using ${ns}.Application.Common.Exceptions;
@@ -617,7 +543,6 @@ namespace ${ns}.Web.Forms;
 
 public static class ModelStateExtensions
 {
-    /// <summary>Show application validation errors next to the form fields they belong to.</summary>
     public static void AddValidationErrors(
         this ModelStateDictionary modelState,
         ApplicationValidationException exception,

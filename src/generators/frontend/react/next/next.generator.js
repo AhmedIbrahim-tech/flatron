@@ -9,9 +9,6 @@ import { installReactCommonPackages, overlayReactCommon, writeReactProviders, fi
 import { BOOTSTRAP_STYLESHEET } from '../../bootstrap-classes.js';
 import { setupShadcn } from '../shadcn.js';
 
-/**
- * @param {object} options
- */
 export async function generateNextFrontend(options) {
   const packageManagerFlag = getCreateNextAppPackageManagerFlag(options.packageManager);
   const frontend = options.frontend ?? {};
@@ -100,12 +97,6 @@ export async function generateNextFrontend(options) {
   await finalizeReactLanguage(clientDir, frontend);
 }
 
-/**
- * create-next-app writes its own root page and layout. The extension depends on
- * the language, and leaving one behind would compete with the overlay routes.
- *
- * @param {string} clientDir
- */
 async function removeScaffoldedRoutes(clientDir) {
   for (const name of ['page', 'layout']) {
     for (const extension of ['tsx', 'jsx', 'js']) {

@@ -48,7 +48,6 @@ export async function runModuleCli(argv = process.argv) {
 
     let optionsToGenerate = null;
 
-    // A dry run changes nothing, so there is nothing to confirm.
     const isPreview = parsed.dryRun && parsed.moduleName;
     if (!parsed.yes && !isPreview) {
       optionsToGenerate = await promptModuleOptions(parsed, projectRoot, manifest);

@@ -1,11 +1,3 @@
-/**
- * Small, idempotent C# source mutations used by architecture-aware generation.
- * These helpers never emit *.g.cs files; they update the canonical source file.
- */
-
-/**
- * @param {string} source
- */
 export function ensureTrailingNewline(source) {
   if (!source) {
     return '\n';
@@ -13,11 +5,6 @@ export function ensureTrailingNewline(source) {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
 
-/**
- * @param {string} source
- * @param {number} openIndex Index of the opening `{`
- * @returns {number} Index of the matching `}`, or -1
- */
 export function findMatchingBrace(source, openIndex) {
   if (openIndex < 0 || source[openIndex] !== '{') {
     return -1;
@@ -39,11 +26,6 @@ export function findMatchingBrace(source, openIndex) {
   return -1;
 }
 
-/**
- * @param {string} source
- * @param {string} typeName
- * @returns {{ start: number, openBrace: number, closeBrace: number } | null}
- */
 export function findTypeSpan(source, typeName) {
   const pattern = new RegExp(
     `(?:public|internal|file)(?:\\s+(?:static|abstract|sealed|partial))*\\s+(?:class|interface|struct|record)\\s+${typeName}\\b`,
@@ -62,11 +44,6 @@ export function findTypeSpan(source, typeName) {
   return { start: match.index, openBrace, closeBrace };
 }
 
-/**
- * Insert a using directive after the last existing using, or at the top.
- * @param {string} source
- * @param {string} usingLine
- */
 export function upsertUsing(source, usingLine) {
   const trimmed = usingLine.trim();
   const statement = trimmed.endsWith(';') ? trimmed : `${trimmed};`;
@@ -95,13 +72,6 @@ export function upsertUsing(source, usingLine) {
   return `${line}\n${source}`;
 }
 
-/**
- * Replace or insert a nested `public static class` inside a parent type.
- * @param {string} source
- * @param {string} parentTypeName
- * @param {string} nestedClassName
- * @param {string} nestedClassBody Inner members, already indented with 8 spaces
- */
 export function upsertNestedStaticClass(source, parentTypeName, nestedClassName, nestedClassBody) {
   const parent = findTypeSpan(source, parentTypeName);
   if (!parent) {
@@ -126,12 +96,6 @@ export function upsertNestedStaticClass(source, parentTypeName, nestedClassName,
   );
 }
 
-/**
- * Insert a class/interface member before the type's closing brace when missing.
- * @param {string} source
- * @param {string} typeName
- * @param {string} member
- */
 export function upsertTypeMember(source, typeName, member) {
   const span = findTypeSpan(source, typeName);
   if (!span) {
@@ -151,12 +115,6 @@ export function upsertTypeMember(source, typeName, member) {
   );
 }
 
-/**
- * Insert a statement inside a method body when missing.
- * @param {string} source
- * @param {string} methodName
- * @param {string} statement
- */
 export function upsertMethodStatement(source, methodName, statement) {
   const trimmed = statement.trim();
   if (source.includes(trimmed)) {
@@ -180,8 +138,8 @@ export function upsertMethodStatement(source, methodName, statement) {
   const indent = '        ';
   const line = trimmed.startsWith(indent) ? trimmed : `${indent}${trimmed}`;
   const beforeClose = source.slice(0, closeBrace);
-  const needsNewline = beforeClose.endsWith('\n') ? '' : '\n';
+  const closeIndent = /\n([ \t]*)$/.exec(beforeClose)?.[1] ?? '';
   return ensureTrailingNewline(
-    `${beforeClose}${needsNewline}${line}\n${source.slice(closeBrace)}`,
+    `${beforeClose.trimEnd()}\n${line}\n${closeIndent}${source.slice(closeBrace)}`,
   );
 }

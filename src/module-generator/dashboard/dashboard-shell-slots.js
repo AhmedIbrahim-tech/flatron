@@ -2,14 +2,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { paths } from '../modules-orchestrator-helpers.js';
 
-/**
- * Whether the scaffolded React dashboard shell accepts a control in its top bar.
- * The shell belongs to the user, so projects created before a slot existed keep
- * their layout untouched.
- *
- * @param {{ projectRoot?: string }} config
- * @param {'notifications' | 'account'} slot
- */
 export function hasDashboardShellSlot(config, slot) {
   if (!config.projectRoot) {
     return false;

@@ -26,9 +26,6 @@ import { usesPermissionAttributes } from './backend/authorization.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-/**
- * @param {object} resolvedOptions
- */
 export async function generateFeature(resolvedOptions) {
   const projectRoot =
     resolvedOptions.projectRoot ?? (await findProjectRoot(process.cwd()));
@@ -103,9 +100,6 @@ export async function generateFeature(resolvedOptions) {
   );
 }
 
-/**
- * @param {object} context
- */
 async function writeFeature(context) {
   const { projectRoot, manifest, config, backendFiles, frontendFiles, registryUpdates } = context;
   const written = new Set();
@@ -164,11 +158,6 @@ async function writeFeature(context) {
   return { dryRun: false, files: allFiles, config };
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} manifest
- * @param {object} config
- */
 async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
   if (!usesPermissionAttributes(config)) {
     return;
@@ -201,10 +190,6 @@ async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
   logger.success(`Registered permissions for ${config.feature.pluralName}`);
 }
 
-/**
- * @param {object} config
- * @param {object} manifest
- */
 function validateRelationshipTargets(config, manifest) {
   const features = manifest.features ?? {};
   for (const field of config.fields) {
@@ -237,13 +222,7 @@ function validateRelationshipTargets(config, manifest) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} config
- * @param {{ relativePath: string, writeMode?: string }[]} files
- */
 async function findConflicts(projectRoot, config, files) {
-  /** @type {string[]} */
   const conflicts = [];
 
   const markers = [
@@ -272,21 +251,10 @@ async function findConflicts(projectRoot, config, files) {
   return [...new Set(conflicts)];
 }
 
-/**
- * Whether the file on disk is still the sample page this planned file replaces.
- *
- * @param {string} fullPath
- * @param {{ replacesSample?: string }} file
- */
 async function isUntouchedSample(fullPath, file) {
   return Boolean(file.replacesSample) && (await fs.readFile(fullPath, 'utf8')).trim() === file.replacesSample;
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ relativePath: string, contents: string, writeMode?: string }} file
- * @param {boolean} force
- */
 async function writePlannedFile(projectRoot, file, force) {
   const fullPath = path.join(projectRoot, file.relativePath);
   const mode = file.writeMode ?? 'create';
@@ -311,10 +279,6 @@ async function writePlannedFile(projectRoot, file, force) {
   await writeFile(fullPath, file.contents);
 }
 
-/**
- * @param {{ relativePath: string, writeMode?: string }[]} files
- * @param {object} config
- */
 function printDryRun(files, config) {
   logger.info('Dry run — no files will be changed.\n');
   logger.info(`Feature: ${config.feature.singularName} / ${config.feature.pluralName}`);
@@ -336,11 +300,6 @@ function printDryRun(files, config) {
   logger.info('\nNo files changed.');
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} manifest
- * @param {object} config
- */
 async function updateFeatureMetadata(projectRoot, manifest, config) {
   const key = config.feature.camelPluralName;
   const surfaces = [];
@@ -348,7 +307,6 @@ async function updateFeatureMetadata(projectRoot, manifest, config) {
   if (config.surface.public) surfaces.push('public');
 
   manifest.features = manifest.features ?? {};
-  // A feature can be generated one side at a time.
   const previous = manifest.features[key];
   const publicRead = config.generation.backend ? config.surface.public : previous?.publicRead === true;
   manifest.features[key] = {
@@ -366,9 +324,6 @@ async function updateFeatureMetadata(projectRoot, manifest, config) {
   await writeManifest(projectRoot, manifest);
 }
 
-/**
- * @param {object} field
- */
 function serializeFieldMetadata(field) {
   if (field.kind === 'relationship') {
     return {
@@ -405,10 +360,6 @@ function serializeFieldMetadata(field) {
   };
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} config
- */
 async function maybeWriteLocalization(projectRoot, config) {
   if (!config.generation.frontend) {
     return;
@@ -418,23 +369,14 @@ async function maybeWriteLocalization(projectRoot, config) {
   await writeFeatureMessages(frontendDir, config);
 }
 
-/**
- * @param {object} config
- */
 function migrationName(config) {
   return `Add${config.feature.pluralName}Feature`;
 }
 
-/**
- * @param {object} manifest
- */
 function hasBackendCode(manifest) {
   return manifest?.backend?.enabled === true;
 }
 
-/**
- * @param {object} manifest
- */
 function hasAuthentication(manifest) {
   return (
     Boolean(manifest?.modules?.auth?.enabled) ||
@@ -442,9 +384,6 @@ function hasAuthentication(manifest) {
   );
 }
 
-/**
- * @param {string} [cwd]
- */
 export async function listFeatures(cwd = process.cwd()) {
   const projectRoot = await findProjectRoot(cwd);
   if (!projectRoot) {
@@ -495,9 +434,6 @@ export async function listFeatures(cwd = process.cwd()) {
   }
 }
 
-/**
- * @param {{ library: string|null, framework: string|null }} strategy
- */
 function describeFramework(strategy) {
   if (strategy.library === 'react') {
     return `React + ${strategy.framework}`;

@@ -5,19 +5,11 @@ import { readPackageMeta } from '../cli/arguments.js';
 import { logger } from '../utils/logger.js';
 import { requireValue } from '../utils/flag-value.js';
 
-/**
- * Feature generator schema version. Bumped to 4.0.0 for V4 module integration
- * (permissions, domain localization, richText fields).
- */
 export const FEATURE_GENERATOR_VERSION = '4.0.0';
 
-/**
- * @param {string[]} argv
- */
 export function parseFeatureArguments(argv) {
   const args = argv.slice(2);
 
-  /** @type {Record<string, unknown>} */
   const options = {
     featureName: undefined,
     plural: undefined,
@@ -222,13 +214,6 @@ export function parseFeatureArguments(argv) {
   return options;
 }
 
-/**
- * Ensure a --add-relationship value carries the `relationship` discriminator so
- * users can write either the full syntax or a shorthand without it.
- *   "Category:target=Category:type=many-to-one"  ->
- *   "Category:relationship:target=Category:type=many-to-one"
- * @param {string} value
- */
 function ensureRelationshipDefinition(value) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error('Relationship definition cannot be empty.');
@@ -313,10 +298,6 @@ export function printFeatureVersion() {
   process.stdout.write(`${FEATURE_GENERATOR_VERSION}\n`);
 }
 
-/**
- * @param {string} singular
- * @param {string} [plural]
- */
 export function suggestPlural(singular, plural) {
   return deriveFeatureNames(singular, plural).pluralName;
 }

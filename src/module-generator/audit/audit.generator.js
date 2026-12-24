@@ -1,23 +1,3 @@
-/**
- * V4 Audit Trail module generator.
- *
- * Backend:
- *   - AuditLog entity (Domain/Entities) + AuditAction enum — no secrets stored
- *   - AuditSaveChangesInterceptor: captures scalar Created/Updated/Deleted/
- *     Restored changes on SaveChanges and REDACTS password/token/hash/
- *     securitystamp/cookie fields (case-insensitive name match)
- *   - Application Features/AuditLogs Search + GetById guarded by Audit.View
- *   - ICurrentUser for the acting UserId
- *
- * BaseEntity upgrade: if the project's BaseEntity can be made partial, the
- * generator adds CreatedByUserId/UpdatedByUserId/DeletedByUserId via
- * Domain/Common/BaseEntity.Audit.g.cs and stamps them from the interceptor.
- * If BaseEntity cannot be read/upgraded, an interceptor-only variant (audit
- * table without per-entity user columns) is emitted instead.
- *
- * Frontend: read-only audit dashboards for React and Angular.
- */
-
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { upsertTypeMember } from '../../utils/csharp-source.js';
@@ -47,10 +27,6 @@ import {
 } from '../../feature-generator/frontend/angular/angular-registries.js';
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
-/**
- * @param {string} ns
- * @param {{ servicesArch: boolean, minimalApi: boolean, hasAuth: boolean }} options
- */
 function planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }) {
   return minimalApi
     ? {
@@ -63,12 +39,6 @@ function planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }) {
       };
 }
 
-/**
- * The audit endpoints of a project that is about to get authentication. Without this,
- * an audit trail installed earlier would stay readable by anonymous callers.
- *
- * @param {object} config
- */
 export function planProtectedAuditEndpoints(config) {
   return planAuditEndpoints(config.projectName, {
     servicesArch: isServicesArchitecture(config),
@@ -77,9 +47,6 @@ export function planProtectedAuditEndpoints(config) {
   });
 }
 
-/**
- * @param {object} config
- */
 export async function planAuditModule(config) {
   const ns = config.projectName;
   const servicesArch = isServicesArchitecture(config);
@@ -87,11 +54,8 @@ export async function planAuditModule(config) {
   const reactState = getReactStateMode(config);
   const hasAuth = hasAuthConfigured(config);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
-  /** @type {string[]} */
   const notes = [];
 
   registryUpdates.push(registerFeaturePermissions(config, 'Audit', ['View']));
@@ -121,12 +85,10 @@ export async function planAuditModule(config) {
     );
   }
 
-  // Decide how to handle the BaseEntity audit-user columns ----------
   const baseEntity = await resolveBaseEntityUpgrade(config);
   files.push(...baseEntity.files);
   notes.push(...baseEntity.notes);
 
-  // Domain ----------------------------------------------------------
   files.push({
     writeMode: 'ifMissing',
     relativePath: paths.domain('Enums', 'AuditAction.cs'),
@@ -137,7 +99,6 @@ export async function planAuditModule(config) {
     contents: renderAuditLogEntity(ns),
   });
 
-  // Persistence -----------------------------------------------------
   files.push({
     relativePath: paths.infrastructure(
       'Persistence',
@@ -147,17 +108,14 @@ export async function planAuditModule(config) {
     contents: renderAuditLogConfiguration(ns),
   });
 
-  // Interceptor + current user -------------------------------------
   files.push(...currentUserAbstraction(ns));
   files.push({
     relativePath: paths.infrastructure('Auditing', 'AuditSaveChangesInterceptor.cs'),
     contents: renderInterceptor(ns, baseEntity.hasAuditUserFields),
   });
 
-  // Application feature (read-only) --------------------------------
   files.push(...planAuditApplication(ns, { servicesArch, minimalApi, hasAuth }));
 
-  // DI registration -------------------------------------------------
   const { file: registrationFile, registration } = moduleRegistrationFile({
     projectName: ns,
     moduleName: 'Audit',
@@ -176,7 +134,6 @@ export async function planAuditModule(config) {
     'Wire the interceptor into the DbContext registration: AddDbContext((sp, options) => options.AddInterceptors(sp.GetRequiredService<AuditSaveChangesInterceptor>())). EF Core does not auto-discover DI-registered interceptors.',
   );
 
-  // Frontend --------------------------------------------------------
   if (isReact(config)) {
     files.push(...planAuditReact(config, reactState));
     if (reactState === 'redux') {
@@ -243,24 +200,10 @@ export async function planAuditModule(config) {
   });
 }
 
-/* ================================================================== */
-/* BaseEntity upgrade resolution                                      */
-/* ================================================================== */
-
-/**
- * Inspect the project's BaseEntity and decide whether the per-entity audit-user
- * columns can be added via a partial. Returns the files to emit plus whether
- * the interceptor should stamp those columns.
- *
- * @param {object} config
- * @returns {Promise<{ hasAuditUserFields: boolean, files: { relativePath: string, contents: string, writeMode?: string }[], notes: string[] }>}
- */
 async function resolveBaseEntityUpgrade(config) {
   const relative = paths.domain('Common', 'BaseEntity.cs');
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {string[]} */
   const notes = [];
 
   const projectRoot = config.projectRoot;
@@ -304,13 +247,6 @@ async function resolveBaseEntityUpgrade(config) {
   return { hasAuditUserFields: true, files, notes };
 }
 
-/* ================================================================== */
-/* Domain                                                             */
-/* ================================================================== */
-
-/**
- * @param {string} ns
- */
 function renderAuditActionEnum(ns) {
   return `namespace ${ns}.Domain.Enums;
 
@@ -324,18 +260,11 @@ public enum AuditAction
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditLogEntity(ns) {
   return `using ${ns}.Domain.Enums;
 
 namespace ${ns}.Domain.Entities;
 
-/// <summary>
-/// Immutable record of a persisted entity change. Sensitive values (passwords,
-/// tokens, hashes, security stamps, cookies) are redacted before storage.
-/// </summary>
 public sealed class AuditLog
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -346,7 +275,6 @@ public sealed class AuditLog
 
     public AuditAction Action { get; set; }
 
-    /// <summary>JSON payload of redacted scalar changes.</summary>
     public string ChangesJson { get; set; } = string.Empty;
 
     public Guid? UserId { get; set; }
@@ -356,9 +284,6 @@ public sealed class AuditLog
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditLogConfiguration(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -395,14 +320,6 @@ public sealed class AuditLogConfiguration : IEntityTypeConfiguration<AuditLog>
 `;
 }
 
-/* ================================================================== */
-/* Interceptor                                                        */
-/* ================================================================== */
-
-/**
- * @param {string} ns
- * @param {boolean} hasAuditUserFields
- */
 function renderInterceptor(ns, hasAuditUserFields) {
   const baseEntityUsing = hasAuditUserFields
     ? `using ${ns}.Domain.Common;\n`
@@ -438,10 +355,6 @@ using ${ns}.Domain.Enums;
 
 namespace ${ns}.Infrastructure.Auditing;
 
-/// <summary>
-/// Records scalar entity changes on SaveChanges. Field names containing any of
-/// the redacted keywords (case-insensitive) never have their values persisted.
-/// </summary>
 public sealed class AuditSaveChangesInterceptor : SaveChangesInterceptor
 {
     private const string RedactedValue = "***REDACTED***";
@@ -500,7 +413,6 @@ public sealed class AuditSaveChangesInterceptor : SaveChangesInterceptor
 
         foreach (var entry in context.ChangeTracker.Entries().ToArray())
         {
-            // Never audit the audit table itself.
             if (entry.Entity is AuditLog)
             {
                 continue;
@@ -548,7 +460,6 @@ ${stampBlock}
             return AuditAction.Deleted;
         }
 
-        // Detect soft-delete transitions surfaced as Modified state.
         var isDeleted = entry.Properties
             .FirstOrDefault(property => property.Metadata.Name == "IsDeleted");
 
@@ -627,17 +538,7 @@ ${stampBlock}
 `;
 }
 
-/* ================================================================== */
-/* Application feature                                                */
-/* ================================================================== */
-
-/**
- * @param {string} ns
- * @param {{ servicesArch?: boolean, minimalApi?: boolean, hasAuth?: boolean }} [opts]
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planAuditApplication(ns, { servicesArch = false, minimalApi = false, hasAuth = true } = {}) {
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [];
 
   if (servicesArch) {
@@ -699,10 +600,6 @@ function planAuditApplication(ns, { servicesArch = false, minimalApi = false, ha
   return files;
 }
 
-/**
- * @param {string} ns
- * @param {string} [dtoNamespace]
- */
 function renderAuditDto(ns, dtoNamespace = `${ns}.Application.Features.AuditLogs.DTOs`) {
   return `namespace ${dtoNamespace};
 
@@ -725,11 +622,6 @@ public sealed record AuditLogDto
 `;
 }
 
-/**
- * @param {string} ns
- * @param {string} [dtoNamespace]
- * @param {string} [mappingNamespace]
- */
 function renderAuditMappings(
   ns,
   dtoNamespace = `${ns}.Application.Features.AuditLogs.DTOs`,
@@ -759,9 +651,6 @@ public static class AuditLogMappings
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditSearchQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Models;
@@ -787,9 +676,6 @@ public sealed class SearchAuditLogsQuery
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditSearchHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -873,9 +759,6 @@ public sealed class SearchAuditLogsQueryHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditSearchValidator(ns) {
   return `using FluentValidation;
 using ${ns}.Application.Common.Models;
@@ -896,9 +779,6 @@ public sealed class SearchAuditLogsQueryValidator : AbstractValidator<SearchAudi
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditGetByIdQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -910,9 +790,6 @@ public sealed record GetAuditLogByIdQuery(Guid Id) : IRequest<Result<AuditLogDto
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditGetByIdHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -955,9 +832,6 @@ public sealed class GetAuditLogByIdQueryHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditServiceRequests(ns) {
   return `using ${ns}.Application.Common.Models;
 using ${ns}.Domain.Enums;
@@ -979,9 +853,6 @@ public sealed class SearchAuditLogsRequest : SearchRequest
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditServiceValidator(ns) {
   return `using FluentValidation;
 using ${ns}.Application.Common.Models;
@@ -1000,9 +871,6 @@ public sealed class SearchAuditLogsRequestValidator : AbstractValidator<SearchAu
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditServiceInterface(ns) {
   return `using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
@@ -1023,9 +891,6 @@ public interface IAuditLogsService
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderAuditServiceImplementation(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
@@ -1125,11 +990,6 @@ public sealed class AuditLogsService : IAuditLogsService
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} [servicesArch]
- * @param {boolean} [hasAuth]
- */
 function renderAuditController(ns, servicesArch = false, hasAuth = true) {
   const authUsings = hasAuth
     ? `using Microsoft.AspNetCore.Authorization;\nusing ${ns}.API.Attributes;\nusing ${ns}.Application.Common.Authorization;\n`
@@ -1211,11 +1071,6 @@ ${permAttr}    [HttpGet(Router.AuditLogs.ById)]
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} servicesArch
- * @param {boolean} hasAuth
- */
 function renderAuditMinimalApiEndpoints(ns, servicesArch, hasAuth) {
   const authUsings = hasAuth
     ? `using ${ns}.API.Authorization;\nusing ${ns}.Application.Common.Authorization;\n`
@@ -1304,18 +1159,8 @@ public static class AuditLogEndpoints
 `;
 }
 
-/* ================================================================== */
-/* React frontend                                                     */
-/* ================================================================== */
-
-/**
- * @param {object} config
- * @param {'redux' | 'zustand' | 'none'} [reactState]
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planAuditReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('audit', ...segments);
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'auditLog.types.ts'), contents: reactAuditTypes() },
     { relativePath: mod('services', 'auditLogs.routes.ts'), contents: reactAuditRoutes() },
@@ -1892,13 +1737,6 @@ export type { AuditLog } from "./types/auditLog.types";
 `;
 }
 
-/* ================================================================== */
-/* Angular frontend                                                   */
-/* ================================================================== */
-
-/**
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planAuditAngular() {
   const base = (...segments) => paths.angularFeature('audit', ...segments);
   return [

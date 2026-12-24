@@ -1,13 +1,5 @@
-/**
- * Bridge between the in-memory access token and code that cannot use the HTTP
- * interceptor. Written by the SignalR overlay and by the auth module.
- */
 export const ANGULAR_ACCESS_TOKEN_PROVIDER = `import { InjectionToken } from "@angular/core";
 
-/**
- * Reads the current access token. The token only ever lives in memory; the auth
- * module overrides this provider, and anonymous apps return null.
- */
 export const ACCESS_TOKEN_PROVIDER = new InjectionToken<() => string | null>(
   "ACCESS_TOKEN_PROVIDER",
   { providedIn: "root", factory: () => () => null },

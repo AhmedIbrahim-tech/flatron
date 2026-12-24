@@ -4,23 +4,10 @@ import { pluralizePascal, toCamelCase } from '../../utils/feature-naming.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { renderSignalStore } from './signal-store.js';
 
-/**
- * Plan every Angular file for a generated feature.
- *
- * Supports V2 scalar fields plus V3 field kinds:
- *   - scalar (string/int/long/decimal/double/boolean/Guid/DateTime/...)
- *   - enum (single select backed by the numeric values the API uses)
- *   - relationship (single -> `${target}Id`, multiple -> `${target}Ids`)
- *   - file / image (uploaded via multipart to /api/v1/Files, stores the id)
- *
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planAngularFeatureFiles(config) {
   const ctx = buildContext(config);
   const base = getFrontendFilePath(config, 'src', 'app', 'features', ctx.kebabPlural);
 
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [];
 
   files.push({
@@ -31,7 +18,6 @@ export function planAngularFeatureFiles(config) {
     relativePath: path.join(base, 'services', `${ctx.kebab}.service.ts`),
     contents: renderService(ctx),
   });
-  /** @type {[string, (context: typeof ctx) => string][]} */
   const storeFiles = ctx.usesNgRx
     ? [
         ['state', renderState],
@@ -122,9 +108,6 @@ export function planAngularFeatureFiles(config) {
   return files;
 }
 
-/**
- * @param {object} config
- */
 function buildContext(config) {
   const {
     singularName: Singular,
@@ -140,7 +123,6 @@ function buildContext(config) {
   const fields = (config.fields ?? []).map((field) => normalizeNgField(field));
   const surface = config.surface ?? { dashboard: true, public: false };
 
-  /** @type {Map<string, { enumName: string, camelName: string, values: { name: string, value: number }[] }>} */
   const enumMap = new Map();
   for (const field of fields) {
     if (field.kind === 'enum' && !enumMap.has(field.enumName)) {
@@ -171,13 +153,6 @@ function buildContext(config) {
   };
 }
 
-/**
- * The store imports of a page: NgRx pieces, or the feature's signal store.
- *
- * @param {ReturnType<typeof buildContext>} ctx
- * @param {string[]} selectors
- * @param {{ actions$?: boolean }} [options]
- */
 function renderStoreImports(ctx, selectors, options = {}) {
   if (!ctx.usesNgRx) {
     return { framework: '', local: `import { ${ctx.Singular}Store } from "../../store/${ctx.kebab}.store";` };
@@ -191,21 +166,10 @@ ${selectors.map((selector) => `  ${selector},`).join('\n')}
   };
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- * @param {string} member Signal store member
- * @param {string} selector NgRx selector
- */
 function readStore(ctx, member, selector) {
   return ctx.usesNgRx ? `this.store.selectSignal(${selector})` : `this.store.${member}`;
 }
 
-/**
- * Leaves the page once a create or update started here has succeeded.
- *
- * @param {ReturnType<typeof buildContext>} ctx
- * @param {'create' | 'update'} operation
- */
 function renderLeaveAfterSave(ctx, operation) {
   return ctx.usesNgRx
     ? `    inject(Actions)
@@ -214,10 +178,6 @@ function renderLeaveAfterSave(ctx, operation) {
     : '    this.store.saved$.pipe(takeUntilDestroyed()).subscribe(() => this.cancel());';
 }
 
-/**
- * Normalise a raw config field (V2 scalar or V3 kind) into a render model.
- * @param {object} field
- */
 function normalizeNgField(field) {
   const name = field.name;
   const camel = toCamelCase(name);
@@ -228,7 +188,6 @@ function normalizeNgField(field) {
 
   if (kind === 'enum') {
     const enumName = field.enum?.name ?? field.enumName ?? name;
-    // The API serialises enums as numbers, starting at 1 unless declared otherwise.
     const values = (field.enum?.values ?? field.enumValues ?? []).map((option, index) =>
       typeof option === 'string'
         ? { name: option, value: index + 1 }
@@ -253,8 +212,6 @@ function normalizeNgField(field) {
   }
 
   if (kind === 'relationship') {
-    // Flat field model: multiplicity comes from `relationshipType`, and the
-    // wire property names come from `commandIdsName` / `foreignKeyName`.
     const relationshipType =
       field.relationshipType ?? field.relationship?.type ?? null;
     const multiple =
@@ -294,8 +251,6 @@ function normalizeNgField(field) {
   }
 
   if (kind === 'file' || kind === 'image') {
-    // Flat field model: `cardinality` drives multiplicity; the wire property
-    // names come from `commandIdsName` (multiple) / `commandIdName` (single).
     const multiple =
       field.cardinality === 'multiple' || field.media?.multiple === true;
     const control = multiple
@@ -336,9 +291,6 @@ function normalizeNgField(field) {
   };
 }
 
-/**
- * @param {object} field
- */
 function resolveKind(field) {
   const kind = field.kind;
   if (kind) {
@@ -358,18 +310,12 @@ function resolveKind(field) {
   return 'scalar';
 }
 
-/**
- * @param {string} pascal
- */
 function toLabel(pascal) {
   return pascal
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
 }
 
-/**
- * @param {string} value
- */
 function toPascal(value) {
   if (!value) {
     return value;
@@ -377,9 +323,6 @@ function toPascal(value) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-/**
- * @param {string} word
- */
 function singularize(word) {
   if (/ies$/i.test(word)) {
     return word.replace(/ies$/i, 'y');
@@ -393,11 +336,7 @@ function singularize(word) {
   return word;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function scalarValidators(field) {
-  /** @type {string[]} */
   const validators = [];
   if (field.kind === 'scalar') {
     if (field.required && field.type !== 'boolean') {
@@ -428,11 +367,6 @@ function scalarValidators(field) {
   return validators;
 }
 
-/**
- * Resolve the strongly-typed FormControl shape (value type, initial literal, and
- * whether the control is non-nullable) for a normalised field.
- * @param {object} field
- */
 function formControlShape(field) {
   if (field.kind === 'scalar' && field.type === 'boolean') {
     return { type: 'boolean', initial: 'false', nonNullable: true };
@@ -455,13 +389,9 @@ function formControlShape(field) {
   return { type: 'string | null', initial: 'null', nonNullable: false };
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderModel(ctx) {
   const hasEnums = ctx.enums.length > 0;
 
-  /** @type {string[]} */
   const parts = [];
 
   if (hasEnums) {
@@ -524,16 +454,11 @@ ${inputLines.join('\n')}
   return `${parts.join('\n')}\n`;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderService(ctx) {
-  /** @type {string[]} */
   const typeImports = [`${ctx.Singular}`, `${ctx.Singular}Query`];
   if (ctx.ops.create) typeImports.push(`Create${ctx.Singular}Input`);
   if (ctx.ops.update) typeImports.push(`Update${ctx.Singular}Input`);
 
-  /** @type {string[]} */
   const methods = [];
 
   methods.push(`  search(query: ${ctx.Singular}Query): Observable<PaginationResult<${ctx.Singular}>> {
@@ -593,9 +518,6 @@ ${methods.join('\n\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderState(ctx) {
   return `import type { PaginationResult } from "../../../shared/models/pagination";
 import type { ${ctx.Singular} } from "../models/${ctx.kebab}.model";
@@ -622,16 +544,11 @@ export const initial${ctx.Singular}State: ${ctx.Singular}State = {
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderActions(ctx) {
-  /** @type {string[]} */
   const typeImports = [`${ctx.Singular}`, `${ctx.Singular}Query`];
   if (ctx.ops.create) typeImports.push(`Create${ctx.Singular}Input`);
   if (ctx.ops.update) typeImports.push(`Update${ctx.Singular}Input`);
 
-  /** @type {string[]} */
   const events = [];
   events.push(`    "Load ${ctx.Plural}": props<{ query: ${ctx.Singular}Query }>(),`);
   events.push(`    "Load ${ctx.Plural} Success": props<{ result: PaginationResult<${ctx.Singular}> }>(),`);
@@ -679,11 +596,7 @@ ${events.join('\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderReducer(ctx) {
-  /** @type {string[]} */
   const handlers = [];
 
   handlers.push(`  on(${ctx.Singular}Actions.load${ctx.Plural}, (state) => ({
@@ -815,11 +728,7 @@ ${handlers.join(',\n')},
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderEffects(ctx) {
-  /** @type {string[]} */
   const effects = [];
 
   effects.push(`  load${ctx.Plural}$ = createEffect(() =>
@@ -933,9 +842,6 @@ ${effects.join('\n\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderSelectors(ctx) {
   return `import { createFeatureSelector, createSelector } from "@ngrx/store";
 import { ${ctx.featureKey}FeatureKey, type ${ctx.Singular}State } from "./${ctx.kebab}.state";
@@ -966,20 +872,10 @@ export const select${ctx.Singular}Pagination = createSelector(
 `;
 }
 
-/**
- * @param {object} field
- */
 function isDateTime(field) {
   return field.kind === 'scalar' && ['DateTime', 'DateTimeOffset'].includes(field.type);
 }
 
-/**
- * A native select keeps numeric enum values typed and re-applies the selected
- * value when its options arrive after the record.
- * @param {string} control
- * @param {string} id
- * @param {string} options
- */
 function renderNativeSelect(control, id, options) {
   return `        <select
           id="${id}"
@@ -993,9 +889,6 @@ function renderNativeSelect(control, id, options) {
         </select>`;
 }
 
-/**
- * @param {object} field
- */
 function renderFormControlBlock(field) {
   const control = field.control;
   const id = `field-${control}`;
@@ -1014,7 +907,6 @@ function renderFormControlBlock(field) {
       </label>`;
   }
 
-  /** @type {string} */
   let controlEl;
 
   if (field.kind === 'enum') {
@@ -1065,7 +957,6 @@ function renderFormControlBlock(field) {
         />`;
   }
 
-  // A group of checkboxes has no single control for a label to point at.
   const labelEl =
     field.kind === 'relationship' && field.multiple
       ? `        <span id="${id}" class="text-sm font-medium text-zinc-800">${field.label}</span>`
@@ -1078,9 +969,6 @@ ${errorBlock}
       </div>`;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderFormComponent(ctx) {
   const lookups = Array.from(
     new Map(
@@ -1098,9 +986,7 @@ function renderFormComponent(ctx) {
   const usesImage = ctx.fields.some((field) => field.kind === 'image' && !field.multiple);
   const usesMultiFile = ctx.fields.some((field) => isMedia(field) && field.multiple);
 
-  /** @type {string[]} */
   const componentImports = ['ReactiveFormsModule'];
-  /** @type {string[]} */
   const controlImportLines = [];
 
   if (usesMultiLookup) {
@@ -1136,7 +1022,6 @@ function renderFormComponent(ctx) {
       if (validators.length) {
         usesValidators = true;
       }
-      /** @type {string[]} */
       const optionParts = [];
       if (nonNullable) {
         optionParts.push('nonNullable: true');
@@ -1173,7 +1058,6 @@ function renderFormComponent(ctx) {
     );
   }
 
-  // Cleared text inputs hold "", which the API rejects for optional values such as ids.
   const emptyToNull = ctx.fields.filter(
     (field) =>
       field.kind === 'scalar' && field.nullable && ['string', 'Guid'].includes(field.type),
@@ -1202,7 +1086,6 @@ function renderFormComponent(ctx) {
     .map((field) => renderFormControlBlock(field))
     .join('\n\n');
 
-  /** @type {string[]} */
   const modelImports = [`${ctx.Singular}`, `Create${ctx.Singular}Input`];
   const enumTypeImports = ctx.enums.map((meta) => meta.enumName);
   const enumValueImports = ctx.enums.map((meta) => `${meta.enumName}Options`);
@@ -1273,7 +1156,6 @@ ${groupEntries}
       return;
     }
 
-    // Validation guarantees the required values that the controls type as nullable.
     const value = this.form.getRawValue();
     this.formSubmit.emit(${submitValue} as Create${ctx.Singular}Input);
   }
@@ -1281,9 +1163,6 @@ ${groupEntries}
 `;
 }
 
-/**
- * @param {object} field
- */
 function tableCellExpression(field) {
   if (field.kind === 'scalar' && field.type === 'boolean') {
     return `{{ item.${field.control} ? "Yes" : "No" }}`;
@@ -1316,15 +1195,11 @@ function tableCellExpression(field) {
                   <app-stored-file-link [fileId]="fileId" />
                 } @else { — }`;
   }
-  // Angular warns about a fallback on values that can never be null.
   return field.readType.includes('null')
     ? `{{ item.${field.control} ?? "—" }}`
     : `{{ item.${field.control} }}`;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderTableComponent(ctx) {
   const columns = ctx.fields.slice(0, 4);
   const showActions = ctx.ops.update || ctx.ops.delete || ctx.ops.restore;
@@ -1343,7 +1218,6 @@ function renderTableComponent(ctx) {
     )
     .join('\n');
 
-  /** @type {string[]} */
   const actionButtons = [];
   if (ctx.ops.update) {
     actionButtons.push(`                <button
@@ -1389,7 +1263,6 @@ ${actionButtons.join('\n')}
               }`
     : '';
 
-  /** @type {string[]} */
   const outputs = [];
   if (showActions) outputs.push('  readonly readOnly = input(false);');
   if (ctx.ops.update) outputs.push('  readonly edit = output<string>();');
@@ -1451,9 +1324,6 @@ ${outputs.join('\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderFiltersComponent(ctx) {
   return `import { Component, output, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
@@ -1498,11 +1368,7 @@ export class ${ctx.Singular}FiltersComponent {
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderListPage(ctx) {
-  /** @type {string[]} */
   const tableBindings = ['[items]="items()"'];
   if (ctx.ops.update || ctx.ops.delete || ctx.ops.restore) {
     tableBindings.push('[readOnly]="isPublic"');
@@ -1523,7 +1389,6 @@ function renderListPage(ctx) {
         }`
     : '';
 
-  /** @type {string[]} */
   const methods = [];
   methods.push(`  private load(): void {
     ${
@@ -1673,9 +1538,6 @@ ${methods.join('\n\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderCreatePage(ctx) {
   const storeImports = renderStoreImports(
     ctx,
@@ -1740,9 +1602,6 @@ ${renderLeaveAfterSave(ctx, 'create')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderEditPage(ctx) {
   const storeImports = renderStoreImports(
     ctx,
@@ -1798,7 +1657,6 @@ export class Edit${ctx.Singular}PageComponent implements OnInit {
 
   private readonly stored = ${readStore(ctx, 'selected', `selectSelected${ctx.Singular}`)};
 
-  /** The store may still hold the previously opened record while this one loads. */
   readonly selected = computed(() => {
     const current = this.stored();
     return current?.id === this.id ? current : null;
@@ -1844,14 +1702,10 @@ ${renderLeaveAfterSave(ctx, 'update')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderRoutes(ctx, options = {}) {
   const publicOnly = options.publicOnly === true;
   const exportName = publicOnly ? `${ctx.featureKey}PublicRoutes` : `${ctx.featureKey}Routes`;
 
-  /** @type {string[]} */
   const imports = [
     `import { Routes } from "@angular/router";`,
     ...(ctx.usesNgRx
@@ -1882,7 +1736,6 @@ function renderRoutes(ctx, options = {}) {
     ? [`provideState(${ctx.featureKey}FeatureKey, ${ctx.featureKey}Reducer)`, `provideEffects(${ctx.Singular}Effects)`]
     : [`${ctx.Singular}Store`];
 
-  /** @type {string[]} */
   const children = [
     publicOnly
       ? `      { path: "", component: ${ctx.Plural}PageComponent, data: { readonly: true } },`

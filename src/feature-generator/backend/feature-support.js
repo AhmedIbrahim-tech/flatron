@@ -6,13 +6,6 @@ import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isMvc, isRazorPages } from './architecture.js';
 import { projectFeatures, resolveTarget } from './schema-naming.js';
 
-/**
- * Reject backend features that would generate code that cannot compile or would lose
- * data. Runs while planning, before any file is written.
- *
- * @param {object} config
- * @param {{ hasFileStorage?: boolean }} [context]
- */
 export function assertBackendFeatureSupported(config, context = {}) {
   assertSearchAvailable(config);
   assertUniqueMembers(config);
@@ -21,9 +14,6 @@ export function assertBackendFeatureSupported(config, context = {}) {
   assertEnumsMatchExisting(config);
 }
 
-/**
- * @param {object} config
- */
 function assertSearchAvailable(config) {
   const isWeb = isMvc(config.presentation) || isRazorPages(config.presentation);
   if (isWeb && !config.operations.search) {
@@ -33,13 +23,8 @@ function assertSearchAvailable(config) {
   }
 }
 
-/**
- * Every generated entity, DTO, and command member must have a distinct name.
- * @param {object} config
- */
 function assertUniqueMembers(config) {
   const { singularName } = config.feature;
-  /** @type {Map<string, string>} */
   const owners = new Map();
   for (const name of SYSTEM_FIELD_NAMES) {
     owners.set(name, 'the BaseEntity infrastructure');
@@ -68,10 +53,6 @@ function assertUniqueMembers(config) {
   }
 }
 
-/**
- * The display member is read as text from the target entity.
- * @param {object} config
- */
 function assertRelationshipTargets(config) {
   for (const field of groupFields(config.fields).relationships) {
     const target = resolveTarget(config, field);
@@ -97,11 +78,6 @@ function assertRelationshipTargets(config) {
   }
 }
 
-/**
- * Uploaded files are stored as the `StoredFile` entity in the `Files` table.
- * @param {object} config
- * @param {{ hasFileStorage?: boolean }} context
- */
 function assertFilesNameAvailable(config, context) {
   const usesStorage = hasMediaField(config.fields) || context.hasFileStorage === true;
   if (!usesStorage) {
@@ -122,11 +98,6 @@ function assertFilesNameAvailable(config, context) {
   }
 }
 
-/**
- * Enum files are shared between features and never overwritten, so a second feature
- * that declares other values would silently get the first feature's members.
- * @param {object} config
- */
 function assertEnumsMatchExisting(config) {
   if (!config.projectRoot) {
     return;

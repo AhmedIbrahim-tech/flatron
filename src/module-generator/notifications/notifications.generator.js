@@ -1,18 +1,3 @@
-/**
- * V4 Notifications module generator.
- *
- * Backend:
- *   - Notification entity (UserId, Type, Title, Message, TargetUrl?, IsRead,
- *     ReadAtUtc?, CreatedAtUtc) indexed on (UserId, IsRead, CreatedAtUtc)
- *   - GetMyNotifications / GetUnreadCount / MarkAsRead / MarkAllAsRead — every
- *     one resolves the acting user from ICurrentUser.UserId and NEVER trusts a
- *     client-supplied user id (ownership is always enforced server-side)
- *   - Admin SendNotificationToUser guarded by Notifications.Send
- *   - INotificationService abstraction + Infrastructure implementation
- *
- * Frontend: notification bell + unread badge + list page (React and Angular).
- */
-
 import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
 import {
   paths,
@@ -39,18 +24,13 @@ import {
 } from '../../feature-generator/frontend/angular/angular-registries.js';
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
-/**
- * @param {object} config
- */
 export function planNotificationsModule(config) {
   const ns = config.projectName;
   const servicesArch = isServicesArchitecture(config);
   const minimalApi = isMinimalApi(config);
   const reactState = getReactStateMode(config);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
 
   registryUpdates.push(registerFeaturePermissions(config, 'Notifications', ['Send']));
@@ -83,9 +63,7 @@ export function planNotificationsModule(config) {
     );
   }
 
-  // Backend ---------------------------------------------------------
   const realtime = isRealtime(config);
-  /** @type {string[]} */
   const frontendNotes = [];
   files.push(...planNotificationsBackend(ns, { servicesArch, minimalApi, realtime }));
   if (realtime) {
@@ -102,7 +80,6 @@ export function planNotificationsModule(config) {
   });
   files.push(registrationFile);
 
-  // Frontend --------------------------------------------------------
   if (isReact(config)) {
     files.push(...planNotificationsReact(config, reactState));
     if (hasDashboardShellSlot(config, 'notifications')) {
@@ -195,20 +172,10 @@ export function planNotificationsModule(config) {
   });
 }
 
-/* ================================================================== */
-/* Backend                                                            */
-/* ================================================================== */
-
-/**
- * @param {string} ns
- * @param {{ servicesArch?: boolean, minimalApi?: boolean, realtime?: boolean }} [opts]
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 function planNotificationsBackend(
   ns,
   { servicesArch = false, minimalApi = false, realtime = false } = {},
 ) {
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
 
   files.push({
@@ -349,9 +316,6 @@ function planNotificationsBackend(
   return files;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationEntity(ns) {
   return `namespace ${ns}.Domain.Entities;
 
@@ -378,9 +342,6 @@ public sealed class Notification
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationConfiguration(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -410,7 +371,6 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
         builder.Property(entity => entity.TargetUrl)
             .HasMaxLength(2048);
 
-        // Supports the primary access pattern: a user's unread inbox, newest first.
         builder.HasIndex(entity => new
         {
             entity.UserId,
@@ -422,9 +382,6 @@ public sealed class NotificationConfiguration : IEntityTypeConfiguration<Notific
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationServiceAbstraction(ns) {
   return `namespace ${ns}.Application.Abstractions.Notifications;
 
@@ -442,10 +399,6 @@ public interface INotificationService
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} realtime
- */
 function renderNotificationServiceImplementation(ns, realtime) {
   const field = realtime ? '\n    private readonly INotificationPushService _pushService;' : '';
   const constructor = realtime
@@ -463,7 +416,6 @@ function renderNotificationServiceImplementation(ns, realtime) {
   const publish = realtime
     ? `
 
-        // The notification is already stored, so the push never throws on delivery problems.
         await _pushService.PushAsync(
             notification.UserId,
             new NotificationMessage(
@@ -510,9 +462,6 @@ ${constructor}
 `;
 }
 
-/**
- * @param {string} ns
- */
 function planRealtimeBackend(ns) {
   return [
     {
@@ -527,9 +476,6 @@ public sealed record NotificationMessage(
     string? TargetUrl,
     DateTime CreatedAtUtc);
 
-/// <summary>
-/// Delivers a stored notification to the recipient's open sessions.
-/// </summary>
 public interface INotificationPushService
 {
     Task PushAsync(
@@ -546,10 +492,6 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace ${ns}.API.Hubs;
 
-/// <summary>
-/// Server-to-client only. Clients cannot invoke anything here, so one user can never
-/// push a notification to another through the hub.
-/// </summary>
 [Authorize]
 public sealed class NotificationHub : Hub
 {
@@ -608,9 +550,6 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace ${ns}.API.Realtime;
 
-/// <summary>
-/// Access tokens carry the user id in "sub"; cookies carry it in NameIdentifier.
-/// </summary>
 public sealed class SubjectUserIdProvider : IUserIdProvider
 {
     public string? GetUserId(HubConnectionContext connection) =>
@@ -651,13 +590,10 @@ public static class NotificationsRealtimeExtensions
   ];
 }
 
-/**
- * @param {string} ns
- */
 function realtimeProgramUpdate(ns) {
   return {
     relativePath: paths.api('Program.cs'),
-    update: (/** @type {string} */ existing) => {
+    update: (existing) => {
       let content = existing ?? '';
       const usingLine = `using ${ns}.API.DependencyInjection;`;
       if (!content.includes(usingLine)) {
@@ -677,26 +613,14 @@ function realtimeProgramUpdate(ns) {
   };
 }
 
-/**
- * @param {object} config
- */
 function isRealtime(config) {
   return config.manifest?.backend?.realtime === 'signalr';
 }
 
-/**
- * The client only connects when both sides of the project use SignalR.
- *
- * @param {object} config
- */
 function isRealtimeClient(config) {
   return isRealtime(config) && config.manifest?.frontend?.realtime === 'signalr';
 }
 
-/**
- * @param {string} ns
- * @param {string} [dtoNamespace]
- */
 function renderNotificationDto(ns, dtoNamespace = `${ns}.Application.Features.Notifications.DTOs`) {
   return `namespace ${dtoNamespace};
 
@@ -721,11 +645,6 @@ public sealed record NotificationDto
 `;
 }
 
-/**
- * @param {string} ns
- * @param {string} [dtoNamespace]
- * @param {string} [mappingNamespace]
- */
 function renderNotificationMappings(
   ns,
   dtoNamespace = `${ns}.Application.Features.Notifications.DTOs`,
@@ -756,9 +675,6 @@ public static class NotificationMappings
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderGetMyQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Models;
@@ -767,10 +683,6 @@ using ${ns}.Application.Features.Notifications.DTOs;
 
 namespace ${ns}.Application.Features.Notifications.Queries.GetMy;
 
-/// <summary>
-/// Returns the current user's notifications. The user id is resolved from
-/// ICurrentUser server-side; there is intentionally no UserId on this query.
-/// </summary>
 public sealed class GetMyNotificationsQuery
     : PaginationRequest, IRequest<Result<PaginationResult<NotificationDto>>>
 {
@@ -779,9 +691,6 @@ public sealed class GetMyNotificationsQuery
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderGetMyHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -853,9 +762,6 @@ public sealed class GetMyNotificationsQueryHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUnreadCountQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -866,9 +772,6 @@ public sealed record GetUnreadCountQuery : IRequest<Result<int>>;
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUnreadCountHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -917,9 +820,6 @@ public sealed class GetUnreadCountQueryHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderMarkAsReadCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -930,9 +830,6 @@ public sealed record MarkAsReadCommand(Guid Id) : IRequest<Result>;
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderMarkAsReadHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -969,7 +866,6 @@ public sealed class MarkAsReadCommandHandler
                     "You must be signed in to update notifications."));
         }
 
-        // Ownership is enforced in the predicate: a user can only read their own.
         var notification = await _dbContext.Notifications
             .FirstOrDefaultAsync(
                 entity => entity.Id == request.Id && entity.UserId == userId.Value,
@@ -996,9 +892,6 @@ public sealed class MarkAsReadCommandHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderMarkAllAsReadCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -1009,9 +902,6 @@ public sealed record MarkAllAsReadCommand : IRequest<Result<int>>;
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderMarkAllAsReadHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -1071,19 +961,12 @@ public sealed class MarkAllAsReadCommandHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderSendCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
 
 namespace ${ns}.Application.Features.Notifications.Commands.Send;
 
-/// <summary>
-/// Admin-only: sends a notification to an arbitrary user. Requires the
-/// Notifications.Send permission (enforced at the controller).
-/// </summary>
 public sealed record SendNotificationToUserCommand : IRequest<Result>
 {
     public Guid TargetUserId { get; init; }
@@ -1099,9 +982,6 @@ public sealed record SendNotificationToUserCommand : IRequest<Result>
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderSendHandler(ns) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Notifications;
@@ -1138,9 +1018,6 @@ public sealed class SendNotificationToUserCommandHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderSendValidator(ns) {
   return `using FluentValidation;
 
@@ -1174,9 +1051,6 @@ public sealed class SendNotificationToUserCommandValidator
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationsServiceRequests(ns) {
   return `using ${ns}.Application.Common.Models;
 
@@ -1202,9 +1076,6 @@ public sealed record SendNotificationToUserRequest
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationsServiceValidator(ns) {
   return `using FluentValidation;
 using ${ns}.Application.Modules.Notifications.DTOs;
@@ -1228,9 +1099,6 @@ public sealed class SendNotificationToUserRequestValidator
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationsServiceInterface(ns) {
   return `using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
@@ -1257,9 +1125,6 @@ public interface INotificationsService
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderNotificationsServiceImplementation(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Identity;
@@ -1432,10 +1297,6 @@ public sealed class NotificationsService : INotificationsService
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} [servicesArch]
- */
 function renderController(ns, servicesArch = false) {
   if (servicesArch) {
     return `using Microsoft.AspNetCore.Authorization;
@@ -1570,10 +1431,6 @@ public sealed class NotificationsController : ApiControllerBase
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} servicesArch
- */
 function renderMinimalApiEndpoints(ns, servicesArch) {
   if (servicesArch) {
     return `using Microsoft.AspNetCore.Builder;
@@ -1736,19 +1593,9 @@ public static class NotificationEndpoints
 `;
 }
 
-/* ================================================================== */
-/* React frontend                                                     */
-/* ================================================================== */
-
-/**
- * @param {object} config
- * @param {'redux' | 'zustand' | 'none'} [reactState]
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planNotificationsReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('notifications', ...segments);
   const realtime = isRealtimeClient(config);
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'notification.types.ts'), contents: reactTypes() },
     { relativePath: mod('services', 'notifications.routes.ts'), contents: reactRoutes() },
@@ -1816,11 +1663,6 @@ function planNotificationsReact(config, reactState = 'redux') {
   return files;
 }
 
-/**
- * Idempotently render the bell in the signed-in dashboard layout.
- *
- * @param {object} config
- */
 function reactBellUpdate(config) {
   const importLine =
     'import { NotificationBell } from "@/modules/notifications/components/NotificationBell";';
@@ -1828,7 +1670,7 @@ function reactBellUpdate(config) {
     relativePath: isNext(config)
       ? paths.client('app', '(dashboard)', 'layout.tsx')
       : paths.client('app', 'layouts', 'DashboardLayout.tsx'),
-    update: (/** @type {string} */ existing) => {
+    update: (existing) => {
       const anchor = /^( *)Link=\{AppLink\}$/m;
       if (!existing || existing.includes('NotificationBell') || !anchor.test(existing)) {
         return existing;
@@ -1844,10 +1686,6 @@ function reactBellUpdate(config) {
   };
 }
 
-/**
- * One connection is shared by every mounted consumer and follows their
- * lifetime, which is bound to the signed-in user.
- */
 function reactRealtime() {
   return `import * as signalR from "@microsoft/signalr";
 import { getAccessToken } from "@/lib/api/access-token";
@@ -1865,12 +1703,7 @@ function notifyListeners() {
   listeners.forEach((listener) => listener());
 }
 
-/**
- * Opens the hub connection. While it is down, listeners are called on an
- * interval instead, so consumers fall back to polling until it is restored.
- */
 function openConnection() {
-  // The token authenticates JWT projects; the credentials authenticate cookie projects.
   const connection = new signalR.HubConnectionBuilder()
     .withUrl(HUB_URL, {
       accessTokenFactory: () => getAccessToken() ?? "",
@@ -1885,7 +1718,7 @@ function openConnection() {
     try {
       await connection.start();
     } catch {
-      return; // The interval below keeps polling and tries again.
+      return;
     }
     if (!isClosed) {
       notifyListeners();
@@ -1913,10 +1746,6 @@ function openConnection() {
   };
 }
 
-/**
- * Calls the listener whenever notifications may have changed: on a push, after
- * the connection is established or restored, and periodically while it is down.
- */
 export function subscribeToNotifications(listener: Listener): () => void {
   listeners.add(listener);
   closeConnection ??= openConnection();
@@ -1932,12 +1761,6 @@ export function subscribeToNotifications(listener: Listener): () => void {
 `;
 }
 
-/**
- * Effect that keeps a consumer up to date. Without SignalR only the unread
- * counter is polled.
- *
- * @param {boolean} realtime
- */
 function reactUpdatesEffect(realtime) {
   if (realtime) {
     return `  useEffect(() => {
@@ -1970,7 +1793,6 @@ function reactUpdatesEffect(realtime) {
   }, [tracksUnread, refreshUnread]);`;
 }
 
-/** Imports and setup lines shared by the three hook variants. */
 const REACT_REALTIME_IMPORTS = `import { useAuth } from "@/modules/auth/hooks/useAuth";
 `;
 const REACT_REALTIME_SETUP = `  const userId = useAuth().user?.id;
@@ -2148,7 +1970,7 @@ type NotificationsState = {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
-${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsRequest | null;\n' : ''}  isLoading: boolean;
+${realtime ? '  query: MyNotificationsRequest | null;\n' : ''}  isLoading: boolean;
   error: string | null;
 };
 
@@ -2472,7 +2294,7 @@ type NotificationsStoreState = {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
-${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsRequest | null;\n' : ''}  isLoading: boolean;
+${realtime ? '  query: MyNotificationsRequest | null;\n' : ''}  isLoading: boolean;
   error: string | null;
   setPageResult: (result: PaginationResult<AppNotification>) => void;
   setUnreadCount: (count: number) => void;
@@ -2569,7 +2391,7 @@ ${
     notificationsService
       .getUnreadCount()
       .then((count) => setUnreadCount(count))
-      .catch(() => undefined); // Background refreshes fail silently.
+      .catch(() => undefined);
   }, [setUnreadCount]);
 
   const read = useCallback(
@@ -2646,7 +2468,7 @@ ${
     notificationsService
       .getUnreadCount()
       .then((count) => setUnreadCount(count))
-      .catch(() => undefined); // Background refreshes fail silently.
+      .catch(() => undefined);
   }, []);
 
   const read = useCallback(async (id: string) => {
@@ -2703,14 +2525,6 @@ export type { AppNotification } from "./types/notification.types";
 `;
 }
 
-/* ================================================================== */
-/* Angular frontend                                                   */
-/* ================================================================== */
-
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planNotificationsAngular(config) {
   const base = (...segments) => paths.angularFeature('notifications', ...segments);
   const realtime = isRealtimeClient(config);
@@ -2743,27 +2557,16 @@ function planNotificationsAngular(config) {
   ];
 }
 
-/**
- * The bell lives in the dashboard layout, so its state is provided at the root.
- *
- * @param {string} existing
- */
 function ngAppConfigUpdate(existing) {
   if (!existing || existing.includes('provideNotifications()')) {
     return existing;
   }
   return `import { provideNotifications } from "./features/notifications/notification.providers";\n${existing}`.replace(
-    // After auth when present: the live updates follow the signed-in user.
     /(providers:\s*\[(?:\r?\n\s*\.\.\.provideAuth\(\),)?)(\r?\n)/,
     '$1$2    provideNotifications(),$2',
   );
 }
 
-/**
- * Idempotently replace the placeholder of the scaffolded top bar with the bell.
- *
- * @param {string} existing
- */
 function ngBellUpdate(existing) {
   const placeholder = /<div class="ui-relative">\s*<button[^>]*\(click\)="notifyOpen[\s\S]*?\n {12}<\/div>/;
   if (!existing || existing.includes('NotificationBellComponent') || !placeholder.test(existing)) {
@@ -2783,7 +2586,6 @@ import { NotificationEffects } from "./store/notification.effects";
 import { notificationsReducer } from "./store/notification.reducer";
 import { notificationsFeatureKey } from "./store/notification.state";
 
-/** Registered at the root because the dashboard bell is always on screen. */
 export function provideNotifications(): EnvironmentProviders {
   return makeEnvironmentProviders([
     provideState(notificationsFeatureKey, notificationsReducer),
@@ -2806,16 +2608,10 @@ export class NotificationRealtimeService {
   private readonly hubUrl = \`\${inject(APP_CONFIG_TOKEN).apiUrl}/hubs/notifications\`;
   private readonly readAccessToken = inject(ACCESS_TOKEN_PROVIDER);
 
-  /**
-   * Holds one hub connection per subscription and emits whenever notifications
-   * may have changed: on a push, after the connection is established or
-   * restored, and periodically while it is down.
-   */
   changes(): Observable<void> {
     return new Observable<void>((subscriber) => {
       let stop: (() => void) | null = null;
 
-      // Loaded on demand to keep the client out of the initial bundle.
       void import("@microsoft/signalr").then(
         (signalR) => {
           if (!subscriber.closed) {
@@ -2835,7 +2631,6 @@ export class NotificationRealtimeService {
   }
 
   private connect(signalR: typeof import("@microsoft/signalr"), notify: () => void): () => void {
-    // The token authenticates JWT projects; the credentials authenticate cookie projects.
     const connection = new signalR.HubConnectionBuilder()
       .withUrl(this.hubUrl, {
         accessTokenFactory: () => this.readAccessToken() ?? "",
@@ -2849,7 +2644,7 @@ export class NotificationRealtimeService {
       try {
         await connection.start();
       } catch {
-        return; // The interval below keeps polling and tries again.
+        return;
       }
       notify();
     };
@@ -2958,7 +2753,7 @@ export interface NotificationsState {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
-${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsQuery | null;\n' : ''}  status: RequestStatus;
+${realtime ? '  query: MyNotificationsQuery | null;\n' : ''}  status: RequestStatus;
   error: string | null;
 }
 
@@ -3070,7 +2865,6 @@ ${
       ? `  private readonly store = inject(Store);
   private readonly realtime = inject(NotificationRealtimeService);
 
-  /** Connected for as long as the same user stays signed in. */
   live$ = createEffect(() =>
     this.store.select(selectAuthUser).pipe(
       map((user) => user?.id ?? null),

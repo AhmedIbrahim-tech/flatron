@@ -9,10 +9,6 @@ import {
 } from './authorization.js';
 import { applicationFeatureName, planRouterUpdate } from './clean-architecture.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planApiFiles(config) {
   const { pluralName } = config.feature;
 
@@ -26,13 +22,9 @@ export function planApiFiles(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
 export function planApiRegistryUpdates(config) {
   const { pluralName } = config.feature;
   const ops = config.operations;
-  /** @type {{ name: string, suffix?: string }[]} */
   const routes = [{ name: 'Root' }];
 
   if (ops.list) {
@@ -62,15 +54,11 @@ export function planApiRegistryUpdates(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
 function renderController(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
 
-  /** @type {string[]} */
   const usings = [
     'using MediatR;',
     'using Microsoft.AspNetCore.Mvc;',
@@ -106,7 +94,6 @@ function renderController(config) {
     usings.push(`using ${ns}.Application.Features.${applicationFeatureName(config)}.Commands.Restore;`);
   }
 
-  /** @type {string[]} */
   const actions = [];
 
   if (ops.list) {
@@ -208,15 +195,11 @@ ${actions.join('\n\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
 function renderServiceController(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
 
-  /** @type {string[]} */
   const usings = [
     'using Microsoft.AspNetCore.Mvc;',
     `using ${ns}.API.Contracts;`,
@@ -229,7 +212,6 @@ function renderServiceController(config) {
     usings.push(`using ${ns}.Application.Common.Models;`);
   }
 
-  /** @type {string[]} */
   const actions = [];
 
   if (ops.list) {

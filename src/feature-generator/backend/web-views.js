@@ -3,25 +3,10 @@ import { acceptedExtensions } from './file-policy.js';
 import { allowsPublicRead } from '../feature-profile.js';
 import { fieldLabel } from './web-forms.js';
 
-/**
- * Razor markup shared by the MVC views and the Razor Pages of a feature.
- *
- * @typedef {object} ViewTarget
- * @property {(action: string, id?: string) => string} link - tag helper attributes that open an action
- * @property {string} form - attributes of the form element that posts to the current action
- */
-
 const LONG_TEXT_LENGTH = 500;
 
-/** Rich text is HTML from users: it is always shown encoded, never rendered. */
 const richText = (expression) => `<div style="white-space: pre-wrap">${expression}</div>`;
 
-/**
- * Visitors can open the page of a public feature but cannot use its management links.
- * @param {object} config
- * @param {string} markup
- * @param {string} indent
- */
 function forSignedInUsers(config, markup, indent) {
   if (!markup || !allowsPublicRead(config)) {
     return markup;
@@ -30,12 +15,6 @@ function forSignedInUsers(config, markup, indent) {
   return `${indent}@if (User.Identity?.IsAuthenticated == true)\n${indent}{\n${body}${indent}}\n`;
 }
 
-/**
- * @param {object} config
- * @param {ViewTarget} target
- * @param {string} model - expression of the PaginationResult
- * @param {string} searchTerm - expression of the current search term
- */
 export function renderIndexBody(config, target, model, searchTerm) {
   const { pluralName } = config.feature;
   const ops = config.operations;
@@ -111,13 +90,6 @@ ${rowLinks}
 `;
 }
 
-/**
- * @param {object} config
- * @param {ViewTarget} target
- * @param {'Create' | 'Edit'} action
- * @param {string} partial - attribute that passes the form model to the partial
- * @param {string} hiddenPrefix - `` or `Input.`
- */
 export function renderFormBody(config, target, action, partial, hiddenPrefix) {
   const { singularName } = config.feature;
   const title = `${action} ${fieldLabel(singularName)}`;
@@ -152,11 +124,6 @@ ${hidden}            <partial name="_${singularName}Form" ${partial} />
 `;
 }
 
-/**
- * Inputs shared by the create and edit forms.
- * @param {object} config
- * @param {string} modelType
- */
 export function renderFormPartial(config, modelType) {
   const groups = groupFields(config.fields);
   const inputs = [
@@ -258,11 +225,6 @@ function multipleFileInput(field) {
 </div>`;
 }
 
-/**
- * Definition list used by the details and delete pages.
- * @param {object} config
- * @param {string} item - expression of the DTO
- */
 function definitionList(config, item) {
   const groups = groupFields(config.fields);
   const rows = [
@@ -303,11 +265,6 @@ ${rows.map(([name, value]) => `        <dt class="col-sm-3">${fieldLabel(name)}<
     </dl>`;
 }
 
-/**
- * @param {object} config
- * @param {ViewTarget} target
- * @param {string} item
- */
 export function renderDetailsBody(config, target, item) {
   const title = fieldLabel(config.feature.singularName);
   return `@{
@@ -325,11 +282,6 @@ ${forSignedInUsers(config, config.operations.update ? `    <a ${target.link('Edi
 `;
 }
 
-/**
- * @param {object} config
- * @param {ViewTarget} target
- * @param {string} item
- */
 export function renderDeleteBody(config, target, item) {
   const title = `Delete ${fieldLabel(config.feature.singularName)}`;
   return `@{

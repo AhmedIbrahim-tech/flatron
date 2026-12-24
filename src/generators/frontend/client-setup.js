@@ -4,18 +4,12 @@ import { ensureDir, pathExists } from '../../utils/filesystem.js';
 
 export const STAGING_DIR_NAME = 'temp-frontend-scaffold';
 
-/**
- * @param {string} targetDirectory
- * @param {string} frontendDirectory
- * @param {string} folderName
- */
 export async function promoteStagingClient(targetDirectory, frontendDirectory, folderName) {
   const stagingDir = path.join(targetDirectory, STAGING_DIR_NAME);
   await ensureDir(frontendDirectory);
 
   if (path.resolve(stagingDir) !== path.resolve(frontendDirectory)) {
     if (path.resolve(frontendDirectory) === path.resolve(targetDirectory)) {
-      // Frontend-only: move all files from staging into targetDirectory
       const entries = await fs.readdir(stagingDir);
       for (const entry of entries) {
         const src = path.join(stagingDir, entry);
@@ -24,7 +18,6 @@ export async function promoteStagingClient(targetDirectory, frontendDirectory, f
       }
       await fs.rm(stagingDir, { recursive: true, force: true });
     } else {
-      // Full stack: rename staging dir to frontendDirectory (e.g. Frontend/)
       if (await pathExists(frontendDirectory)) {
         await fs.rm(frontendDirectory, { recursive: true, force: true });
       }
@@ -32,7 +25,6 @@ export async function promoteStagingClient(targetDirectory, frontendDirectory, f
     }
   }
 
-  // Set npm package name cleanly based on project name without "client" or "web-client"
   const cleanPackageName = folderName.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
   await setClientPackageName(frontendDirectory, cleanPackageName);
   await replaceStagingName(frontendDirectory, cleanPackageName);
@@ -40,13 +32,6 @@ export async function promoteStagingClient(targetDirectory, frontendDirectory, f
   return frontendDirectory;
 }
 
-/**
- * Framework CLIs repeat the scaffold folder name in the page title and in the
- * Angular workspace (project key, build targets, output path).
- *
- * @param {string} clientDir
- * @param {string} name
- */
 async function replaceStagingName(clientDir, name) {
   for (const segments of [['index.html'], ['angular.json'], ['src', 'index.html']]) {
     const filePath = path.join(clientDir, ...segments);
@@ -64,10 +49,6 @@ async function replaceStagingName(clientDir, name) {
   }
 }
 
-/**
- * @param {string} clientDir
- * @param {string} packageName
- */
 export async function setClientPackageName(clientDir, packageName) {
   const packageJsonPath = path.join(clientDir, 'package.json');
   if (!(await pathExists(packageJsonPath))) {

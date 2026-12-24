@@ -5,9 +5,6 @@ import { buildDefaultModulesBlock } from '../module-generator/module.registry.js
 import { resolveProjectPaths } from '../utils/project-paths.js';
 import { CURRENT_DOTNET_VERSION, CURRENT_TARGET_FRAMEWORK } from '../utils/dotnet.js';
 
-/**
- * @param {object} options
- */
 export async function writeGenerationManifest(options) {
   const pkg = readPackageMeta();
   const backend = options.backend?.enabled || options.backend === true
@@ -31,8 +28,6 @@ export async function writeGenerationManifest(options) {
     dashboard: options.modules?.dashboard ?? options.dashboard,
   });
 
-  // Manifest starts with modules disabled; installEnabledModules flips them
-  // after scaffolding so the authoritative state matches installed files.
   const initialModules = Object.fromEntries(
     Object.entries(modules).map(([key, value]) => [
       key,

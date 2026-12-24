@@ -4,20 +4,6 @@ import { validateFieldName } from '../utils/safe-generation.js';
 
 const BANNED = /\b(eval|Function|require|import|process|child_process|constructor|prototype|__proto__)\b/i;
 
-/**
- * Parse a --field / --add-field / --add-relationship definition.
- *
- * V2 (scalar):
- *   "Name:string:required:max=200"
- * V3 (kinds):
- *   "Category:relationship:target=Category:type=many-to-one:required:display=Name:delete=restrict"
- *   "Status:enum:name=ProductStatus:values=Draft|Active|Archived:required"
- *   "CoverImage:image:single:max-size=5242880"
- *   "Gallery:image:multiple:max-files=8"
- *   "Tags:relationship:target=Tag:type=many-to-many:display=Name"
- *
- * @param {string} raw
- */
 export function parseFieldFlag(raw) {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error('Field definition cannot be empty.');
@@ -77,14 +63,7 @@ export function parseFieldFlag(raw) {
   );
 }
 
-/**
- * @param {string} name
- * @param {string} type
- * @param {string[]} tokens
- * @param {string} raw
- */
 function parseScalarField(name, type, tokens, raw) {
-  /** @type {Record<string, unknown>} */
   const options = {
     name,
     kind: 'scalar',
@@ -150,13 +129,7 @@ function parseScalarField(name, type, tokens, raw) {
   return normalizeField(options);
 }
 
-/**
- * @param {string} name
- * @param {string[]} tokens
- * @param {string} raw
- */
 function parseEnumField(name, tokens, raw) {
-  /** @type {Record<string, unknown>} */
   const options = {
     name,
     kind: 'enum',
@@ -202,13 +175,7 @@ function parseEnumField(name, tokens, raw) {
   return normalizeField(options);
 }
 
-/**
- * @param {string} name
- * @param {string[]} tokens
- * @param {string} raw
- */
 function parseRelationshipField(name, tokens, raw) {
-  /** @type {Record<string, unknown>} */
   const options = {
     name,
     kind: 'relationship',
@@ -276,14 +243,7 @@ function parseRelationshipField(name, tokens, raw) {
   return normalizeField(options);
 }
 
-/**
- * @param {string} name
- * @param {'file' | 'image'} kind
- * @param {string[]} tokens
- * @param {string} raw
- */
 function parseMediaField(name, kind, tokens, raw) {
-  /** @type {Record<string, unknown>} */
   const options = {
     name,
     kind,
@@ -335,10 +295,6 @@ function parseMediaField(name, kind, tokens, raw) {
   return normalizeField(options);
 }
 
-/**
- * @param {string} token
- * @param {string} raw
- */
 function splitOption(token, raw) {
   const eq = token.indexOf('=');
   if (eq === -1) {
@@ -350,10 +306,6 @@ function splitOption(token, raw) {
   };
 }
 
-/**
- * @param {string} value
- * @param {string} label
- */
 function parseIntStrict(value, label) {
   if (!/^-?\d+$/.test(value)) {
     throw new Error(`Invalid integer for ${label}: ${value}`);
@@ -362,10 +314,6 @@ function parseIntStrict(value, label) {
   return Number.parseInt(value, 10);
 }
 
-/**
- * @param {string} value
- * @param {string} label
- */
 function parseNumberStrict(value, label) {
   if (!/^-?\d+(\.\d+)?$/.test(value)) {
     throw new Error(`Invalid number for ${label}: ${value}`);
@@ -374,11 +322,6 @@ function parseNumberStrict(value, label) {
   return Number(value);
 }
 
-/**
- * Format a normalized field back into its canonical --field string representation.
- * @param {object} field
- * @returns {string}
- */
 export function formatFieldFlag(field) {
   if (!field || typeof field !== 'object') {
     return '';
@@ -428,7 +371,6 @@ export function formatFieldFlag(field) {
     return `${field.name}:richText:${req}`;
   }
 
-  // Scalar fields
   if (field.type === 'string') {
     const parts = [field.name, 'string', req];
     if (field.maxLength != null) parts.push(`max=${field.maxLength}`);

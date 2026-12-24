@@ -8,17 +8,10 @@ import { isMvc, isRazorPages } from './architecture.js';
 import { planPublicFileAccess } from './public-access.js';
 import { preserveBom } from './source-text.js';
 
-/**
- * @param {object} config
- */
 export function usesPermissionAttributes(config) {
   return usesIdentityAuth(config) && config.permissions === true;
 }
 
-/**
- * @param {object} config
- * @param {'View' | 'Create' | 'Update' | 'Delete' | 'Restore'} action
- */
 export function methodPermissionAttribute(config, action) {
   if (!usesPermissionAttributes(config)) {
     return '';
@@ -27,25 +20,14 @@ export function methodPermissionAttribute(config, action) {
   return `    [HasPermission(PermissionConstants.${constant})]\n`;
 }
 
-/**
- * Authorization of the list and details actions, which visitors may use when the feature
- * has a public surface.
- * @param {object} config
- */
 export function publicReadAttribute(config) {
   return allowsPublicRead(config) ? '    [AllowAnonymous]\n' : methodPermissionAttribute(config, 'View');
 }
 
-/**
- * Class-level authorization for a Razor Page, where a page maps to one action.
- * @param {object} config
- * @param {'View' | 'Create' | 'Update' | 'Delete'} action
- */
 export function pageAuthorizationAttribute(config, action) {
   if (!usesIdentityAuth(config)) {
     return '';
   }
-  // The View pages are the list and the details page.
   if (action === 'View' && allowsPublicRead(config)) {
     return '[AllowAnonymous]\n';
   }
@@ -54,12 +36,6 @@ export function pageAuthorizationAttribute(config, action) {
     : '[Authorize]\n';
 }
 
-/**
- * Endpoint convention call for Minimal APIs, indented for a mapped route.
- * @param {object} config
- * @param {'View' | 'Create' | 'Update' | 'Delete' | 'Restore'} action
- * @param {string} route
- */
 export function endpointAuthorization(config, action, route) {
   if (!usesIdentityAuth(config)) {
     return '';
@@ -72,18 +48,10 @@ export function endpointAuthorization(config, action, route) {
     : '\n        .RequireAuthorization()';
 }
 
-/**
- * @param {object} config
- * @param {string} route
- */
 function isPublicRoute(config, route) {
   return allowsPublicRead(config) && ['Search', 'ById'].includes(route);
 }
 
-/**
- * @param {object} config
- * @param {string} route
- */
 export function endpointAuthorizationUsings(config, route) {
   if (!usesPermissionAttributes(config) || isPublicRoute(config, route)) {
     return [];
@@ -94,9 +62,6 @@ export function endpointAuthorizationUsings(config, route) {
   ];
 }
 
-/**
- * @param {object} config
- */
 export function authorizationUsings(config) {
   if (!usesIdentityAuth(config)) {
     return [];
@@ -113,9 +78,6 @@ export function authorizationUsings(config) {
   return usings;
 }
 
-/**
- * @param {object} config
- */
 export function controllerAuthorizationAttribute(config) {
   if (!usesIdentityAuth(config)) {
     return '';
@@ -123,14 +85,6 @@ export function controllerAuthorizationAttribute(config) {
   return '[Authorize]\n';
 }
 
-/**
- * Idempotently require an authenticated user in a generated controller, page model, or
- * Minimal API endpoint file. Files generated while the project had no authentication
- * stay anonymous otherwise.
- *
- * @param {string} source
- * @returns {string}
- */
 export function requireAuthorizationInSource(source) {
   if (!source?.trim() || /\[(?:Authorize|HasPermission|AllowAnonymous)\b|\.RequireAuthorization\(|\.AllowAnonymous\(/.test(source)) {
     return source;
@@ -153,11 +107,6 @@ export function requireAuthorizationInSource(source) {
   );
 }
 
-/**
- * Keep the list and details of a public feature open after its endpoints were closed.
- * @param {string} source Output of `requireAuthorizationInSource`
- * @returns {string}
- */
 export function allowPublicReadInSource(source) {
   if (/\.WithTags\(/.test(source)) {
     return /Router\.\w+\.(?:Search|ById)\b/.test(source)
@@ -173,23 +122,12 @@ export function allowPublicReadInSource(source) {
   );
 }
 
-/**
- * Require authentication on every generated feature and file endpoint of a project.
- * The auth module installer calls this when authentication is added to a project that
- * already has features. Visitors keep read access to features with a public surface,
- * which are marked with `publicRead` in the manifest.
- *
- * @param {string} projectRoot
- * @param {object} manifest
- * @returns {Promise<string[]>} Relative paths that were changed.
- */
 export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, manifest) {
   const presentation = manifest?.backend?.presentation ?? 'controllers';
   const features = Object.values(manifest?.features ?? {}).filter((feature) => feature?.backend !== false);
   const plurals = features.map((feature) => feature.plural);
   const at = (...segments) => getBackendFilePath(manifest, ...segments);
 
-  /** @type {string[]} */
   const candidates = [];
   const publicFiles = new Set();
   if (presentation === 'minimal-api') {
@@ -223,7 +161,6 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
     }
   }
 
-  /** @type {string[]} */
   const changed = [];
   for (const relative of candidates) {
     const absolute = path.join(projectRoot, relative);
@@ -245,7 +182,6 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
     projectName: manifest.projectName,
     projectFeatures: manifest.features ?? {},
     presentation,
-    // The manifest records the new mode only after the module is installed.
     authentication: 'identity',
   });
   for (const { relativePath, update } of fileAccess) {
@@ -259,10 +195,6 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
   return changed;
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} relativeDir
- */
 async function csharpFilesIn(projectRoot, relativeDir) {
   const absolute = path.join(projectRoot, relativeDir);
   if (!(await pathExists(absolute))) {

@@ -1,10 +1,3 @@
-/**
- * Generated pages are written once with utility classes. Projects styled with
- * Bootstrap get the same markup with every class list translated here, so there
- * is a single set of templates and a single place that knows both vocabularies.
- */
-
-/** Spacing steps: the utility scale mapped to the nearest Bootstrap step. */
 const SPACING = {
   '0.5': 1, 1: 1, '1.5': 2, 2: 2, 3: 2, 4: 3, 5: 4, 6: 4, 8: 5, 10: 5, 16: 5,
 };
@@ -12,7 +5,6 @@ const SPACING_PREFIXES = {
   p: 'p', px: 'px', py: 'py', pb: 'pb', pl: 'ps', mr: 'me', mt: 'mt', mb: 'mb', my: 'my', gap: 'gap',
 };
 
-/** An empty value means Bootstrap already looks that way without a class. */
 const TOKENS = {
   flex: 'd-flex',
   'inline-flex': 'd-inline-flex',
@@ -86,7 +78,6 @@ const TOKENS = {
   'animate-pulse': '',
   'prose-zinc': '',
   'max-w-none': '',
-  // Shapes Bootstrap has no utility for; defined in BOOTSTRAP_STYLESHEET.
   'border-dashed': 'ui-dashed',
   'whitespace-pre-wrap': 'ui-pre-wrap',
   'divide-y': 'ui-divided',
@@ -94,7 +85,6 @@ const TOKENS = {
   'divide-zinc-200': '',
 };
 
-/** Values without a Bootstrap utility, as `ui-` classes of the project stylesheet. */
 const SIZES = {
   'h-5': 'height: 1.25rem',
   'h-8': 'height: 2rem',
@@ -121,7 +111,6 @@ const SIZES = {
 };
 const sizeClass = (token) => `ui-${token.replace(/[[\]]/g, '').replace('.', '-')}`;
 
-/** Styles that accompany the translated classes; written once per project. */
 export const BOOTSTRAP_STYLESHEET = `@import "bootstrap/dist/css/bootstrap.min.css";
 
 body {
@@ -131,7 +120,6 @@ body {
   font-family: var(--ui-font);
 }
 
-/* Links follow the surrounding text, as in the application shell. */
 a {
   color: inherit;
   text-decoration: none;
@@ -154,10 +142,6 @@ ${Object.entries(SIZES)
   .join('\n\n')}
 `;
 
-/**
- * @param {string} token
- * @returns {string}
- */
 function translateToken(token) {
   if (Object.hasOwn(TOKENS, token)) {
     return TOKENS[token];
@@ -165,7 +149,6 @@ function translateToken(token) {
   if (Object.hasOwn(SIZES, token)) {
     return sizeClass(token);
   }
-  // State and part variants are built into the Bootstrap components.
   if (/^(?:hover|disabled|file|last):/.test(token)) {
     return '';
   }
@@ -178,16 +161,8 @@ function translateToken(token) {
 
 const LAYOUT = /^(?:w-(?!4$)|m[tby]-|mx-auto$|max-w-)/;
 
-/**
- * Class lists that describe a component become that component. The result still
- * goes through `translateToken`, so layout utilities are simply passed on.
- *
- * @param {string[]} tokens
- * @param {string} tag
- * @returns {string[] | null}
- */
 function componentClasses(tokens, tag) {
-  const has = (/** @type {string} */ token) => tokens.includes(token);
+  const has = (token) => tokens.includes(token);
   const layout = tokens.filter((token) => LAYOUT.test(token));
 
   switch (tag) {
@@ -242,20 +217,14 @@ function componentClasses(tokens, tag) {
   return has('text-left') ? ['btn', 'text-start', 'p-0', ...layout] : null;
 }
 
-/**
- * Translate one class list for the element it is on.
- * @param {string} classes
- * @param {string} [tag]
- */
 export function toBootstrapClassList(classes, tag = '') {
   const tokens = classes.split(/\s+/).filter(Boolean);
   if (tokens.length === 0 || tokens.every((token) => token.startsWith('ui-'))) {
     return classes;
   }
 
-  const has = (/** @type {string} */ token) => tokens.includes(token);
+  const has = (token) => tokens.includes(token);
 
-  // Bootstrap lays grids out with rows, whose gutters replace the gap.
   const columns = tokens.map((token) => /^sm:grid-cols-(\d)$/.exec(token)).find(Boolean);
   const list = /^[uo]l$/.test(tag) && !has('list-disc') && !has('list-decimal') ? ['list-unstyled', 'mb-0'] : [];
   const source = columns
@@ -272,11 +241,6 @@ export function toBootstrapClassList(classes, tag = '') {
   return [...new Set(translated)].join(' ');
 }
 
-/**
- * End of the `{...}` expression that starts at `open`, skipping strings.
- * @param {string} source
- * @param {number} open
- */
 function expressionEnd(source, open) {
   let depth = 0;
   for (let index = open; index < source.length; index += 1) {
@@ -299,21 +263,12 @@ function expressionEnd(source, open) {
   return source.length;
 }
 
-/**
- * Name of the element whose opening tag contains `index`.
- * @param {string} source
- * @param {number} index
- */
 function enclosingTag(source, index) {
   const before = source.slice(Math.max(0, index - 2000), index);
   const tags = [...before.matchAll(/<([A-Za-z][\w-]*)/g)];
   return tags.length > 0 ? tags[tags.length - 1][1] : '';
 }
 
-/**
- * Translate every class list of a JSX source or an Angular inline template.
- * @param {string} source
- */
 export function toBootstrapSource(source) {
   const attribute = /(?:\bclassName=|(?<![\w-])class=|\[class\]=|(?<![\w-])class: )(?=["{])/g;
   let output = '';
@@ -327,7 +282,7 @@ export function toBootstrapSource(source) {
         : source.indexOf('"', start + 1) + 1;
     const value = source.slice(start, end);
     const tag = enclosingTag(source, match.index);
-    const translate = (/** @type {string} */ list) => toBootstrapClassList(list, tag);
+    const translate = (list) => toBootstrapClassList(list, tag);
 
     let translated;
     if (match[0] === '[class]=') {
@@ -345,14 +300,6 @@ export function toBootstrapSource(source) {
   return output + source.slice(position);
 }
 
-/**
- * Translate planned frontend sources when the project is styled with Bootstrap.
- *
- * @template {{ relativePath: string, contents: string }} T
- * @param {T[]} files
- * @param {string | null | undefined} styling
- * @returns {T[]}
- */
 export function applyBootstrapClasses(files, styling) {
   if (styling !== 'bootstrap') {
     return files;

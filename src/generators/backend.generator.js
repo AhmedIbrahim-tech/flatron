@@ -18,9 +18,6 @@ import {
   renderWebServiceExtensions,
 } from '../feature-generator/backend/clean-architecture.js';
 
-/**
- * @param {object} options
- */
 export async function generateBackend(options) {
   assertDotnetAvailable();
   const backend = typeof options.backend === 'object' ? options.backend : {};
@@ -132,13 +129,6 @@ export async function generateBackend(options) {
   await overlayBackendTemplates(options, backendConfig, backendDir);
 }
 
-/**
- * The scoped CSS bundle is named after the assembly, but the .NET template links it by
- * project name.
- *
- * @param {string} layoutPath
- * @param {string} assemblyName
- */
 async function fixScopedStylesheetLink(layoutPath, assemblyName) {
   if (!(await pathExists(layoutPath))) {
     return;
@@ -147,10 +137,6 @@ async function fixScopedStylesheetLink(layoutPath, assemblyName) {
   await writeFile(layoutPath, layout.replace('~/Web.styles.css', `~/${assemblyName}.styles.css`));
 }
 
-/**
- * @param {string} cwd
- * @param {string} presentationFolder
- */
 function addProjectReferences(cwd, presentationFolder) {
   runCommand(
     'dotnet',
@@ -183,14 +169,7 @@ function addProjectReferences(cwd, presentationFolder) {
   );
 }
 
-/**
- * @param {string} cwd
- * @param {object} config
- * @param {string} [presentationFolder]
- * @param {string} [targetFramework]
- */
 function addBackendPackages(cwd, config, presentationFolder = 'API', targetFramework = CURRENT_TARGET_FRAMEWORK) {
-  // 1. Application Layer Packages
   const applicationPackages = [
     'FluentValidation',
     'FluentValidation.DependencyInjectionExtensions',
@@ -212,8 +191,6 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
 
   addPackages(cwd, path.join('Application', 'Application.csproj'), applicationPackages, targetFramework);
 
-  // 2. Infrastructure Layer Packages
-  // Identity projects reference the ASP.NET Core shared framework, which already has these.
   const usesSharedFramework =
     shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper';
   const infrastructurePackages = usesSharedFramework
@@ -271,12 +248,9 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
 
   addPackages(cwd, path.join('Infrastructure', 'Infrastructure.csproj'), infrastructurePackages, targetFramework);
 
-  // 3. Presentation Layer Packages
   const presentationPackages = [];
 
   if (config.orm === 'efcore' || config.orm === 'efcore-dapper') {
-    // `dotnet ef` resolves its design-time services from the startup project, and the
-    // Infrastructure reference is PrivateAssets=all, so it never flows here transitively.
     presentationPackages.push('Microsoft.EntityFrameworkCore.Design');
   }
 
@@ -302,13 +276,6 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
   }
 }
 
-/**
- * Local credentials belong in user secrets, which ASP.NET Core only reads in Development.
- *
- * @param {string} backendDir
- * @param {string} pascalName
- * @param {string} presentationFolder
- */
 async function enableUserSecrets(backendDir, pascalName, presentationFolder) {
   const csprojPath = path.join(backendDir, presentationFolder, `${presentationFolder}.csproj`);
   if (!(await pathExists(csprojPath))) {
@@ -326,22 +293,12 @@ async function enableUserSecrets(backendDir, pascalName, presentationFolder) {
   }
 }
 
-/**
- * Configure PrivateAssets and IncludeAssets for EF Core design-time/tooling packages in the
- * Infrastructure project and in the startup (API or Web) project.
- *
- * @param {string} backendDir
- * @param {string} presentationFolder
- */
 async function configureToolingPrivateAssets(backendDir, presentationFolder) {
   for (const project of ['Infrastructure', presentationFolder]) {
     await markToolingPackagesPrivate(path.join(backendDir, project, `${project}.csproj`));
   }
 }
 
-/**
- * @param {string} csprojPath
- */
 async function markToolingPackagesPrivate(csprojPath) {
   if (!(await pathExists(csprojPath))) {
     return;
@@ -349,13 +306,11 @@ async function markToolingPackagesPrivate(csprojPath) {
 
   let xml = await fs.readFile(csprojPath, 'utf8');
 
-  // Match PackageReference for Microsoft.EntityFrameworkCore.Design
   xml = xml.replace(
     /<PackageReference\s+Include="Microsoft\.EntityFrameworkCore\.Design"\s+Version="([^"]+)"\s*\/>/g,
     '<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="$1">\n      <PrivateAssets>all</PrivateAssets>\n      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>\n    </PackageReference>',
   );
 
-  // Match PackageReference for Microsoft.EntityFrameworkCore.Tools
   xml = xml.replace(
     /<PackageReference\s+Include="Microsoft\.EntityFrameworkCore\.Tools"\s+Version="([^"]+)"\s*\/>/g,
     '<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="$1">\n      <PrivateAssets>all</PrivateAssets>\n      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>\n    </PackageReference>',
@@ -364,12 +319,6 @@ async function markToolingPackagesPrivate(csprojPath) {
   await writeFile(csprojPath, xml);
 }
 
-/**
- * @param {string} cwd
- * @param {string} csproj
- * @param {string[]} packages
- * @param {string} [targetFramework]
- */
 function addPackages(cwd, csproj, packages, targetFramework = CURRENT_TARGET_FRAMEWORK) {
   for (const packageName of packages) {
     runCommand(
@@ -419,34 +368,23 @@ async function removeObsoleteArchitectureFiles(backendDir) {
     path.join('Domain', 'Specifications'),
   ]) {
     const absolute = path.join(backendDir, relativeDir);
-    try {
-      const entries = await fs.readdir(absolute);
-      if (entries.length === 0) {
-        await fs.rmdir(absolute);
-      }
-    } catch {
-      // Folder absent or not empty.
+    const entries = await fs.readdir(absolute).catch(() => null);
+    if (entries?.length === 0) {
+      await fs.rmdir(absolute);
     }
   }
 }
 
-/**
- * @param {object} options
- * @param {object} config
- * @param {string} backendDir
- */
 async function overlayBackendTemplates(options, config, backendDir) {
   const pascalName = options.pascalName;
   const presentation = config.presentation ?? 'controllers';
   const isWebProject = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationFolder = isWebProject ? 'Web' : 'API';
 
-  // Connection strings based on database
   let connectionString = `Server=localhost;Database=${pascalName};Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True`;
   if (config.database === 'sqlserver') {
     connectionString = `Server=(localdb)\\\\mssqllocaldb;Database=${pascalName}Db;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True`;
   } else if (config.database === 'postgresql') {
-    // No password here: appsettings.json is committed. The README explains user secrets.
     connectionString = `Host=localhost;Port=5432;Database=${pascalName}Db;Username=postgres`;
   } else if (config.database === 'sqlite') {
     connectionString = `Data Source=${pascalName}.db`;
@@ -509,7 +447,6 @@ async function overlayBackendTemplates(options, config, backendDir) {
     await removeFilesMatching(path.join(backendDir, 'Infrastructure', 'Authentication'), () => true);
   }
 
-  // Ensure FrameworkReference in Infrastructure.csproj if identity is enabled
   if (shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper') {
     const infraCsprojPath = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
     if (await pathExists(infraCsprojPath)) {
@@ -536,7 +473,6 @@ async function overlayBackendTemplates(options, config, backendDir) {
     await writeFile(launchSettingsPath, `${JSON.stringify(launchSettings, null, 2)}\n`);
   }
 
-  // Write tailored appsettings.json
   await writeAppSettings(backendDir, pascalName, connectionString, config, presentationFolder);
 
   await writeInfrastructureDi(backendDir, pascalName, config);
@@ -545,7 +481,6 @@ async function overlayBackendTemplates(options, config, backendDir) {
   await writePresentationProgramCs(backendDir, pascalName, config, presentationFolder);
   await writeGlobalUsings(backendDir, pascalName, config, presentationFolder);
 
-  // If Dapper is selected, write IDbConnectionFactory
   if (config.orm === 'dapper' || config.orm === 'efcore-dapper') {
     await writeDapperConnectionFactory(backendDir, pascalName, config);
   }
@@ -557,19 +492,11 @@ async function overlayBackendTemplates(options, config, backendDir) {
     );
   }
 
-  // If SignalR is selected and API project, write AppHub
   if (config.realtime === 'signalr' && presentationFolder === 'API') {
     await writeSignalRHub(backendDir, pascalName);
   }
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {string} connectionString
- * @param {object} config
- * @param {string} presentationFolder
- */
 async function writeAppSettings(targetDir, pascalName, connectionString, config, presentationFolder) {
   const isWeb = presentationFolder === 'Web';
   const appSettings = {
@@ -640,15 +567,6 @@ async function writeAppSettings(targetDir, pascalName, connectionString, config,
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
-/**
- * @param {string} pascalName
- * @param {object} config
- */
 export function renderInfrastructureDi(pascalName, config) {
   let dbRegistration = '';
   let usings = [
@@ -747,17 +665,11 @@ ${dbRegistration}
         IServiceCollection services,
         IConfiguration configuration)
     {
-        // Feature generator appends optional infrastructure registrations here.
     }
 }
 `;
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeInfrastructureDi(targetDir, pascalName, config) {
   await writeFile(
     path.join(targetDir, 'Infrastructure', 'DependencyInjection', 'InfrastructureServiceExtensions.cs'),
@@ -765,11 +677,6 @@ async function writeInfrastructureDi(targetDir, pascalName, config) {
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeApplicationDi(targetDir, pascalName, config) {
   const content = renderApplicationServiceExtensions(pascalName, {
     servicesArchitecture: config.architecture === 'services',
@@ -781,12 +688,6 @@ async function writeApplicationDi(targetDir, pascalName, config) {
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- * @param {string} presentationFolder
- */
 async function writePresentationDi(targetDir, pascalName, config, presentationFolder) {
   const authMode = normalizeAuthenticationMode(config.authMode ?? config.authentication, 'none');
   const hasAuth = shouldGenerateIdentityArtifacts(authMode);
@@ -819,16 +720,7 @@ async function writePresentationDi(targetDir, pascalName, config, presentationFo
   }
 }
 
-/**
- * Generate layer-specific GlobalUsings.cs for each project.
- *
- * @param {string} backendDir
- * @param {string} pascalName
- * @param {object} config
- * @param {string} presentationFolder
- */
 export async function writeGlobalUsings(backendDir, pascalName, config, presentationFolder) {
-  // 1. Domain/GlobalUsings.cs (Framework-independent, BCL only)
   const domainUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -841,7 +733,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `${domainUsings.join('\n')}\n`,
   );
 
-  // 2. Application/GlobalUsings.cs
   const applicationUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -851,7 +742,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `global using ${pascalName}.Domain.Common;`,
     `global using ${pascalName}.Domain.Exceptions;`,
     `global using ${pascalName}.Application.Common.Results;`,
-    // FluentValidation is always installed in the Application project.
     'global using FluentValidation;',
   ];
 
@@ -868,7 +758,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `${applicationUsings.join('\n')}\n`,
   );
 
-  // 3. Infrastructure/GlobalUsings.cs
   const infrastructureUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -897,7 +786,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `${infrastructureUsings.join('\n')}\n`,
   );
 
-  // 4. Presentation (API or Web) GlobalUsings.cs
   const isWeb = presentationFolder === 'Web';
   const presentationUsings = [
     'global using System;',
@@ -945,12 +833,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- * @param {string} presentationFolder
- */
 async function writePresentationProgramCs(targetDir, pascalName, config, presentationFolder) {
   if (presentationFolder === 'Web') {
     await writeWebProgramCs(targetDir, pascalName, config);
@@ -959,12 +841,6 @@ async function writePresentationProgramCs(targetDir, pascalName, config, present
   }
 }
 
-/**
- * Serilog host setup and request logging for Program.cs. Both are empty when the
- * project uses the built-in logger.
- *
- * @param {object} config
- */
 function serilogProgramParts(config) {
   if (config.logging !== 'serilog') {
     return { serilogBuilder: '', serilogMiddleware: '' };
@@ -984,11 +860,6 @@ builder.Host.UseSerilog((context, services, configuration) =>
   };
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeApiProgramCs(targetDir, pascalName, config) {
   const usings = [
     `using ${pascalName}.API.DependencyInjection;`,
@@ -1047,11 +918,6 @@ ${config.healthChecks === false ? '' : 'app.MapHealthChecks("/health");\n'}${han
   await writeFile(path.join(targetDir, 'API', 'Program.cs'), content);
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeWebProgramCs(targetDir, pascalName, config) {
   const usings = [
     `using ${pascalName}.Application.DependencyInjection;`,
@@ -1111,10 +977,6 @@ ${config.healthChecks === false ? '' : 'app.MapHealthChecks("/health");\n'}${rou
   await writeFile(path.join(targetDir, 'Web', 'Program.cs'), content);
 }
 
-/**
- * The dashboard is mapped as an endpoint so it always runs after the authentication
- * middleware, wherever the auth module inserts `UseAuthentication()`.
- */
 export function renderHangfireDashboardEndpoint() {
   return `app.MapHangfireDashboard("/hangfire", new DashboardOptions
 {
@@ -1127,10 +989,6 @@ export function renderHangfireDashboardEndpoint() {
 `;
 }
 
-/**
- * @param {string} ns
- * @param {string} presentationFolder
- */
 export function renderHangfireDashboardFilter(ns, presentationFolder) {
   return `using System.Net;
 using Hangfire.Dashboard;
@@ -1138,12 +996,6 @@ using Microsoft.AspNetCore.Authentication;
 
 namespace ${ns}.${presentationFolder}.Filters;
 
-/// <summary>
-/// Guards the Hangfire dashboard, which can trigger and delete jobs.
-/// When authentication is configured the caller must be signed in and hold the dashboard
-/// role ("Admin" unless "Hangfire:DashboardRole" overrides it). Without authentication
-/// the dashboard only answers loopback requests in Development and is closed elsewhere.
-/// </summary>
 public sealed class HangfireDashboardAuthorizationFilter : IDashboardAuthorizationFilter
 {
     private readonly string _requiredRole;
@@ -1184,13 +1036,7 @@ public sealed class HangfireDashboardAuthorizationFilter : IDashboardAuthorizati
 `;
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeDapperConnectionFactory(targetDir, pascalName, config) {
-  // Interface in Application
   const iface = `using System.Data;
 
 namespace ${pascalName}.Application.Abstractions.Persistence;
@@ -1202,7 +1048,6 @@ public interface IDbConnectionFactory
 `;
   await writeFile(path.join(targetDir, 'Application', 'Abstractions', 'Persistence', 'IDbConnectionFactory.cs'), iface);
 
-  // Implementation in Infrastructure
   let connectionClass = 'SqlConnection';
   let connectionUsing = 'using Microsoft.Data.SqlClient;';
   if (config.database === 'postgresql') {
@@ -1256,26 +1101,16 @@ ${typeHandlers ? `
   }
 }
 
-/**
- * Npgsql rejects DateTime values that are not UTC for "timestamp with time zone".
- *
- * @param {string} ns
- */
 export function renderPostgreSqlTypeHandlers(ns) {
   return `using System.Data;
 using Dapper;
 
 namespace ${ns}.Infrastructure.Persistence;
 
-/// <summary>
-/// Writes DateTime and DateTimeOffset as UTC, the only form PostgreSQL accepts for
-/// "timestamp with time zone". Values without a time zone are taken as UTC.
-/// </summary>
 internal static class PostgreSqlTypeHandlers
 {
     public static void Register()
     {
-        // Built-in mappings take precedence over handlers, so they are removed first.
         SqlMapper.RemoveTypeMap(typeof(DateTime));
         SqlMapper.RemoveTypeMap(typeof(DateTime?));
         SqlMapper.RemoveTypeMap(typeof(DateTimeOffset));
@@ -1311,12 +1146,6 @@ internal static class PostgreSqlTypeHandlers
 `;
 }
 
-/**
- * SQLite has no native Guid, DateTime, DateTimeOffset, or decimal storage class: the driver
- * writes them as TEXT and Dapper cannot convert that text back without explicit handlers.
- *
- * @param {string} ns
- */
 export function renderSqliteTypeHandlers(ns) {
   return `using System.Data;
 using System.Globalization;
@@ -1324,10 +1153,6 @@ using Dapper;
 
 namespace ${ns}.Infrastructure.Persistence;
 
-/// <summary>
-/// Reads the TEXT values that SQLite stores for Guid, DateTime, DateTimeOffset, and decimal.
-/// Values are written unchanged so the driver keeps the same format EF Core uses.
-/// </summary>
 internal static class SqliteTypeHandlers
 {
     public static void Register()
@@ -1385,10 +1210,6 @@ internal static class SqliteTypeHandlers
 `;
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- */
 async function writeSignalRHub(targetDir, pascalName) {
   const hub = `using Microsoft.AspNetCore.SignalR;
 

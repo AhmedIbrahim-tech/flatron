@@ -2,14 +2,8 @@ import { describeField, storedMediaImports } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
-/** The page new projects have at /categories. A Category feature takes it over. */
 const SAMPLE_PUBLIC_PAGE = 'export { default } from "@/modules/category/pages/CategoriesPage";';
 
-/**
- * Plan the Next.js App Router files that wrap a React feature module.
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, replacesSample?: string }[]}
- */
 export function planNextFeatureFiles(config) {
   const {
     singularName: Singular,
@@ -21,7 +15,6 @@ export function planNextFeatureFiles(config) {
   const surface = config.surface ?? { dashboard: true, public: false };
   const src = (name) => frontendSourceName(config, name);
 
-  /** @type {{ relativePath: string, contents: string, replacesSample?: string }[]} */
   const files = [];
 
   if (surface.dashboard) {
@@ -79,9 +72,6 @@ export function planNextFeatureFiles(config) {
   return files;
 }
 
-/**
- * @param {object} config
- */
 function renderServerService(config) {
   const {
     singularName: Singular,
@@ -89,13 +79,11 @@ function renderServerService(config) {
   } = config.feature;
   const ops = config.operations;
 
-  /** @type {string[]} */
   const typeImports = [Singular];
   if (ops.search || ops.list) {
     typeImports.push(`${Singular}SearchRequest`);
   }
 
-  /** @type {string[]} */
   const methods = [];
 
   if (ops.search || ops.list) {
@@ -142,9 +130,6 @@ ${methods.join('\n\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
 function renderPublicListPage(config) {
   const {
     singularName: Singular,
@@ -179,9 +164,7 @@ function renderPublicListPage(config) {
 
   const loadCall =
     ops.search || ops.list
-      ? `  // A signed-in session only exists in the browser, so an API that protects this
-  // endpoint rejects the server request.
-  const result = await ${camel}ServerService
+      ? `  const result = await ${camel}ServerService
     .search({ page: 1, pageSize: 20 })
     .catch(() => null);
   const items = result?.data ?? [];`
@@ -249,9 +232,6 @@ ${cells}
 `;
 }
 
-/**
- * @param {object} config
- */
 function renderPublicDetailPage(config) {
   const {
     singularName: Singular,
@@ -290,7 +270,6 @@ type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };
 
-/** An unknown id is a 404; any other failure is shown on the page itself. */
 async function load${Singular}(id: string) {
   try {
     return await ${camel}ServerService.getById(id);

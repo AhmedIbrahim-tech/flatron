@@ -1,44 +1,14 @@
-/**
- * V4 Authentication module — Program.cs patcher.
- *
- * Rewriting `Program.cs` from a generator is fragile, so this helper performs
- * small, idempotent, marker-based string edits instead. Every insertion is
- * guarded so running it twice (or against an already-patched file) is a no-op.
- *
- * It applies four changes when missing:
- *   1. `using <ProjectName>.Infrastructure.DependencyInjection;` (AddAuthModule)
- *   2. `builder.Services.AddAuthModule(builder.Configuration, builder.Environment);`
- *   3. `app.UseAuthentication(); app.UseAuthorization();` before `MapControllers`
- *   4. `await app.Services.SeedAuthModuleAsync();` before `app.Run();`
- */
-
 const SERVICE_MARKER = 'AddAuthModule';
 const MIDDLEWARE_MARKER = 'UseAuthentication';
 const SEED_MARKER = 'SeedAuthModuleAsync';
 
-/**
- * @typedef {object} ProgramPatchResult
- * @property {string} contents The (possibly) updated Program.cs contents.
- * @property {boolean} changed Whether any edit was applied.
- * @property {string[]} applied Human-readable list of the edits performed.
- * @property {string[]} skipped Edits that were already present.
- */
-
-/**
- * Patch a Program.cs source string to wire up the auth module.
- *
- * @param {string} existingProgramCs Raw contents of Program.cs.
- * @returns {ProgramPatchResult}
- */
 export function patchProgramForAuth(existingProgramCs) {
   if (typeof existingProgramCs !== 'string') {
     throw new Error('patchProgramForAuth requires the Program.cs contents as a string.');
   }
 
   let contents = existingProgramCs;
-  /** @type {string[]} */
   const applied = [];
-  /** @type {string[]} */
   const skipped = [];
 
   contents = insertUsing(contents, applied, skipped);
@@ -55,15 +25,6 @@ export function patchProgramForAuth(existingProgramCs) {
   };
 }
 
-/**
- * Ensure AddAuthModule is in scope. Generated Program.cs already imports
- * Infrastructure.DependencyInjection (same namespace as AuthenticationServiceExtensions).
- *
- * @param {string} contents
- * @param {string[]} applied
- * @param {string[]} skipped
- * @returns {string}
- */
 function insertUsing(contents, applied, skipped) {
   const diUsingRegex = /using\s+[\w.]+\.Infrastructure\.DependencyInjection\s*;/;
   if (diUsingRegex.test(contents)) {
@@ -109,15 +70,6 @@ function insertUsing(contents, applied, skipped) {
   return contents;
 }
 
-/**
- * Insert `builder.Services.AddAuthModule(builder.Configuration, builder.Environment);` right after
- * `AddInfrastructure`, or after `AddApplication` as a fallback.
- *
- * @param {string} contents
- * @param {string[]} applied
- * @param {string[]} skipped
- * @returns {string}
- */
 function insertServiceRegistration(contents, applied, skipped) {
   const registration = 'builder.Services.AddAuthModule(builder.Configuration, builder.Environment);';
   const legacyRegistration = 'builder.Services.AddAuthModule(builder.Configuration);';
@@ -145,7 +97,6 @@ function insertServiceRegistration(contents, applied, skipped) {
     }
   }
 
-  // Last resort: insert immediately before the app is built.
   const buildAnchor = /^([ \t]*)var\s+app\s*=\s*builder\.Build\(\);[ \t]*$/m;
   const buildMatch = contents.match(buildAnchor);
   if (buildMatch) {
@@ -159,21 +110,12 @@ function insertServiceRegistration(contents, applied, skipped) {
   return contents;
 }
 
-/**
- * Insert authentication + authorization middleware before `MapControllers`.
- *
- * @param {string} contents
- * @param {string[]} applied
- * @param {string[]} skipped
- * @returns {string}
- */
 function insertMiddleware(contents, applied, skipped) {
   if (contents.includes(MIDDLEWARE_MARKER)) {
     skipped.push('app.UseAuthentication(); app.UseAuthorization();');
     return contents;
   }
 
-  // If UseAuthorization already exists (e.g. in MVC / Razor Pages templates), insert UseAuthentication right before it.
   const authzAnchor = /^([ \t]*)app\.UseAuthorization\(\);[ \t]*$/m;
   const authzMatch = contents.match(authzAnchor);
   if (authzMatch) {
@@ -210,7 +152,6 @@ function insertMiddleware(contents, applied, skipped) {
     }
   }
 
-  // Fallback: before app.Run().
   const runAnchor = /^([ \t]*)app\.Run\(\);[ \t]*$/m;
   const runMatch = contents.match(runAnchor);
   if (runMatch) {
@@ -225,14 +166,6 @@ function insertMiddleware(contents, applied, skipped) {
   return contents;
 }
 
-/**
- * Insert `app.UseRateLimiter();` after authentication middleware when missing.
- *
- * @param {string} contents
- * @param {string[]} applied
- * @param {string[]} skipped
- * @returns {string}
- */
 function insertRateLimiter(contents, applied, skipped) {
   if (contents.includes('UseRateLimiter')) {
     skipped.push('app.UseRateLimiter();');
@@ -252,14 +185,6 @@ function insertRateLimiter(contents, applied, skipped) {
   return contents;
 }
 
-/**
- * Insert role/permission seeding before `app.Run();`.
- *
- * @param {string} contents
- * @param {string[]} applied
- * @param {string[]} skipped
- * @returns {string}
- */
 function insertSeeding(contents, applied, skipped) {
   if (contents.includes(SEED_MARKER)) {
     skipped.push('await app.Services.SeedAuthModuleAsync();');

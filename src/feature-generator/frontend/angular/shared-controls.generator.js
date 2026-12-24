@@ -1,16 +1,6 @@
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { SAVE_FILE } from '../save-file-source.js';
 
-/**
- * Plan the shared Angular form controls and support models used by generated
- * features (relationship lookups, enum selects, and media uploads).
- *
- * Every entry uses `writeMode: 'ifMissing'` so re-running the feature generator
- * never clobbers a shared control the user may have customised.
- *
- * @param {object} [config]
- * @returns {{ relativePath: string, contents: string, writeMode: 'ifMissing' }[]}
- */
 export function planSharedAngularControls(config = {}) {
   const formsDir = (...segments) =>
     getFrontendFilePath(config, 'src', 'app', 'shared', 'components', 'forms', ...segments);
@@ -474,7 +464,6 @@ export class MultiFileUploadFieldComponent implements ControlValueAccessor {
   protected readonly disabled = signal(false);
   protected readonly error = signal<string | null>(null);
 
-  /** Files saved earlier are listed without a name because only their ids are loaded. */
   protected readonly files = computed(() =>
     this.ids().map((id) => ({ id, name: this.names()[id] ?? "Saved file" })),
   );
@@ -551,10 +540,6 @@ export class MultiFileUploadFieldComponent implements ControlValueAccessor {
 const STORED_IMAGE = `import { HttpClient } from "@angular/common/http";
 import { Component, effect, inject, input, signal } from "@angular/core";
 
-/**
- * Shows an uploaded image. The files endpoint requires the signed-in user, which
- * a plain image URL cannot provide, so the image is loaded through HttpClient.
- */
 @Component({
   selector: "app-stored-image",
   standalone: true,
@@ -604,10 +589,6 @@ const STORED_FILE_LINK = `import { HttpClient } from "@angular/common/http";
 import { Component, inject, input, signal } from "@angular/core";
 import { fileNameFrom, saveFile } from "../utils/save-file";
 
-/**
- * Downloads an uploaded file. The files endpoint requires the signed-in user,
- * which a plain link cannot provide, so the file is fetched through HttpClient.
- */
 @Component({
   selector: "app-stored-file-link",
   standalone: true,
@@ -667,7 +648,6 @@ interface LookupItem {
 export class LookupService {
   private readonly http = inject(HttpClient);
 
-  /** Loads the options of a relationship. Call it from an injection context. */
   options(endpoint: string): Signal<LookupOption[]> {
     return toSignal(
       this.http.get<LookupItem[]>(endpoint).pipe(
@@ -683,20 +663,17 @@ export class LookupService {
 }
 `;
 
-const DATE_TIME_INPUT = `/** Converts an API timestamp to the local format of a datetime-local input. */
-export function toDateTimeInput(value: string | null): string | null {
+const DATE_TIME_INPUT = `export function toDateTimeInput(value: string | null): string | null {
   if (!value) {
     return null;
   }
 
-  // The API stores UTC; timestamps without an offset are UTC as well.
   const hasOffset = /(?:Z|[+-]\\d{2}:\\d{2})$/i.test(value);
   const date = new Date(hasOffset ? value : value + "Z");
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 16);
 }
 
-/** Converts the local value of a datetime-local input to a UTC timestamp. */
 export function fromDateTimeInput(value: string | null): string | null {
   return value ? new Date(value).toISOString() : null;
 }

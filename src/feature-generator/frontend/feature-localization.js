@@ -2,14 +2,6 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathExists, writeFile } from '../../utils/filesystem.js';
 
-/**
- * Labels for a feature in every language the scaffold ships. Arabic falls back
- * to the English name until an Arabic label is supplied, so both catalogs
- * always expose the same keys.
- *
- * @param {object} config
- * @returns {{ en: Record<string, string>, ar: Record<string, string> }}
- */
 export function featureMessages(config) {
   const { enSingular, enPlural, arSingular, arPlural } = config.labels;
   const arabicName = arSingular ?? enSingular;
@@ -27,13 +19,6 @@ export function featureMessages(config) {
   };
 }
 
-/**
- * Merge a feature's labels into the message catalogs of the project. Projects
- * generated without localization have no catalogs and are left untouched.
- *
- * @param {string} frontendDir
- * @param {object} config
- */
 export async function writeFeatureMessages(frontendDir, config) {
   const library = config.frontendStrategy?.library;
   const isAngular = library === 'angular';
@@ -61,11 +46,6 @@ export async function writeFeatureMessages(frontendDir, config) {
   }
 }
 
-/**
- * @param {string} source
- * @param {string} featureKey
- * @param {Record<string, string>} messages
- */
 export function mergeJsonMessages(source, featureKey, messages) {
   const data = JSON.parse(source);
   data.features = {
@@ -75,13 +55,6 @@ export function mergeJsonMessages(source, featureKey, messages) {
   return `${JSON.stringify(data, null, 2)}\n`;
 }
 
-/**
- * Angular catalogs are flat objects keyed by the dotted message id.
- *
- * @param {string} source
- * @param {string} featureKey
- * @param {Record<string, string>} messages
- */
 export function mergeAngularMessages(source, featureKey, messages) {
   const lines = source.trimEnd().split(/\r?\n/);
   let end = lines.lastIndexOf('};');

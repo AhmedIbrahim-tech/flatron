@@ -15,16 +15,10 @@ import {
   renderZustandStore,
 } from './react-feature-state.js';
 
-/**
- * Plan every file that makes up a React feature module under Frontend/ (or root).
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planReactModuleFiles(config) {
   const ctx = buildContext(config);
   const base = getFrontendFilePath(config, 'src', 'modules', ctx.kebabPlural);
   const src = (name) => frontendSourceName(config, name);
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [];
 
   const hasForm = Boolean(ctx.ops.create || ctx.ops.update);
@@ -155,9 +149,6 @@ export function planReactModuleFiles(config) {
   return files;
 }
 
-/**
- * @param {object} config
- */
 function buildContext(config) {
   const {
     singularName: Singular,
@@ -207,10 +198,6 @@ function buildContext(config) {
   };
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- * @param {{ needParams?: boolean }} [options]
- */
 function navHelpers(ctx, options = {}) {
   const needParams = options.needParams === true;
 
@@ -232,7 +219,6 @@ function navHelpers(ctx, options = {}) {
     };
   }
 
-  /** @type {string[]} */
   const rrImports = ['useNavigate'];
   if (needParams) {
     rrImports.push('useParams');
@@ -250,9 +236,6 @@ function navHelpers(ctx, options = {}) {
   };
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderTypes(ctx) {
   const fieldLines = ctx.fields.flatMap((field) => field.readLines).join('\n');
   const createFields = ctx.fields.flatMap((field) => field.requestLines).join('\n');
@@ -262,7 +245,6 @@ function renderTypes(ctx) {
     ...ctx.fields.flatMap((field) => field.requestLines),
   ].join('\n');
 
-  /** @type {string[]} */
   const parts = [];
 
   if (ctx.needsLookupType) {
@@ -320,15 +302,11 @@ ${updateFields}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderSchema(ctx) {
   const createFields = ctx.fields.flatMap((field) => field.schemaLines).join('\n');
 
   return `import { z } from "zod";
 
-/** Form values; the page adds the id and row version when updating. */
 export const ${ctx.camel}FormSchema = z.object({
 ${createFields}
 });
@@ -337,11 +315,7 @@ export type ${ctx.Singular}FormValues = z.infer<typeof ${ctx.camel}FormSchema>;
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderRoutes(ctx) {
-  /** @type {string[]} */
   const apiLines = [`  root: "/api/v1/${ctx.Plural}",`];
   if (ctx.ops.search || ctx.ops.list) {
     apiLines.push(`  search: "/api/v1/${ctx.Plural}/Search",`);
@@ -369,17 +343,12 @@ export const ${ctx.camel}AppRoutes = {
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderService(ctx) {
-  /** @type {string[]} */
   const typeImports = [ctx.Singular];
   if (ctx.ops.search || ctx.ops.list) typeImports.push(`${ctx.Singular}SearchRequest`);
   if (ctx.ops.create) typeImports.push(`Create${ctx.Singular}Request`);
   if (ctx.ops.update) typeImports.push(`Update${ctx.Singular}Request`);
 
-  /** @type {string[]} */
   const methods = [];
 
   if (ctx.ops.search || ctx.ops.list) {
@@ -495,9 +464,6 @@ ${methods.join('\n\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderGetListThunk(ctx) {
   return `import { createAsyncThunk } from "@reduxjs/toolkit";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
@@ -522,9 +488,6 @@ export const get${ctx.Plural} = createAsyncThunk<
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderGetByIdThunk(ctx) {
   return `import { createAsyncThunk } from "@reduxjs/toolkit";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
@@ -545,9 +508,6 @@ export const get${ctx.Singular}ById = createAsyncThunk<
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderCreateThunk(ctx) {
   return `import { createAsyncThunk } from "@reduxjs/toolkit";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
@@ -571,9 +531,6 @@ export const create${ctx.Singular} = createAsyncThunk<
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderUpdateThunk(ctx) {
   return `import { createAsyncThunk } from "@reduxjs/toolkit";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
@@ -597,9 +554,6 @@ export const update${ctx.Singular} = createAsyncThunk<
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderDeleteThunk(ctx) {
   return `import { createAsyncThunk } from "@reduxjs/toolkit";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
@@ -620,9 +574,6 @@ export const delete${ctx.Singular} = createAsyncThunk<
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderRestoreThunk(ctx) {
   return `import { createAsyncThunk } from "@reduxjs/toolkit";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
@@ -643,11 +594,7 @@ export const restore${ctx.Singular} = createAsyncThunk<
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderSlice(ctx) {
-  /** @type {string[]} */
   const thunkImports = [];
   if (ctx.ops.search || ctx.ops.list) {
     thunkImports.push(`import { get${ctx.Plural} } from "./thunks/get${ctx.Plural}.thunk";`);
@@ -668,7 +615,6 @@ function renderSlice(ctx) {
     thunkImports.push(`import { restore${ctx.Singular} } from "./thunks/restore${ctx.Singular}.thunk";`);
   }
 
-  /** @type {string[]} */
   const cases = [];
 
   if (ctx.ops.search || ctx.ops.list) {
@@ -835,9 +781,6 @@ export default ${ctx.camelPlural}Slice.reducer;
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderFormHook(ctx) {
   const { Singular, camel } = ctx;
   const defaults = ctx.fields.flatMap((field) => field.defaultLines).join('\n');
@@ -856,7 +799,6 @@ ${defaultValues}
 export function use${Singular}Form(initialValues?: ${Singular}FormValues) {
   const [values, setValues] = useState(initialValues ?? defaultValues);
 
-  // A required input reports null while it is empty; the form blocks submitting then.
   const onChange = (name: keyof ${Singular}FormValues, value: unknown) => {
     setValues((current) => ({ ...current, [name]: value }) as ${Singular}FormValues);
   };
@@ -883,11 +825,7 @@ export function use${Singular}Form(initialValues?: ${Singular}FormValues) {
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderControllerHook(ctx) {
-  /** @type {string[]} */
   const thunkImports = [];
   if (ctx.ops.search || ctx.ops.list) {
     thunkImports.push(`import { get${ctx.Plural} } from "../slices/thunks/get${ctx.Plural}.thunk";`);
@@ -908,15 +846,12 @@ function renderControllerHook(ctx) {
     thunkImports.push(`import { restore${ctx.Singular} } from "../slices/thunks/restore${ctx.Singular}.thunk";`);
   }
 
-  /** @type {string[]} */
   const typeImports = [];
   if (ctx.ops.search || ctx.ops.list) typeImports.push(`${ctx.Singular}SearchRequest`);
   if (ctx.ops.create) typeImports.push(`Create${ctx.Singular}Request`);
   if (ctx.ops.update) typeImports.push(`Update${ctx.Singular}Request`);
 
-  /** @type {string[]} */
   const callbacks = [];
-  /** @type {string[]} */
   const returns = [
     '    items',
     '    selected',
@@ -1071,9 +1006,6 @@ ${returns.join(',\n')},
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderFormComponent(ctx) {
   const fields = ctx.fields.map((field) => field.formNode).join('\n\n');
 
@@ -1085,7 +1017,6 @@ function renderFormComponent(ctx) {
   const needsFile = ctx.fields.some((field) => field.controls.fileUpload);
   const needsDateTime = ctx.fields.some((field) => field.controls.dateTime);
 
-  /** @type {string[]} */
   const controlImports = [];
   if (needsDateTime) {
     controlImports.push(
@@ -1242,9 +1173,6 @@ ${fields}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderTableComponent(ctx) {
   const nav = navHelpers(ctx);
   const columns = ctx.fields.slice(0, 4);
@@ -1269,7 +1197,6 @@ function renderTableComponent(ctx) {
     new Set(columns.map((field) => field.tableNeedsOptions).filter(Boolean)),
   );
 
-  /** @type {string[]} */
   const actionBits = [];
   if (ctx.ops.update) {
     actionBits.push(`                <Link
@@ -1379,9 +1306,6 @@ ${[bodyCells, actionsCell].filter(Boolean).join('\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderFiltersComponent(ctx) {
   return `"use client";
 
@@ -1426,9 +1350,6 @@ export function ${ctx.Singular}Filters({
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderListPage(ctx) {
   const { Singular, Plural, camel, ops } = ctx;
   const nav = navHelpers(ctx);
@@ -1469,7 +1390,6 @@ function renderListPage(ctx) {
     ...(ops.restore ? ['restore'] : []),
   ];
 
-  /** @type {string[]} */
   const setup = [`  const { ${controller.join(', ')} } = use${Plural}Controller();`];
   if (hasSearch) {
     setup.push('  const [searchTerm, setSearchTerm] = useState("");');
@@ -1574,7 +1494,6 @@ function renderListPage(ctx) {
     ...(ops.delete ? ['      {dialog}'] : []),
   ];
 
-  // Without a pager the page has to show everything the API returns at once.
   const pageSize = hasList ? `\nconst PAGE_SIZE = ${hasPager ? 10 : 100};\n` : '';
 
   return `"use client";
@@ -1600,9 +1519,6 @@ ${sections.join('\n\n')}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderCreatePage(ctx) {
   const nav = navHelpers(ctx);
 
@@ -1648,9 +1564,6 @@ export default function Create${ctx.Singular}Page() {
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderEditPage(ctx) {
   const { Singular, Plural, camel } = ctx;
   const nav = navHelpers(ctx, { needParams: true });
@@ -1725,7 +1638,6 @@ type Edit${Singular}FormProps = {
   onSave: (input: Update${Singular}Request) => Promise<void>;
 };
 
-/** Keyed by row version, so the form always starts from the loaded record. */
 function Edit${Singular}Form({ item, isSubmitting, onCancel, onSave }: Edit${Singular}FormProps) {
   const form = use${Singular}Form({
 ${initialFields.replace(/^ {8}/gm, '    ')}
@@ -1744,10 +1656,6 @@ ${initialFields.replace(/^ {8}/gm, '    ')}
 `;
 }
 
-/**
- * Public, read-only list used by website routes (Vite and shared module pages).
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderPublicListPage(ctx) {
   const fields = ctx.fields.slice(0, 3);
 
@@ -1823,11 +1731,7 @@ ${cells}
 `;
 }
 
-/**
- * @param {ReturnType<typeof buildContext>} ctx
- */
 function renderIndex(ctx) {
-  /** @type {string[]} */
   const lines = [];
   if (ctx.state === 'redux') {
     lines.push(

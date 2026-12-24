@@ -1,10 +1,3 @@
-/**
- * Server Component / Route Handler fetch helper.
- *
- * Uses API_INTERNAL_URL when the app can reach the API on an internal host
- * (container network, server-side loopback). Falls back to NEXT_PUBLIC_API_URL
- * when an internal URL is not configured.
- */
 function getServerApiBaseUrl(): string {
   return (
     process.env.API_INTERNAL_URL ??

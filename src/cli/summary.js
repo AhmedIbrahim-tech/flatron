@@ -2,9 +2,6 @@ import { describeFrontend } from '../models/frontend.js';
 import { CURRENT_DOTNET_VERSION } from '../utils/dotnet.js';
 import { isCookieAuthMode, shouldGenerateIdentityArtifacts } from '../models/backend.js';
 
-/**
- * @param {object} options
- */
 export function printGenerationSummary(options) {
   const lines = [
     '',
@@ -69,11 +66,6 @@ export function printGenerationSummary(options) {
   process.stdout.write(`${lines.join('\n')}\n`);
 }
 
-/**
- * Prints the transparent breakdown of the recommended defaults.
- * @param {'fullstack'|'backend-only'|'frontend-only'} mode
- * @param {object} [frontend]
- */
 export function printRecommendedDefaultsSummary(mode, frontend) {
   const lines = [
     '',

@@ -1,14 +1,6 @@
 import { OPTION_DEFINITIONS } from './option-definitions.js';
 import { identityRequiresEfCore, isJwtAuthMode, normalizeAuthenticationMode } from '../models/backend.js';
 
-/**
- * Validates a single CLI option against allowed values.
- *
- * @param {string} key
- * @param {string} value
- * @param {string} [flagName]
- * @returns {string} Normalized canonical value
- */
 export function validateAndNormalizeOption(key, value, flagName) {
   const def = OPTION_DEFINITIONS[key];
   if (!def) {
@@ -35,11 +27,6 @@ export function validateAndNormalizeOption(key, value, flagName) {
   );
 }
 
-/**
- * Checks for boolean flag conflicts (e.g. --signalr and --no-signalr).
- *
- * @param {Record<string, boolean>} explicitBooleans
- */
 export function validateBooleanConflicts(explicitBooleans) {
   const pairs = [
     ['--signalr', '--no-signalr'],
@@ -61,11 +48,6 @@ export function validateBooleanConflicts(explicitBooleans) {
   }
 }
 
-/**
- * Validates cross-option compatibility rules.
- *
- * @param {object} config
- */
 export function validateCompatibility(config) {
   const { mode, backend, frontend } = config;
 
@@ -207,12 +189,6 @@ const FRONTEND_ONLY_FLAGS = [
   '--dashboard',
 ];
 
-/**
- * Reject flags that would otherwise be ignored without telling the user.
- *
- * @param {Record<string, unknown>} parsed
- * @param {string} mode
- */
 export function validateFlagUsage(parsed, mode) {
   if (parsed.fluentValidation === false) {
     throw new Error('--no-fluent-validation is not supported. Generated features rely on FluentValidation validators.');

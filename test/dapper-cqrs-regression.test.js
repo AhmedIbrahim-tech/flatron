@@ -107,7 +107,6 @@ test('Every Feature using directive across Dapper + CQRS generated files resolve
     }
   }
 
-  // Verify repository includes enum filter, FK filter, sorting, and pagination
   const repoImpl = files.find((f) => f.relativePath.replaceAll('\\', '/').endsWith('/ProductsRepository.cs'));
   assert.ok(repoImpl);
   assert.match(repoImpl.contents, /if \(query\.CategoryId\.HasValue\)/);

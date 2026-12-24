@@ -65,22 +65,17 @@ const BOOLEAN_FLAGS = {
   '--verbose': ['verbose', true],
 };
 
-/**
- * @param {string[]} argv
- */
 export function parseArguments(argv) {
   const args = argv.slice(2);
-  /** @type {Record<string, boolean>} */
   const explicitBooleans = {};
 
-  /** @type {Record<string, unknown>} */
   const options = {
     projectName: undefined,
     output: process.cwd(),
     yes: false,
     verbose: false,
-    mode: undefined, // 'fullstack' | 'backend-only' | 'frontend-only'
-    setupMode: undefined, // 'recommended' | 'customize'
+    mode: undefined,
+    setupMode: undefined,
     useSavedPreferences: undefined,
     saveDefaults: undefined,
     packageManager: undefined,
@@ -274,7 +269,6 @@ export function parseArguments(argv) {
     }
 
     if (arg === '--auth' || arg === '--auth-mode') {
-      // Check if next arg is a value or if --auth was used as a boolean flag
       const next = args[index + 1];
       if (next && !next.startsWith('-')) {
         const normalized = validateAndNormalizeOption('auth', next, arg);
@@ -389,10 +383,8 @@ export function parseArguments(argv) {
     options.projectName = arg;
   }
 
-  // Validate boolean conflicts
   validateBooleanConflicts(explicitBooleans);
 
-  // Legacy boolean aliases map onto the canonical options instead of being ignored.
   if (options.authFlag === false) {
     if (options.auth !== undefined && options.auth !== 'none') {
       throw new Error(`Cannot use --no-auth together with --auth ${options.auth}.`);
@@ -414,7 +406,6 @@ export function parseArguments(argv) {
     options.database = options.db;
   }
 
-  // Derive backend/frontend enablement from mode if specified
   if (options.mode === 'fullstack') {
     options.backend = options.backend ?? true;
     options.frontendEnabled = options.frontendEnabled ?? true;

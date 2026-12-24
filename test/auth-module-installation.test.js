@@ -131,7 +131,6 @@ test('csprojHasPackageReference matches PackageReference Include attributes accu
   const xml = `
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.15" />
-    <!-- Microsoft.AspNetCore.Authentication.JwtBearer -->
   </ItemGroup>`;
 
   assert.equal(
@@ -173,7 +172,6 @@ test('initial generateBackend scaffolding emits complete JWT DI and GlobalUsings
   const noneDir = createTempDir('none-di-init-');
 
   try {
-    // 1. Controllers + canonical identity-jwt
     await generateBackend({
       pascalName: 'JwtInitApp',
       targetDirectory: jwtDir,
@@ -200,7 +198,6 @@ test('initial generateBackend scaffolding emits complete JWT DI and GlobalUsings
     const jwtGlobals = fs.readFileSync(path.join(jwtDir, 'API', 'GlobalUsings.cs'), 'utf8');
     assert.match(jwtGlobals, /global using JwtInitApp\.API\.Authentication\.Services;/);
 
-    // 2. MVC + canonical identity (cookie auth)
     await generateBackend({
       pascalName: 'CookieInitApp',
       targetDirectory: cookieDir,
@@ -225,7 +222,6 @@ test('initial generateBackend scaffolding emits complete JWT DI and GlobalUsings
     const cookieGlobals = fs.readFileSync(path.join(cookieDir, 'Web', 'GlobalUsings.cs'), 'utf8');
     assert.doesNotMatch(cookieGlobals, /Authentication\.Services/);
 
-    // 3. Controllers + none
     await generateBackend({
       pascalName: 'NoneInitApp',
       targetDirectory: noneDir,

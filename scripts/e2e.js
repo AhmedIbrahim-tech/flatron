@@ -19,9 +19,6 @@ const USAGE = `Usage: node scripts/e2e.js [options]
 
 const flatron = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'flatron.js');
 
-/**
- * @param {string[]} argv
- */
 function parseOptions(argv) {
   const options = { list: false, keep: false, groups: [], only: [], concurrency: 2, output: '' };
   for (let index = 0; index < argv.length; index += 1) {
@@ -42,12 +39,6 @@ function parseOptions(argv) {
   return options;
 }
 
-/**
- * @param {string} command
- * @param {string[]} args
- * @param {string} cwd
- * @returns {Promise<{ code: number, output: string }>}
- */
 function execute(command, args, cwd) {
   const target = command === 'flatron'
     ? { file: process.execPath, prefix: [flatron] }
@@ -67,12 +58,6 @@ function execute(command, args, cwd) {
   });
 }
 
-/**
- * @param {string} step
- * @param {string} command
- * @param {string[]} args
- * @param {string} cwd
- */
 async function expectSuccess(step, command, args, cwd) {
   const result = await execute(command, args, cwd);
   if (result.code !== 0) {
@@ -81,19 +66,10 @@ async function expectSuccess(step, command, args, cwd) {
   return result.output;
 }
 
-/**
- * @param {string} projectDir
- */
 async function readManifest(projectDir) {
   return JSON.parse(await fs.readFile(path.join(projectDir, '.fullstack-app.json'), 'utf8'));
 }
 
-/**
- * Every module and feature the scenario asked for must be recorded as installed.
- *
- * @param {object} manifest
- * @param {import('./e2e-scenarios.js').Scenario} scenario
- */
 function checkManifest(manifest, scenario) {
   for (const id of scenario.modules ?? []) {
     const key = id === 'rich-text' ? 'richText' : id;
@@ -113,11 +89,6 @@ function checkManifest(manifest, scenario) {
   }
 }
 
-/**
- * @param {string} projectDir
- * @param {object} manifest
- * @param {import('./e2e-scenarios.js').Scenario} scenario
- */
 async function verifyBackend(projectDir, manifest, scenario) {
   const cwd = path.join(projectDir, manifest.paths.backend);
   const output = await expectSuccess('dotnet build', 'dotnet', ['build', '-nologo', '-v', 'q'], cwd);
@@ -147,10 +118,6 @@ async function verifyBackend(projectDir, manifest, scenario) {
   }
 }
 
-/**
- * @param {string} projectDir
- * @param {object} manifest
- */
 async function verifyFrontend(projectDir, manifest) {
   const cwd = path.join(projectDir, manifest.paths.frontend);
   const { scripts = {}, dependencies = {} } = JSON.parse(await fs.readFile(path.join(cwd, 'package.json'), 'utf8'));
@@ -160,7 +127,6 @@ async function verifyFrontend(projectDir, manifest) {
   }
   await expectSuccess('npm audit', 'npm', ['audit', '--omit=dev', '--audit-level=high'], cwd);
 
-  // Angular CLI projects have no lint script, so the official setup is added here only.
   const angularMajor = dependencies['@angular/core']?.match(/\d+/)?.[0];
   if (angularMajor && !scripts.lint) {
     await expectSuccess(
@@ -173,10 +139,6 @@ async function verifyFrontend(projectDir, manifest) {
   }
 }
 
-/**
- * @param {import('./e2e-scenarios.js').Scenario} scenario
- * @param {string} root
- */
 async function runScenario(scenario, root) {
   await expectSuccess('Create project', 'flatron', [scenario.id, ...scenario.args, '--yes'], root);
   const projectDir = path.join(root, scenario.id);
@@ -190,7 +152,6 @@ async function runScenario(scenario, root) {
   const manifest = await readManifest(projectDir);
   checkManifest(manifest, scenario);
 
-  /** @type {Promise<void>[]} */
   const checks = [];
   if (manifest.backend?.enabled) checks.push(verifyBackend(projectDir, manifest, scenario));
   if (manifest.frontend?.enabled) checks.push(verifyFrontend(projectDir, manifest));
@@ -200,10 +161,6 @@ async function runScenario(scenario, root) {
   }
 }
 
-/**
- * @param {{ id: string, args: string[], message: RegExp }} rejection
- * @param {string} root
- */
 async function runRejection(rejection, root) {
   const result = await execute('flatron', [rejection.id, ...rejection.args, '--yes'], root);
   if (result.code === 0) {
@@ -242,7 +199,6 @@ async function main() {
   await fs.mkdir(root, { recursive: true });
   process.stdout.write(`Running ${selected.length} scenario(s) in ${root}\n`);
 
-  /** @type {string[]} */
   const failed = [];
   const queue = [...selected];
   const worker = async () => {

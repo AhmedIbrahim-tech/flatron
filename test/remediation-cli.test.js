@@ -196,7 +196,6 @@ test('edited files are conflicts, untouched generated files are not', async (t) 
     [],
   );
 
-  // A generator that patches the edited file must not make the edit look generated.
   await withProjectRollback(root, async () => fs.writeFileSync(file, 'mine + patch\n'));
   assert.equal((await readGeneratedFilesIndex(root))['Login.tsx'], hashContents('v1\n'));
   assert.deepEqual(await findUserFileConflicts(root, plan), ['Login.tsx']);

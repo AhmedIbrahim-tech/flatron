@@ -1,12 +1,6 @@
-/**
- * End-to-end scenarios. Each one scaffolds a real project with the CLI, adds
- * modules and features, then builds the result.
- */
-
 const CATEGORY = ['Category', '--plural', 'Categories', '--field', 'Name:string:required:max=100'];
 const TAG = ['Tag', '--plural', 'Tags', '--field', 'Name:string:required:max=100'];
 
-/** Covers every field kind, required and optional. */
 const PRODUCT = [
   'Product',
   '--plural',
@@ -42,21 +36,13 @@ const PRODUCT = [
 ];
 
 const FEATURES = [CATEGORY, TAG, PRODUCT];
-/** New projects already have sample pages at /categories. */
 const PUBLIC_FEATURES = [[...CATEGORY, '--surface', 'both'], TAG, PRODUCT];
 const ALL_MODULES = ['permissions', 'users', 'notifications', 'audit'];
 
-/**
- * @param {Record<string, string>} options
- * @returns {string[]}
- */
 function flags(options) {
   return Object.entries(options).flatMap(([key, value]) => [`--${key}`, value]);
 }
 
-/**
- * @param {Record<string, string>} options
- */
 const backend = (options) =>
   flags({
     type: 'backend',
@@ -69,9 +55,6 @@ const backend = (options) =>
     ...options,
   });
 
-/**
- * @param {Record<string, string>} options
- */
 const react = (options) =>
   flags({
     type: 'fullstack',
@@ -92,9 +75,6 @@ const react = (options) =>
     ...options,
   });
 
-/**
- * @param {Record<string, string>} options
- */
 const angular = (options) =>
   flags({
     type: 'fullstack',
@@ -115,19 +95,7 @@ const angular = (options) =>
     ...options,
   });
 
-/**
- * @typedef {object} Scenario
- * @property {string} id
- * @property {'backend' | 'react' | 'angular'} group
- * @property {string[]} args
- * @property {string[]} [modules]
- * @property {string[][]} [features]
- * @property {boolean} [migration] Add an EF migration at the end.
- */
-
-/** @type {Scenario[]} */
 export const SCENARIOS = [
-  // Backend: every presentation, architecture, ORM, and database provider.
   { id: 'api-ef-cqrs-sqlite', group: 'backend', args: backend({}), modules: [...ALL_MODULES, 'localization'], features: FEATURES, migration: true },
   { id: 'api-ef-services-postgresql', group: 'backend', args: backend({ architecture: 'services', mapping: 'automapper', db: 'postgresql' }), modules: ALL_MODULES, features: FEATURES, migration: true },
   { id: 'api-ef-cqrs-sqlserver-jobs', group: 'backend', args: [...backend({ db: 'sqlserver', auth: 'cookies' }), '--hangfire', '--signalr'], modules: ALL_MODULES, features: FEATURES, migration: true },
@@ -142,7 +110,6 @@ export const SCENARIOS = [
   { id: 'razor-ef-cqrs', group: 'backend', args: backend({ 'backend-type': 'razor-pages', auth: 'none' }), features: FEATURES, migration: true },
   { id: 'razor-ef-services-cookies', group: 'backend', args: backend({ 'backend-type': 'razor-pages', architecture: 'services', auth: 'cookies', db: 'sqlserver' }), modules: ['permissions'], features: FEATURES, migration: true },
 
-  // React
   { id: 'vite-zustand-ts', group: 'react', args: [...react({ ui: 'shadcn' }), '--signalr'], modules: [...ALL_MODULES, 'rich-text'], features: PUBLIC_FEATURES },
   { id: 'vite-redux-ts', group: 'react', args: react({ state: 'redux', architecture: 'services' }), modules: [...ALL_MODULES, 'rich-text'], features: FEATURES },
   { id: 'vite-none-ts', group: 'react', args: react({ state: 'none', styling: 'bootstrap', http: 'fetch', auth: 'cookies' }), modules: ALL_MODULES, features: FEATURES },
@@ -155,15 +122,10 @@ export const SCENARIOS = [
   { id: 'next-redux-js', group: 'react', args: react({ 'frontend-tooling': 'next', language: 'javascript', state: 'redux' }), modules: ALL_MODULES, features: PUBLIC_FEATURES },
   { id: 'vite-frontend-only', group: 'react', args: [...flags({ type: 'frontend', frontend: 'react', 'frontend-tooling': 'vite', language: 'typescript', styling: 'tailwind', state: 'zustand', http: 'axios', forms: 'rhf-zod', ui: 'none' }), '--rich-text'], features: FEATURES },
 
-  // Angular
   { id: 'angular-ngrx', group: 'angular', args: [...angular({}), '--signalr'], modules: [...ALL_MODULES, 'rich-text', 'localization'], features: PUBLIC_FEATURES },
   { id: 'angular-none', group: 'angular', args: angular({ state: 'none', auth: 'none', styling: 'bootstrap' }), features: PUBLIC_FEATURES },
 ];
 
-/**
- * Configurations that must be refused before anything is written.
- * @type {{ id: string, args: string[], message: RegExp }[]}
- */
 export const REJECTIONS = [
   { id: 'angular-none-jwt', args: angular({ state: 'none' }), message: /requires NgRx/ },
   { id: 'angular-none-cookies', args: angular({ state: 'none', auth: 'cookies' }), message: /requires NgRx/ },

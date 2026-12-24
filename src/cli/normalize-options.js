@@ -1,14 +1,5 @@
 import { normalizeAuthenticationMode } from '../models/backend.js';
 
-/**
- * Normalizes CLI options to internal generator models.
- */
-
-/**
- * Normalizes backend options to internal representation.
- * @param {Record<string, unknown>} raw
- * @param {string} mode
- */
 export function normalizeBackendOptions(raw, mode) {
   let presentation = raw.backendType ?? raw.presentation;
   if (mode === 'fullstack') {
@@ -50,10 +41,6 @@ export function normalizeBackendOptions(raw, mode) {
   };
 }
 
-/**
- * Normalizes frontend options to internal representation.
- * @param {Record<string, unknown>} raw
- */
 export function normalizeFrontendOptions(raw) {
   const library = raw.frontend ?? raw.frontendLibrary;
   let framework = raw.frontendTooling ?? raw.reactFramework;
@@ -61,7 +48,6 @@ export function normalizeFrontendOptions(raw) {
     framework = null;
   }
 
-  // Unsupported Angular values are kept as-is so validateCompatibility can reject them.
   const language = raw.language;
 
   const styling = raw.styling;

@@ -1,31 +1,13 @@
-export const BACKEND_PRESENTATIONS = /** @type {const} */ (['controllers', 'minimal-api', 'mvc', 'razor-pages']);
-export const BACKEND_ARCHITECTURES = /** @type {const} */ (['cqrs-mediatr', 'services']);
-export const BACKEND_MAPPINGS = /** @type {const} */ (['manual', 'automapper']);
-export const BACKEND_ORMS = /** @type {const} */ (['efcore', 'dapper', 'efcore-dapper']);
-export const BACKEND_DATABASES = /** @type {const} */ (['sqlserver', 'postgresql', 'sqlite']);
-export const BACKEND_LOGGINGS = /** @type {const} */ (['serilog', 'ilogger']);
-export const BACKEND_BACKGROUND_JOBS = /** @type {const} */ (['none', 'hangfire']);
-export const BACKEND_REALTIMES = /** @type {const} */ (['none', 'signalr']);
-export const BACKEND_AUTHENTICATIONS = /** @type {const} */ (['identity-jwt', 'identity', 'identity-cookie', 'identity-cookies', 'none']);
+export const BACKEND_PRESENTATIONS = ['controllers', 'minimal-api', 'mvc', 'razor-pages'];
+export const BACKEND_ARCHITECTURES = ['cqrs-mediatr', 'services'];
+export const BACKEND_MAPPINGS = ['manual', 'automapper'];
+export const BACKEND_ORMS = ['efcore', 'dapper', 'efcore-dapper'];
+export const BACKEND_DATABASES = ['sqlserver', 'postgresql', 'sqlite'];
+export const BACKEND_LOGGINGS = ['serilog', 'ilogger'];
+export const BACKEND_BACKGROUND_JOBS = ['none', 'hangfire'];
+export const BACKEND_REALTIMES = ['none', 'signalr'];
+export const BACKEND_AUTHENTICATIONS = ['identity-jwt', 'identity', 'identity-cookie', 'identity-cookies', 'none'];
 
-/**
- * @typedef {object} BackendSelection
- * @property {boolean} enabled
- * @property {'controllers' | 'minimal-api' | 'mvc' | 'razor-pages'} [presentation]
- * @property {'cqrs-mediatr' | 'services'} [architecture]
- * @property {'manual' | 'automapper'} [mapping]
- * @property {'efcore' | 'dapper' | 'efcore-dapper'} [orm]
- * @property {'sqlserver' | 'postgresql' | 'sqlite'} [database]
- * @property {'serilog' | 'ilogger'} [logging]
- * @property {'none' | 'hangfire'} [backgroundJobs]
- * @property {'none' | 'signalr'} [realtime]
- * @property {'identity-jwt' | 'identity' | 'identity-cookie' | 'identity-cookies' | 'none'} [authentication]
- */
-
-/**
- * Recommended ASP.NET Core Clean Architecture defaults.
- * @returns {BackendSelection}
- */
 export function defaultBackendSelection() {
   return {
     enabled: true,
@@ -44,14 +26,6 @@ export function defaultBackendSelection() {
 const JWT_AUTHENTICATIONS = new Set(['identity-jwt', 'jwt']);
 const COOKIE_AUTHENTICATIONS = new Set(['identity', 'identity-cookie', 'identity-cookies', 'cookies']);
 
-/**
- * Normalize an authentication value (canonical or alias) to Flatron's canonical
- * internal representation: `'identity-jwt' | 'identity' | 'none'`.
- *
- * @param {unknown} authentication
- * @param {'identity-jwt' | 'identity' | 'none'} [fallback='none']
- * @returns {'identity-jwt' | 'identity' | 'none'}
- */
 export function normalizeAuthenticationMode(authentication, fallback = 'none') {
   if (authentication == null || authentication === '') {
     return fallback;
@@ -70,46 +44,22 @@ export function normalizeAuthenticationMode(authentication, fallback = 'none') {
   return fallback;
 }
 
-/**
- * Returns true when the authentication mode represents Identity + JWT.
- * @param {unknown} authentication
- * @returns {boolean}
- */
 export function isJwtAuthMode(authentication) {
   return normalizeAuthenticationMode(authentication) === 'identity-jwt';
 }
 
-/**
- * Returns true when the authentication mode represents Identity + Cookies.
- * @param {unknown} authentication
- * @returns {boolean}
- */
 export function isCookieAuthMode(authentication) {
   return normalizeAuthenticationMode(authentication) === 'identity';
 }
 
-/**
- * ASP.NET Identity stores (users, roles, claims) require EF Core.
- * Dapper-only projects cannot host Identity without generating a broken app.
- * @param {string} [authentication]
- */
 export function identityRequiresEfCore(authentication) {
   return normalizeAuthenticationMode(authentication) !== 'none';
 }
 
-/**
- * Identity seeders, JWT placeholders, and Identity EF packages are only
- * produced when authentication is enabled.
- * @param {string} [authentication]
- */
 export function shouldGenerateIdentityArtifacts(authentication) {
   return normalizeAuthenticationMode(authentication) !== 'none';
 }
 
-/**
- * Rejects backend option combinations that cannot generate a valid app.
- * @param {{ presentation?: string, orm?: string, authentication?: string }} [backend]
- */
 export function assertBackendCompatibility(backend = {}) {
   const presentation = backend.presentation ?? 'controllers';
   const orm = backend.orm ?? 'efcore';
@@ -128,9 +78,6 @@ export function assertBackendCompatibility(backend = {}) {
   }
 }
 
-/**
- * @param {BackendSelection | null | undefined} backend
- */
 export function describeBackend(backend) {
   if (!backend || !backend.enabled) {
     return 'None';

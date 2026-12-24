@@ -2,38 +2,22 @@ import { isAutoMapper } from '../feature-profile.js';
 import { groupFields } from '../fields/field-mappers.js';
 import { entityClrName } from './clean-architecture.js';
 
-/**
- * @param {object} config
- */
 export function mappingUsing(config) {
   return isAutoMapper(config) ? 'using AutoMapper;\n' : '';
 }
 
-/**
- * @param {object} config
- */
 export function mappingFields(config) {
   return isAutoMapper(config) ? '\n    private readonly IMapper _mapper;' : '';
 }
 
-/**
- * @param {object} config
- */
 export function mappingCtorParam(config) {
   return isAutoMapper(config) ? ', IMapper mapper' : '';
 }
 
-/**
- * @param {object} config
- */
 export function mappingCtorAssign(config) {
   return isAutoMapper(config) ? '\n        _mapper = mapper;' : '';
 }
 
-/**
- * @param {object} config
- * @param {string} entityExpr
- */
 export function toDtoCall(config, entityExpr) {
   const singular = config.feature.singularName;
   return isAutoMapper(config)
@@ -41,10 +25,6 @@ export function toDtoCall(config, entityExpr) {
     : `${singular}Mappings.ToDto(${entityExpr})`;
 }
 
-/**
- * @param {object} config
- * @param {string} listExpr
- */
 export function toDtoListCall(config, listExpr) {
   const singular = config.feature.singularName;
   return isAutoMapper(config)
@@ -54,16 +34,12 @@ export function toDtoListCall(config, listExpr) {
 
 import { isServicesArchitecture } from './architecture.js';
 
-/**
- * @param {object} config
- */
 export function renderAutoMapperProfile(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
   const isServices = isServicesArchitecture(config.architecture);
 
-  /** @type {string[]} */
   const members = [];
 
   for (const field of groups.toOne) {

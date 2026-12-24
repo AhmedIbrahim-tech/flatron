@@ -5,7 +5,7 @@ import { MAX_ALLOWED_UPLOAD_BYTES } from '../fields/field-types.js';
 
 export { MAX_ALLOWED_UPLOAD_BYTES };
 
-export const DEFAULT_MAX_UPLOAD_BYTES = 10485760; // 10 MB safe default
+export const DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 const IMAGE_TYPES = Object.freeze({
   '.jpg': 'image/jpeg',
@@ -26,13 +26,9 @@ const DOCUMENT_TYPES = Object.freeze({
   '.zip': 'application/zip',
 });
 
-const RULES_START = '            // <flatron:file-fields> maintained by the feature generator';
-const RULES_END = '            // </flatron:file-fields>';
+const FILE_FIELD_RULES_TABLE =
+  /(new Dictionary<string, FileFieldRule>\(StringComparer\.Ordinal\)\s*\{\n)([\s\S]*?)(^[ \t]*\};)/m;
 
-/**
- * Size limit enforced for one media field.
- * @param {object} field
- */
 export function fieldMaxUploadBytes(field) {
   const declared = Number(field.maxSize);
   return Number.isFinite(declared) && declared > 0
@@ -40,12 +36,6 @@ export function fieldMaxUploadBytes(field) {
     : DEFAULT_MAX_UPLOAD_BYTES;
 }
 
-/**
- * Largest upload any media field of the feature accepts.
- *
- * @param {object} [config]
- * @returns {number}
- */
 export function resolveMaxUploadBytes(config = {}) {
   const media = groupFields(config.fields).media;
   return media.length === 0
@@ -53,45 +43,20 @@ export function resolveMaxUploadBytes(config = {}) {
     : Math.max(...media.map(fieldMaxUploadBytes));
 }
 
-/**
- * Determine whether the generating feature only declares image media fields.
- *
- * @param {object} [config]
- * @returns {boolean}
- */
 export function isImageOnlyMediaConfig(config = {}) {
   const media = groupFields(config.fields).media;
   return media.length > 0 && media.every((field) => field.kind === 'image');
 }
 
-/**
- * File input `accept` attribute for a media field.
- * @param {object} field
- */
 export function acceptedExtensions(field) {
   const types = field.kind === 'image' ? IMAGE_TYPES : { ...IMAGE_TYPES, ...DOCUMENT_TYPES };
   return Object.keys(types).join(',');
 }
 
-/**
- * Key of a media field in FileFieldRules, e.g. `Product.Cover`.
- * @param {object} config
- * @param {object} field
- */
 export function fileFieldKey(config, field) {
   return `${config.feature.singularName}.${field.name}`;
 }
 
-/**
- * Extend the project-wide upload policy with this feature's media fields. Emitted for
- * every feature with media, so the order in which features are added does not matter.
- *
- * - FileUploadPolicy is the gate at upload time: the union of what all fields accept.
- * - FileFieldRules holds each field's own limits, checked when a record references a file.
- *
- * @param {object} config
- * @returns {{ relativePath: string, update: (existing: string) => string }[]}
- */
 export function planFilePolicyUpdates(config) {
   const ns = config.projectName;
   const limits = {
@@ -117,12 +82,6 @@ export function planFilePolicyUpdates(config) {
   ];
 }
 
-/**
- * Raise the shared limit and add missing file types. Never lowers or removes anything.
- *
- * @param {string} source
- * @param {{ maxUploadBytes: number, imageOnly: boolean }} limits
- */
 export function extendFileUploadPolicy(source, { maxUploadBytes, imageOnly }) {
   const limit = /(\bMaxUploadBytes\s*=\s*)([\d_]+)([lL]?\s*;)/;
   const table = /(\bAllowedExtensions\s*=[\s\S]*?\{)([\s\S]*?)(\r?\n[ \t]*\};)/;
@@ -151,27 +110,18 @@ export function extendFileUploadPolicy(source, { maxUploadBytes, imageOnly }) {
     });
 }
 
-/**
- * Replace this feature's rules and keep those of every other feature.
- *
- * @param {string} source
- * @param {object} config
- */
 export function upsertFileFieldRules(source, config) {
   const text = source.replaceAll('\r\n', '\n');
-  const start = text.indexOf(RULES_START.trim());
-  const end = text.indexOf(RULES_END.trim());
-  if (start < 0 || end < start) {
+  const table = FILE_FIELD_RULES_TABLE.exec(text);
+  if (!table) {
     throw new Error(
-      'FileFieldRules.cs no longer contains the flatron:file-fields markers. Restore them so the generator can register the limits of new image and file fields.',
+      'FileFieldRules.cs no longer contains the "new Dictionary<string, FileFieldRule>(StringComparer.Ordinal)" table. Restore it so the generator can register the limits of new image and file fields.',
     );
   }
 
-  const bodyStart = text.indexOf('\n', start) + 1;
-  const bodyEnd = text.lastIndexOf('\n', end) + 1;
+  const [declaration, open, rules, close] = table;
   const prefix = `["${config.feature.singularName}.`;
-  const kept = text
-    .slice(bodyStart, bodyEnd)
+  const kept = rules
     .split('\n')
     .filter((line) => line.trim() && !line.trim().startsWith(prefix));
   const own = groupFields(config.fields).media.map(
@@ -179,21 +129,16 @@ export function upsertFileFieldRules(source, config) {
       `            ["${fileFieldKey(config, field)}"] = new(ImagesOnly: ${field.kind === 'image'}, MaxBytes: ${fieldMaxUploadBytes(field)}L),`,
   );
 
-  return `${text.slice(0, bodyStart)}${[...kept, ...own].map((line) => `${line}\n`).join('')}${text.slice(bodyEnd)}`;
+  const entries = [...kept, ...own].map((line) => `${line}\n`).join('');
+  return text.replace(declaration, () => `${open}${entries}${close}`);
 }
 
-/**
- * @param {[string, string][]} entries
- */
 function renderExtensionEntries(entries) {
   return entries
     .map(([extension, contentType]) => `            ["${extension}"] = "${contentType}",`)
     .join('\n');
 }
 
-/**
- * @param {string} ns
- */
 export function renderFileFieldRules(ns) {
   return `using ${ns}.Application.Common.Results;
 using ${ns}.Domain.Entities;
@@ -202,24 +147,16 @@ namespace ${ns}.Application.Abstractions.Storage;
 
 public sealed record FileFieldRule(bool ImagesOnly, long MaxBytes);
 
-/// <summary>
-/// Limits of each image and file field, keyed by "Entity.Field". FileUploadPolicy accepts
-/// anything some field allows; these rules decide what a specific field may reference.
-/// </summary>
 public static class FileFieldRules
 {
     private static readonly IReadOnlyDictionary<string, FileFieldRule> Rules =
         new Dictionary<string, FileFieldRule>(StringComparer.Ordinal)
         {
-${RULES_START}
-${RULES_END}
         };
 
-    /// <summary>Checks a stored file before a record references it.</summary>
     public static Error? Validate(string field, StoredFile file) =>
         Check(field, file.ContentType, file.Size);
 
-    /// <summary>Checks a file before it is stored, when the target field is already known.</summary>
     public static Error? ValidateUpload(string field, string? fileName, long length)
     {
         var extension = Path.GetExtension(FileUploadPolicy.SanitizeFileName(fileName));
@@ -255,10 +192,6 @@ ${RULES_END}
 `;
 }
 
-/**
- * @param {string} ns
- * @param {{ maxUploadBytes: number, imageOnly: boolean }} options
- */
 export function renderFileUploadPolicy(ns, { maxUploadBytes, imageOnly }) {
   const allowedTypes = imageOnly ? IMAGE_TYPES : { ...IMAGE_TYPES, ...DOCUMENT_TYPES };
 
@@ -273,10 +206,8 @@ public sealed record ValidatedUpload(
 
 public static class FileUploadPolicy
 {
-    /// <summary>Largest file any field accepts. FileFieldRules holds the limit of each field.</summary>
     public const long MaxUploadBytes = ${maxUploadBytes}L;
 
-    /// <summary>Request limit: the file plus room for the multipart envelope.</summary>
     public const long MaxRequestBytes = MaxUploadBytes + 1048576L;
 
     public static readonly IReadOnlyDictionary<string, string> AllowedExtensions =

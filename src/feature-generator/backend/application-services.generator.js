@@ -48,18 +48,11 @@ import {
   usesLookupModels,
 } from './application.generator.js';
 
-/**
- * Plan Application-layer files for architecture = "services".
- * Scaffolds under Application/Modules/{PluralName}/
- *
- * @param {object} config
- */
 export function planServiceApplicationFiles(config) {
   const { pluralName, singularName } = config.feature;
   const ops = config.operations;
   const base = (...segments) => applicationModuleBase(config, ...segments);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [
     {
       relativePath: base('DTOs', `${singularName}Dto.cs`),
@@ -128,10 +121,6 @@ export function planServiceApplicationFiles(config) {
   return files;
 }
 
-/**
- * Registry update that registers I{Singular}Service in Application DI.
- * @param {object} config
- */
 export function planApplicationServiceRegistry(config) {
   const { pluralName, singularName } = config.feature;
   return {
@@ -141,9 +130,6 @@ export function planApplicationServiceRegistry(config) {
   };
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceCreateDto(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -162,9 +148,6 @@ ${props}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceUpdateDto(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -187,9 +170,6 @@ ${props}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceSearchDto(config) {
   const { pluralName } = config.feature;
   const ns = config.projectName;
@@ -207,9 +187,6 @@ public sealed class Search${pluralName}Dto : SearchRequest
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceCreateValidator(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -229,9 +206,6 @@ public sealed class Create${singularName}Validator : AbstractValidator<Create${s
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceUpdateValidator(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -256,9 +230,6 @@ ${rowVersionRule('dto')}${rulesBlock}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceSearchValidator(config) {
   const { pluralName } = config.feature;
   const ns = config.projectName;
@@ -283,9 +254,6 @@ public sealed class Search${pluralName}Validator : AbstractValidator<Search${plu
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceInterface(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -347,9 +315,6 @@ ${methods.join('\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderServiceImplementation(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -423,10 +388,8 @@ export function renderServiceImplementation(config) {
     syncBlocks.join('\n\n'),
   ]);
 
-  // Search helpers
   const { filterSection, searchBlock, sortCases } = efSearchQuery(groups);
 
-  /** @type {string[]} */
   const methods = [];
 
   if (ops.list) {
@@ -634,7 +597,6 @@ ${dapperUpdateBody(config, 'id')}
                     $"${singularName} '{id}' was not found."));
         }
 ${updateValidationBlock}
-        // Always write the row, so a change to related records alone is also version-checked.
         entity.UpdatedAtUtc = DateTime.UtcNow;
         _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue =
             Convert.FromBase64String(request.RowVersion);
@@ -818,12 +780,6 @@ ${methods.join('\n\n')}
 `;
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string} pluralName
- * @param {string} [featureName]
- */
 export function upsertServiceRegistration(existing, ns, pluralName, featureName = pluralName) {
   return upsertApplicationServiceRegistration(existing, ns, featureName, pluralName);
 }

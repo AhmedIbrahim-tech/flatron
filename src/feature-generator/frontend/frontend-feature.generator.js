@@ -20,18 +20,13 @@ import { applyBootstrapClasses } from '../../generators/frontend/bootstrap-class
 import { emitFrontendLanguage, emitSource, frontendSourceName } from './emit-language.js';
 import { isReduxState } from '../feature-profile.js';
 
-/**
- * @param {object} config
- */
 export async function planFrontendFeature(config) {
   if (!config.generation.frontend) {
     return { files: [], registryUpdates: [] };
   }
 
   const strategy = config.frontendStrategy ?? {};
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
 
   if (strategy.library === 'react') {
@@ -110,9 +105,6 @@ export async function planFrontendFeature(config) {
   };
 }
 
-/**
- * @param {object} config
- */
 export function frontendConflictPaths(config) {
   const strategy = config.frontendStrategy ?? {};
   const kebabPlural = config.feature?.kebabPlural ?? config.feature?.kebabPluralName;
@@ -128,10 +120,6 @@ export function frontendConflictPaths(config) {
   return [];
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ relativePath: string, update: (existing: string) => string }} entry
- */
 export async function applyRegistryUpdate(projectRoot, entry) {
   const fullPath = path.join(projectRoot, entry.relativePath);
   const existing = (await pathExists(fullPath))

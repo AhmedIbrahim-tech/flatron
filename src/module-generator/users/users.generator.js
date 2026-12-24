@@ -1,18 +1,3 @@
-/**
- * V4 Users (admin user management) module generator.
- *
- * Backend (Application/Features/Users):
- *   - Safe UserDto (never exposes password hash / security stamp)
- *   - Search, GetById, Create, Update, ChangeRoles
- *   - Delegates all Identity access to an IUserDirectory abstraction that the
- *     Infrastructure layer implements over UserManager/RoleManager (auth).
- *   - Router.Users.g.cs + UsersController guarded by Users.View / Users.Manage
- *
- * Frontend:
- *   - React: Client/src/modules/users with slices/thunks, service, pages
- *   - Angular: Client/src/app/features/users with NgRx store
- */
-
 import {
   paths,
   isReact,
@@ -36,26 +21,18 @@ import {
 } from '../../feature-generator/frontend/angular/angular-registries.js';
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
-/**
- * @param {object} config
- */
 export function planUsersModule(config) {
   const ns = config.projectName;
   const servicesArch = isServicesArchitecture(config);
   const minimalApi = isMinimalApi(config);
   const reactState = getReactStateMode(config);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
-  /** @type {{ method: string, namespace: string }[]} */
   const registrations = [];
 
-  // Permission registry ---------------------------------------------
   registryUpdates.push(registerFeaturePermissions(config, 'Users', ['View', 'Manage']));
 
-  // Backend ---------------------------------------------------------
   files.push(...planUsersBackend(ns, { servicesArch, minimalApi }));
   registryUpdates.push(
     routerUpdate(ns, 'Users', 'Users', [
@@ -97,7 +74,6 @@ export function planUsersModule(config) {
   files.push(registrationFile);
   registrations.push(registration);
 
-  // Frontend --------------------------------------------------------
   if (isReact(config)) {
     files.push(...planUsersReact(config, reactState));
     if (reactState === 'redux') {
@@ -168,21 +144,11 @@ export function planUsersModule(config) {
   });
 }
 
-/* ================================================================== */
-/* Backend                                                            */
-/* ================================================================== */
-
-/**
- * @param {string} ns
- * @param {{ servicesArch?: boolean, minimalApi?: boolean }} [opts]
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 function planUsersBackend(ns, { servicesArch = false, minimalApi = false } = {}) {
   const dtoNamespace = servicesArch
     ? `${ns}.Application.Modules.Users.DTOs`
     : `${ns}.Application.Features.Users.DTOs`;
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [
     {
       relativePath: paths.application('Abstractions', 'Identity', 'IUserDirectory.cs'),
@@ -269,17 +235,9 @@ function planUsersBackend(ns, { servicesArch = false, minimalApi = false } = {})
   return files;
 }
 
-/**
- * @param {string} ns
- * @param {string} [dtoNamespace]
- */
 function renderUserDto(ns, dtoNamespace = `${ns}.Application.Features.Users.DTOs`) {
   return `namespace ${dtoNamespace};
 
-/// <summary>
-/// Safe projection of an identity user. Never includes password hashes,
-/// security stamps, or other credential material.
-/// </summary>
 public sealed record UserDto
 {
     public Guid Id { get; init; }
@@ -299,10 +257,6 @@ public sealed record UserDto
 `;
 }
 
-/**
- * @param {string} ns
- * @param {string} [dtoNamespace]
- */
 function renderUserDirectoryAbstraction(ns, dtoNamespace = `${ns}.Application.Features.Users.DTOs`) {
   return `using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
@@ -331,11 +285,6 @@ public sealed record UpdateUserInput(
     bool EmailConfirmed,
     bool IsActive);
 
-/// <summary>
-/// Read/write access to the identity user store, exposed to the Application
-/// layer without leaking ASP.NET Core Identity types or credential material.
-/// Implemented in Infrastructure over UserManager/RoleManager.
-/// </summary>
 public interface IUserDirectory
 {
     Task<PaginationResult<UserDto>> SearchAsync(
@@ -360,9 +309,6 @@ public interface IUserDirectory
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderSearchQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Models;
@@ -380,9 +326,6 @@ public sealed class SearchUsersQuery : SearchRequest, IRequest<Result<Pagination
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderSearchHandler(ns) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Identity;
@@ -422,9 +365,6 @@ public sealed class SearchUsersQueryHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderSearchValidator(ns) {
   return `using FluentValidation;
 using ${ns}.Application.Common.Models;
@@ -445,9 +385,6 @@ public sealed class SearchUsersQueryValidator : AbstractValidator<SearchUsersQue
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderGetByIdQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -459,9 +396,6 @@ public sealed record GetUserByIdQuery(Guid Id) : IRequest<Result<UserDto>>;
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderGetByIdHandler(ns) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Identity;
@@ -498,9 +432,6 @@ public sealed class GetUserByIdQueryHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderCreateCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -521,9 +452,6 @@ public sealed record CreateUserCommand : IRequest<Result<UserDto>>
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderCreateHandler(ns) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Identity;
@@ -558,9 +486,6 @@ public sealed class CreateUserCommandHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderCreateValidator(ns) {
   return `using FluentValidation;
 
@@ -591,9 +516,6 @@ public sealed class CreateUserCommandValidator : AbstractValidator<CreateUserCom
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUpdateCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -614,9 +536,6 @@ public sealed record UpdateUserCommand : IRequest<Result<UserDto>>
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUpdateHandler(ns) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Identity;
@@ -651,9 +570,6 @@ public sealed class UpdateUserCommandHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUpdateValidator(ns) {
   return `using FluentValidation;
 
@@ -675,9 +591,6 @@ public sealed class UpdateUserCommandValidator : AbstractValidator<UpdateUserCom
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderChangeRolesCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -694,9 +607,6 @@ public sealed record ChangeUserRolesCommand : IRequest<Result<UserDto>>
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderChangeRolesHandler(ns) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Identity;
@@ -725,9 +635,6 @@ public sealed class ChangeUserRolesCommandHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderChangeRolesValidator(ns) {
   return `using FluentValidation;
 
@@ -747,9 +654,6 @@ public sealed class ChangeUserRolesCommandValidator : AbstractValidator<ChangeUs
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUsersServiceRequests(ns) {
   return `using ${ns}.Application.Common.Models;
 
@@ -793,9 +697,6 @@ public sealed record ChangeUserRolesRequest
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUsersServiceValidators(ns) {
   return `using FluentValidation;
 using ${ns}.Application.Common.Models;
@@ -843,9 +744,6 @@ public sealed class ChangeUserRolesRequestValidator : AbstractValidator<ChangeUs
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUsersServiceInterface(ns) {
   return `using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
@@ -878,9 +776,6 @@ public interface IUsersService
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUsersServiceImplementation(ns) {
   return `using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Common.Models;
@@ -966,10 +861,6 @@ public sealed class UsersService : IUsersService
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} [servicesArch]
- */
 function renderController(ns, servicesArch = false) {
   if (servicesArch) {
     return `using Microsoft.AspNetCore.Authorization;
@@ -1124,10 +1015,6 @@ public sealed class UsersController : ApiControllerBase
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} servicesArch
- */
 function renderMinimalApiEndpoints(ns, servicesArch) {
   if (servicesArch) {
     return `using Microsoft.AspNetCore.Builder;
@@ -1294,12 +1181,6 @@ public static class UserEndpoints
 `;
 }
 
-/**
- * The Infrastructure adapter over ASP.NET Core Identity. Depends on the auth
- * module's ApplicationUser (IdentityUser&lt;Guid&gt;) and ApplicationRole types.
- * @param {string} ns
- * @param {string} [dtoNamespace]
- */
 function renderUserDirectoryImplementation(ns, dtoNamespace = `${ns}.Application.Features.Users.DTOs`) {
   return `using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -1311,10 +1192,6 @@ using ${ns}.Infrastructure.Identity.Entities;
 
 namespace ${ns}.Infrastructure.Identity.Services;
 
-/// <summary>
-/// Maps ASP.NET Core Identity users to safe DTOs. Requires the auth module's
-/// ApplicationUser (IdentityUser&lt;Guid&gt;) and ApplicationRole (IdentityRole&lt;Guid&gt;).
-/// </summary>
 public sealed class UserDirectory : IUserDirectory
 {
     private readonly UserManager<ApplicationUser> _userManager;
@@ -1358,7 +1235,6 @@ public sealed class UserDirectory : IUserDirectory
             .Take(criteria.PageSize)
             .ToListAsync(cancellationToken);
 
-        /* Roles are resolved per user via the UserManager to honor the store. */
         var items = new List<UserDto>(page.Count);
         foreach (var user in page)
         {
@@ -1530,18 +1406,8 @@ public sealed class UserDirectory : IUserDirectory
 `;
 }
 
-/* ================================================================== */
-/* React frontend                                                     */
-/* ================================================================== */
-
-/**
- * @param {object} config
- * @param {'redux' | 'zustand' | 'none'} [reactState]
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planUsersReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('users', ...segments);
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'user.types.ts'), contents: reactTypes() },
     { relativePath: mod('services', 'users.routes.ts'), contents: reactRoutes() },
@@ -2087,7 +1953,6 @@ type UserRolesDialogProps = {
   onSave: (roles: string[]) => void | Promise<void>;
 };
 
-/** Render with a key per user so the selection starts from that user's roles. */
 export function UserRolesDialog({
   user,
   availableRoles,
@@ -2581,13 +2446,6 @@ export type { UserSummary } from "./types/user.types";
 `;
 }
 
-/* ================================================================== */
-/* Angular frontend                                                   */
-/* ================================================================== */
-
-/**
- * @returns {{ relativePath: string, contents: string }[]}
- */
 function planUsersAngular() {
   const base = (...segments) => paths.angularFeature('users', ...segments);
   return [

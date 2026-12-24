@@ -5,11 +5,6 @@ import { pathExists } from '../../utils/filesystem.js';
 const MANIFEST_NAME = '.fullstack-app.json';
 const MAX_PARENT_LEVELS = 5;
 
-/**
- * Traverses upwards to locate the directory containing `.fullstack-app.json`.
- * @param {string} startDir
- * @returns {Promise<string | null>}
- */
 export async function findProjectRoot(startDir) {
   if (!startDir) return null;
   let current = path.resolve(startDir);
@@ -31,11 +26,6 @@ export async function findProjectRoot(startDir) {
   return null;
 }
 
-/**
- * Reads and parses `.fullstack-app.json` from the project root.
- * @param {string} projectRoot
- * @returns {Promise<object>}
- */
 export async function readManifest(projectRoot) {
   if (!projectRoot) {
     throw new Error('Project root directory is required to read manifest.');
@@ -63,11 +53,6 @@ export async function readManifest(projectRoot) {
   }
 }
 
-/**
- * Writes the manifest to `.fullstack-app.json`.
- * @param {string} projectRoot
- * @param {object} manifest
- */
 export async function writeManifest(projectRoot, manifest) {
   if (!projectRoot) {
     throw new Error('Project root directory is required to write manifest.');
@@ -76,11 +61,6 @@ export async function writeManifest(projectRoot, manifest) {
   await fs.writeFile(manifestPath, `${JSON.stringify(manifest ?? {}, null, 2)}\n`, 'utf8');
 }
 
-/**
- * Resolves frontend library and framework strategy from manifest.
- * @param {object} [manifest]
- * @returns {{ library: string | null, framework: string | null }}
- */
 export function resolveFrontendStrategy(manifest) {
   const safeManifest = manifest && typeof manifest === 'object' ? manifest : {};
   const frontend = safeManifest.frontend && typeof safeManifest.frontend === 'object' ? safeManifest.frontend : {};

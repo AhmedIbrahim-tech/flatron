@@ -49,9 +49,6 @@ const UNCOUNTABLE = new Set([
   'data',
 ]);
 
-/**
- * @param {string} word
- */
 export function pluralizeWord(word) {
   const lower = word.toLowerCase();
   if (UNCOUNTABLE.has(lower)) {
@@ -81,10 +78,6 @@ export function pluralizeWord(word) {
   return `${word}s`;
 }
 
-/**
- * @param {string} source
- * @param {string} target
- */
 function matchCase(source, target) {
   if (source === source.toUpperCase()) {
     return target.toUpperCase();
@@ -97,9 +90,6 @@ function matchCase(source, target) {
   return target;
 }
 
-/**
- * @param {string} pascalName
- */
 export function toCamelCase(pascalName) {
   if (!pascalName) {
     return '';
@@ -108,9 +98,6 @@ export function toCamelCase(pascalName) {
   return pascalName.charAt(0).toLowerCase() + pascalName.slice(1);
 }
 
-/**
- * @param {string} pascalName
- */
 export function toKebabCase(pascalName) {
   return pascalName
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
@@ -118,10 +105,6 @@ export function toKebabCase(pascalName) {
     .toLowerCase();
 }
 
-/**
- * Pluralize a PascalCase identifier by pluralizing the final word segment.
- * @param {string} pascalName
- */
 export function pluralizePascal(pascalName) {
   const parts = pascalName.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(' ').filter(Boolean);
   if (parts.length === 0) {
@@ -133,10 +116,6 @@ export function pluralizePascal(pascalName) {
   return parts.join('');
 }
 
-/**
- * @param {string} singularInput
- * @param {string} [pluralOverride]
- */
 export function deriveFeatureNames(singularInput, pluralOverride) {
   const singularName = toPascalCase(singularInput);
   const pluralName = pluralOverride

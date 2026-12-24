@@ -4,12 +4,6 @@ import { getBackendFilePath } from '../../utils/project-paths.js';
 import { groupFields } from '../fields/field-mappers.js';
 import { collectionStorage, FILES_TABLE, resolveTarget } from './schema-naming.js';
 
-/**
- * SQL schema scripts for Dapper-only projects, which have no EF Core migrations.
- * One numbered script per feature: a feature can only reference features that already
- * exist, so running the scripts in name order satisfies every foreign key.
- */
-
 const SCRIPT_NAME = /^(\d{4})_(.+)\.sql$/;
 
 const TYPES = {
@@ -34,10 +28,6 @@ const TYPES = {
   },
 };
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 export function planDapperSchemaFiles(config) {
   const { pluralName } = config.feature;
   const directory = getBackendFilePath(config, 'Infrastructure', 'Persistence', 'Schema');
@@ -70,13 +60,6 @@ export function planDapperSchemaFiles(config) {
   return files;
 }
 
-/**
- * Reuse the script of a feature that is regenerated; otherwise take the next number.
- *
- * @param {string | undefined} projectRoot
- * @param {string} directory
- * @param {string} pluralName
- */
 function scriptName(projectRoot, directory, pluralName) {
   const absolute = projectRoot ? path.join(projectRoot, directory) : null;
   const scripts = (absolute && fs.existsSync(absolute) ? fs.readdirSync(absolute) : [])
@@ -90,9 +73,6 @@ function scriptName(projectRoot, directory, pluralName) {
   return `${String(last + 1).padStart(4, '0')}_${pluralName}.sql`;
 }
 
-/**
- * @param {string} database
- */
 function dialect(database) {
   const name = TYPES[database] ? database : 'sqlserver';
   const types = TYPES[name];
@@ -100,21 +80,14 @@ function dialect(database) {
   return {
     name,
     id,
-    /** @param {object} field */
     type: (field) => {
       const type = types[field.type];
       return typeof type === 'function' ? type(field) : type;
     },
-    /** @param {string} type */
     named: (type) => types[type],
   };
 }
 
-/**
- * @param {ReturnType<typeof dialect>} sql
- * @param {string} table
- * @param {string[]} lines
- */
 function createTable(sql, table, lines) {
   if (sql.name !== 'sqlserver') {
     return `CREATE TABLE IF NOT EXISTS ${sql.id(table)} (\n${lines.map((line) => `    ${line}`).join(',\n')}\n);`;
@@ -127,12 +100,6 @@ ${lines.map((line) => `        ${line}`).join(',\n')}
 END;`;
 }
 
-/**
- * @param {ReturnType<typeof dialect>} sql
- * @param {string} table
- * @param {string} column
- * @param {boolean} [unique]
- */
 function createIndex(sql, table, column, unique = false) {
   const name = `IX_${table}_${column}`;
   const kind = unique ? 'UNIQUE INDEX' : 'INDEX';
@@ -143,9 +110,6 @@ function createIndex(sql, table, column, unique = false) {
     CREATE ${kind} [${name}] ON [${table}] ([${column}]);`;
 }
 
-/**
- * @param {ReturnType<typeof dialect>} sql
- */
 function baseColumns(sql) {
   const column = (name, type, suffix) => `${sql.id(name)} ${sql.named(type)} ${suffix}`;
   return [
@@ -158,22 +122,10 @@ function baseColumns(sql) {
   ];
 }
 
-/**
- * @param {ReturnType<typeof dialect>} sql
- * @param {string} table
- * @param {string} column
- * @param {string} target
- * @param {string} [onDelete]
- */
 function foreignKey(sql, table, column, target, onDelete = 'NO ACTION') {
   return `CONSTRAINT ${sql.id(`FK_${table}_${column}`)} FOREIGN KEY (${sql.id(column)}) REFERENCES ${sql.id(target)} (${sql.id('Id')}) ON DELETE ${onDelete}`;
 }
 
-/**
- * Rows are soft-deleted, so foreign keys never cascade from a referenced entity.
- *
- * @param {object} config
- */
 export function renderFeatureSchema(config) {
   const sql = dialect(config.database);
   const groups = groupFields(config.fields);
@@ -225,9 +177,6 @@ export function renderFeatureSchema(config) {
   return `-- ${table}: tables used by the generated Dapper repository. Safe to run more than once.\n\n${statements.join('\n\n')}\n`;
 }
 
-/**
- * @param {string} database
- */
 export function renderFilesSchema(database) {
   const sql = dialect(database);
   const text = (name, maxLength) => `${sql.id(name)} ${sql.type({ type: 'string', maxLength })} NOT NULL`;
@@ -246,9 +195,6 @@ const APPLY_COMMANDS = {
   sqlite: 'for script in *.sql; do sqlite3 <path-to-app.db> < "$script"; done',
 };
 
-/**
- * @param {string} database
- */
 function renderSchemaReadme(database) {
   return `# Database schema
 

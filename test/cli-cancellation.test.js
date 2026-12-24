@@ -120,12 +120,8 @@ test('Requirement 2: Normal real exception is NOT swallowed and is still surface
 test('Requirement 3: Final confirmation = No exits cleanly with no stack trace and no project generated', async () => {
   const tempDir = path.join(os.tmpdir(), `test-no-confirm-${Date.now()}`);
 
-  // Simulating parsed arguments with non-interactive mock or options resolution returning null
-  // In prompts.js, when user declines confirmation, resolveOptions returns null.
-  // When options is null, index.js prints clean info message and returns without calling generateProject.
-  const options = null; // result of declining confirmation
+  const options = null;
   if (!options) {
-    // CLI behavior
     process.exitCode = 0;
   }
 
@@ -142,11 +138,9 @@ test('Requirement 4: Cancellation before generation leaves project directory non
   let handled = false;
   if (isPromptCancellation(cancelErr)) {
     handled = true;
-    // Main CLI returns early before generateProject is invoked
   }
 
   assert.equal(handled, true);
-  // Project directory must not have been created
   assert.equal(fs.existsSync(targetDir), false);
 });
 
@@ -173,7 +167,6 @@ test('Requirement 5: create-fullstack-feature cancellation produces friendly mes
     assert.ok(!loggedMessage.includes('ExitPromptError'));
     assert.ok(!loggedMessage.includes('at '));
 
-    // Verify no feature files were written
     const files = await fs.promises.readdir(featureTempDir);
     assert.equal(files.length, 0);
   } finally {

@@ -1,15 +1,9 @@
 const NON_ALNUM = /[^A-Za-z0-9]+/g;
 
-/**
- * @param {string} input
- */
 export function toFolderName(input) {
   return input.trim();
 }
 
-/**
- * @param {string} input
- */
 export function toPascalCase(input) {
   const parts = input
     .trim()
@@ -26,9 +20,6 @@ export function toPascalCase(input) {
     .join('');
 }
 
-/**
- * @param {string} pascalName
- */
 export function toDisplayName(pascalName) {
   return pascalName
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -36,9 +27,6 @@ export function toDisplayName(pascalName) {
     .trim();
 }
 
-/**
- * @param {string} input
- */
 export function deriveNames(input) {
   const folderName = toFolderName(input);
   const pascalName = toPascalCase(input);

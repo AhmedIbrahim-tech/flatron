@@ -3,14 +3,9 @@ import {
   paths,
   isReact,
   isAngular,
-  AUTO_HEADER_TS,
 } from '../modules-orchestrator-helpers.js';
 
-/**
- * @param {object} config
- */
 export function planDashboardModule(config) {
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
 
   if (isReact(config)) {
@@ -96,9 +91,7 @@ export function PageHeader({
     files.push({
       relativePath: paths.client('navigation', 'generated-dashboard-widgets.ts'),
       writeMode: 'ifMissing',
-      contents: `${AUTO_HEADER_TS}
-
-export type DashboardWidget = {
+      contents: `export type DashboardWidget = {
   id: string;
   title: string;
   group: "Overview" | "Content" | "Management" | "System";
@@ -180,7 +173,6 @@ export class PageHeaderComponent {
     id: 'dashboard',
     requires: [],
     files,
-    // The dashboard shell itself links to the overview page.
     registryUpdates: [],
     registrations: [],
     packages: {},

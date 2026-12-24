@@ -25,9 +25,7 @@ type DashboardShellProps = {
   pathname: string;
   navItems: DashboardNavEntry[];
   Link: (props: AppLinkProps) => ReactElement;
-  /** Notification control for the top bar; a placeholder is shown without one. */
   notifications?: ReactNode;
-  /** Account control for the top bar; a sign-in link is shown without one. */
   account?: ReactNode;
   children: ReactNode;
 };

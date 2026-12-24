@@ -17,13 +17,10 @@ test('GlobalExceptionHandler injects IHostEnvironment and hides exception.Messag
   assert.match(source, /IHostEnvironment environment/);
   assert.match(source, /_environment\.IsDevelopment\(\)/);
 
-  // Must not unconditionally assign Detail = exception.Message
   assert.doesNotMatch(source, /Detail\s*=\s*exception\.Message\s*[,}]/);
 
-  // Generic safe fallback message for non-Development environments
   assert.match(source, /An unexpected error occurred\. Please try again later\./);
 
-  // Original exception is still logged server-side
   assert.match(source, /_logger\.LogError\(\s*exception,/);
 });
 

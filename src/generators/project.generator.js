@@ -25,9 +25,6 @@ import { recordGeneratedFiles } from '../utils/project-transaction.js';
 import { saveUserPreferences } from '../utils/user-preferences.js';
 import { resolveProjectPaths } from '../utils/project-paths.js';
 
-/**
- * @param {object} options
- */
 export async function generateProject(options) {
   const targetDirectory = path.join(options.output, options.folderName);
 
@@ -56,17 +53,9 @@ export async function generateProject(options) {
     throw error;
   }
 
-  // Post-generation preference saving prompt
   await maybeSaveUserPreferences(options);
 }
 
-/**
- * The target was empty or missing when generation started, so everything in it
- * was written by this run and a retry needs it gone.
- *
- * @param {string} targetDirectory
- * @param {boolean} directoryExisted
- */
 async function removeIncompleteProject(targetDirectory, directoryExisted) {
   try {
     if (directoryExisted) {
@@ -86,10 +75,6 @@ async function removeIncompleteProject(targetDirectory, directoryExisted) {
   }
 }
 
-/**
- * @param {object} options
- * @param {string} targetDirectory
- */
 async function scaffoldProject(options, targetDirectory) {
 
   const hasBackend = Boolean(options.backend?.enabled || options.backend === true);
@@ -142,7 +127,6 @@ async function scaffoldProject(options, targetDirectory) {
 
   await writeGenerationManifest(generationOptions);
 
-  // From here on, module installers can tell generator output from user edits.
   await recordGeneratedFiles(targetDirectory, new Map());
 
   for (const { reason } of options.skippedModules ?? []) {
@@ -180,9 +164,6 @@ async function scaffoldProject(options, targetDirectory) {
   logger.info('Generated files were left in place. Inspect them before running the apps.');
 }
 
-/**
- * @param {object} options
- */
 async function maybeSaveUserPreferences(options) {
   let shouldSave = options.saveDefaults;
 
@@ -193,7 +174,6 @@ async function maybeSaveUserPreferences(options) {
         default: false,
       });
     } catch (error) {
-      // The project is already complete, so Ctrl+C here only means "no".
       if (!isPromptCancellation(error)) {
         throw error;
       }

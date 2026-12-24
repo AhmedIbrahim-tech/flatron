@@ -8,9 +8,6 @@ import { ANGULAR_ACCESS_TOKEN_PROVIDER, ANGULAR_SIGNALR_SERVICE } from './signal
 import { BOOTSTRAP_STYLESHEET, toBootstrapSource } from '../bootstrap-classes.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../client-setup.js';
 
-/**
- * @param {object} options
- */
 export async function generateAngularFrontend(options) {
   const frontendDir = options.frontendDirectory ?? (options.paths?.frontend
     ? (options.paths.frontend === '.' ? options.targetDirectory : path.join(options.targetDirectory, options.paths.frontend))
@@ -488,10 +485,6 @@ export class EditCategoryPageComponent implements OnInit {
   );
 }
 
-/**
- * Translate the class lists of the copied starter templates.
- * @param {string} directory
- */
 async function convertToBootstrap(directory) {
   const sources = await fs.readdir(directory, { recursive: true });
   for (const relativePath of sources.filter((name) => name.endsWith('.ts'))) {
@@ -532,8 +525,6 @@ async function ensureAngularStyles(clientDir, isTailwind = true) {
     build.options.styles = ['src/styles.css', ...styles];
   }
 
-  // Bootstrap's stylesheet alone is about 230 kB of the initial bundle, which
-  // lazy routes cannot reduce. The hard limit of the Angular CLI stays in place.
   const budget = build.configurations?.production?.budgets?.find(({ type }) => type === 'initial');
   if (!isTailwind && budget) {
     budget.maximumWarning = '750kB';

@@ -28,16 +28,11 @@ import {
   renderDapperUpdateHandler,
 } from './dapper-application.generator.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 export function planApplicationFiles(config) {
   const { pluralName, singularName } = config.feature;
   const ops = config.operations;
   const base = (...segments) => applicationFeatureBase(config, ...segments);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [
     {
       relativePath: base('DTOs', `${singularName}Dto.cs`),
@@ -139,7 +134,6 @@ export function planApplicationFiles(config) {
     );
   }
 
-  // Every searchable feature with a string display becomes a lookup target.
   if (canBeLookupTarget(config)) {
     files.push(...planLookupFiles(config));
   }
@@ -147,13 +141,6 @@ export function planApplicationFiles(config) {
   return files;
 }
 
-/* ------------------------------------------------------------------ */
-/* Shared helpers                                                     */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function usesLookupModels(config) {
   return groupFields(config.fields).toMany.length > 0;
 }
@@ -164,7 +151,6 @@ export function usesEnums(config) {
 
 export function commonUsings(config) {
   const ns = config.projectName;
-  /** @type {string[]} */
   const usings = [];
   if (usesEnums(config)) {
     usings.push(`using ${ns}.Domain.Enums;`);
@@ -182,7 +168,6 @@ export function fieldProperty(field) {
 }
 
 export function buildIncludes(groups) {
-  /** @type {string[]} */
   const includes = [];
   for (const field of groups.toOne) {
     includes.push(`            .Include(entity => entity.${field.name})`);
@@ -196,13 +181,6 @@ export function buildIncludes(groups) {
   return includes;
 }
 
-/* ------------------------------------------------------------------ */
-/* DTO                                                                */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderDto(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -212,7 +190,6 @@ export function renderDto(config) {
     : `${ns}.Application.Features.${singularName}.DTOs`;
   const groups = groupFields(config.fields);
 
-  /** @type {string[]} */
   const lines = [];
 
   for (const field of groups.scalar) {
@@ -275,13 +252,6 @@ ${lines.join('\n\n')}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Mappings                                                           */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderMappings(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -294,7 +264,6 @@ export function renderMappings(config) {
     : `${ns}.Application.Features.${singularName}.Mapping`;
   const groups = groupFields(config.fields);
 
-  /** @type {string[]} */
   const assignments = [];
 
   for (const field of [...groups.scalar, ...groups.enums]) {
@@ -359,18 +328,7 @@ ${assignments.join('\n')}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Search                                                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * The filter properties of a search request, one per to-one relationship, enum
- * and to-many relationship.
- *
- * @param {ReturnType<typeof groupFields>} groups
- */
 export function searchFilterProperties(groups) {
-  /** @type {string[]} */
   const filters = [];
 
   for (const field of groups.toOne) {
@@ -388,14 +346,7 @@ export function searchFilterProperties(groups) {
   return filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
 }
 
-/**
- * The C# pieces of an EF Core search: relationship/enum filters, the free-text
- * predicate and the sort cases.
- *
- * @param {ReturnType<typeof groupFields>} groups
- */
 export function efSearchQuery(groups) {
-  /** @type {string[]} */
   const filterBlocks = [];
 
   for (const field of groups.toOne) {
@@ -456,9 +407,6 @@ ${predicates});
   return { filterSection, searchBlock, sortCases };
 }
 
-/**
- * @param {object} config
- */
 export function renderSearchQuery(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -481,9 +429,6 @@ public sealed class Search${pluralName}Query : SearchRequest, IRequest<Result<Pa
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderSearchHandler(config) {
   if (usesDapper(config.orm)) {
     return renderDapperSearchHandler(config);
@@ -494,8 +439,6 @@ export function renderSearchHandler(config) {
 
   const includes = buildIncludes(groups);
   const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
-  // With Include(...) the inferred type is IIncludableQueryable, which cannot
-  // hold the IQueryable returned by later Where(...) calls. Pin the type.
   const queryDecl = includes.length > 0 ? `IQueryable<${entityClrName(config)}>` : 'var';
 
   const { filterSection, searchBlock, sortCases } = efSearchQuery(groups);
@@ -567,9 +510,6 @@ ${sortCases}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderSearchValidator(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -593,13 +533,6 @@ public sealed class Search${pluralName}QueryValidator : AbstractValidator<Search
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* GetById                                                            */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderGetByIdQuery(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -615,9 +548,6 @@ public sealed record Get${singularName}ByIdQuery(Guid Id) : IRequest<Result<${si
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderGetByIdHandler(config) {
   if (usesDapper(config.orm)) {
     return renderDapperGetByIdHandler(config);
@@ -671,15 +601,7 @@ public sealed class Get${singularName}ByIdQueryHandler
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Command property helpers                                           */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {ReturnType<typeof groupFields>} groups
- */
 export function commandPropertyLines(groups) {
-  /** @type {string[]} */
   const lines = [];
 
   for (const field of groups.scalar) {
@@ -715,17 +637,7 @@ export function commandPropertyLines(groups) {
   return lines;
 }
 
-/**
- * Load every referenced entity before writing. Missing references become a 404 instead of
- * a foreign key violation, tracked targets fill the navigations used by the returned DTO,
- * and referenced files are checked against the limits of the field that uses them.
- *
- * @param {object} config
- * @param {ReturnType<typeof groupFields>} groups
- * @param {string} dtoType
- */
 export function fkValidationBlocks(config, groups, dtoType) {
-  /** @type {string[]} */
   const blocks = [];
 
   const references = [
@@ -783,10 +695,6 @@ ${indentLines(block, 4)}
   return blocks;
 }
 
-/**
- * @param {string} text
- * @param {number} spaces
- */
 function indentLines(text, spaces) {
   const pad = ' '.repeat(spaces);
   return text
@@ -795,15 +703,8 @@ function indentLines(text, spaces) {
     .join('\n');
 }
 
-/**
- * @param {object} config
- * @param {ReturnType<typeof groupFields>} groups
- * @param {string} dtoType
- */
 export function collectionLoadBlocks(config, groups, dtoType) {
-  /** @type {string[]} */
   const blocks = [];
-  /** @type {{ field: object, varName: string, kind: string }[]} */
   const vars = [];
 
   for (const field of groups.toMany) {
@@ -848,23 +749,12 @@ export function collectionLoadBlocks(config, groups, dtoType) {
   return { blocks, vars };
 }
 
-/**
- * Using directive for FileFieldRules, for handlers that reference stored files.
- * @param {object} config
- */
 export function storageUsing(config) {
   return groupFields(config.fields).media.length > 0
     ? `using ${config.projectName}.Application.Abstractions.Storage;\n`
     : '';
 }
 
-/* ------------------------------------------------------------------ */
-/* Create                                                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderCreateCommand(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -888,9 +778,6 @@ ${props}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderCreateHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperCreateHandler(config);
@@ -903,7 +790,6 @@ export function renderCreateHandler(config) {
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
   const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
-  /** @type {string[]} */
   const initializerLines = [];
   for (const field of [...groups.scalar, ...groups.enums]) {
     initializerLines.push(`            ${field.name} = request.${field.name},`);
@@ -915,7 +801,6 @@ export function renderCreateHandler(config) {
     initializerLines.push(`            ${field.foreignKeyName} = request.${field.foreignKeyName},`);
   }
 
-  /** @type {string[]} */
   const collectionAssignments = [];
   for (const entry of vars) {
     const collectionName = entry.field.collectionName;
@@ -971,13 +856,6 @@ ${initializerLines.join('\n')}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Update                                                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderUpdateCommand(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -1005,9 +883,6 @@ ${props}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderUpdateHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperUpdateHandler(config);
@@ -1023,7 +898,6 @@ export function renderUpdateHandler(config) {
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
   const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
-  /** @type {string[]} */
   const scalarAssignments = [];
   for (const field of [...groups.scalar, ...groups.enums]) {
     scalarAssignments.push(`        entity.${field.name} = request.${field.name};`);
@@ -1035,7 +909,6 @@ export function renderUpdateHandler(config) {
     scalarAssignments.push(`        entity.${field.foreignKeyName} = request.${field.foreignKeyName};`);
   }
 
-  /** @type {string[]} */
   const syncBlocks = [];
   for (const entry of vars) {
     const collectionName = entry.field.collectionName;
@@ -1091,7 +964,6 @@ public sealed class Update${singularName}CommandHandler
                     $"${singularName} '{request.Id}' was not found."));
         }
 ${validationPreamble}
-        // Always write the row, so a change to related records alone is also version-checked.
         entity.UpdatedAtUtc = DateTime.UtcNow;
         _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue =
             Convert.FromBase64String(request.RowVersion);
@@ -1116,14 +988,6 @@ ${assignmentSection}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Validators                                                         */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} field
- * @param {string} requestParam
- */
 export function validationRulesForField(field, requestParam = 'command') {
   const rules = [];
 
@@ -1206,10 +1070,6 @@ export function validationRulesForField(field, requestParam = 'command') {
   return '';
 }
 
-/**
- * @param {object} field
- * @param {unknown} value
- */
 function formatNumericLiteral(field, value) {
   if (field.type === 'decimal') {
     return `${value}m`;
@@ -1226,9 +1086,6 @@ function formatNumericLiteral(field, value) {
   return String(value);
 }
 
-/**
- * @param {object} config
- */
 export function renderFieldValidators(config) {
   return config.fields
     .map((field) => validationRulesForField(field))
@@ -1236,10 +1093,6 @@ export function renderFieldValidators(config) {
     .join('\n\n');
 }
 
-/**
- * RowVersion is decoded by the handler, so malformed input must fail validation first.
- * @param {string} param
- */
 export function rowVersionRule(param) {
   return `        RuleFor(${param} => ${param}.RowVersion)
             .NotEmpty()
@@ -1247,9 +1100,6 @@ export function rowVersionRule(param) {
             .WithMessage("RowVersion must be the value returned by the last read.");`;
 }
 
-/**
- * @param {object} config
- */
 export function renderCreateValidator(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -1268,9 +1118,6 @@ public sealed class Create${singularName}CommandValidator : AbstractValidator<Cr
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderUpdateValidator(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -1294,13 +1141,6 @@ ${rowVersionRule('command')}${rulesBlock}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Delete / Restore                                                   */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderDeleteCommand(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -1314,9 +1154,6 @@ public sealed record Delete${singularName}Command(Guid Id) : IRequest<Result>;
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDeleteHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperDeleteHandler(config);
@@ -1367,9 +1204,6 @@ public sealed class Delete${singularName}CommandHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderRestoreCommand(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -1385,9 +1219,6 @@ public sealed record Restore${singularName}Command(Guid Id) : IRequest<Result<${
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderRestoreHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperRestoreHandler(config);
@@ -1445,10 +1276,6 @@ public sealed class Restore${singularName}CommandHandler
 `;
 }
 
-/**
- * Join non-empty sections with a blank line between them.
- * @param {string[]} sections
- */
 export function joinSections(sections) {
   return sections.filter((section) => section && section.trim()).join('\n\n');
 }

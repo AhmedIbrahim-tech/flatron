@@ -254,7 +254,6 @@ test('hasBackend is false when backend.enabled is false', () => {
 
 const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'templates', 'frontend');
 
-/** Plans a Category feature for a project that still has the sample Category pages. */
 async function categoryRoutes(frontend, template) {
   const base = frontendConfig(frontend, 'both');
   const config = buildFeatureConfig({

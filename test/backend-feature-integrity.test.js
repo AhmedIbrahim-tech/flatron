@@ -316,7 +316,6 @@ test('Endpoints generated without authentication are closed when it is added', a
   assert.equal(requireAuthorizationInSource(open), open);
 });
 
-/** Generated actions with their authorization, e.g. `{ Search: 'anonymous', Create: 'protected' }`. */
 function actionAccess(files, presentation) {
   const text = (suffix) => files.find((file) => file.relativePath.replaceAll('\\', '/').endsWith(suffix))?.contents;
   if (presentation === 'minimal-api') {

@@ -23,15 +23,6 @@ import { planWebFileFiles, planWebFileRegistryUpdates } from './web-files.genera
 
 export { DEFAULT_MAX_UPLOAD_BYTES, MAX_ALLOWED_UPLOAD_BYTES, resolveMaxUploadBytes, isImageOnlyMediaConfig };
 
-/**
- * Plan the shared file-storage infrastructure. These files are only meant to be
- * created the first time a feature declares a file/image field, so every plan
- * uses `writeMode: 'ifMissing'` and will never overwrite existing code.
- *
- * @param {string} projectName - root namespace of the backend project
- * @param {object} [config]
- * @returns {{ relativePath: string, contents: string, writeMode: string }[]}
- */
 export function planFileStorageInfrastructure(projectName, config = {}) {
   const ns = projectName;
   const servicesMode = isServicesArchitecture(config.architecture);
@@ -45,7 +36,6 @@ export function planFileStorageInfrastructure(projectName, config = {}) {
     ? `${ns}.Application.Modules.Files.DTOs`
     : `${ns}.Application.Features.Files.DTOs`;
 
-  /** @param {string} contents */
   const infra = (projectFolder, segments, contents) => ({
     relativePath: getBackendFilePath(config, projectFolder, ...segments),
     contents,
@@ -105,11 +95,6 @@ export function planFileStorageInfrastructure(projectName, config = {}) {
   return files;
 }
 
-/**
- * The API controller or Minimal API endpoint file that serves uploads and downloads.
- * @param {string} ns
- * @param {object} config
- */
 function planFileEndpointFile(ns, config) {
   const servicesMode = isServicesArchitecture(config.architecture);
   const options = { servicesMode, authEnabled: usesIdentityAuth(config) };
@@ -124,13 +109,6 @@ function planFileEndpointFile(ns, config) {
       };
 }
 
-/**
- * Updates required by every feature with media fields, including those added after the
- * storage infrastructure exists: extend the upload limits, and close file endpoints that
- * were generated before the project had authentication.
- *
- * @param {object} config
- */
 export function planFileFeatureUpdates(config) {
   const updates = planFilePolicyUpdates(config);
   if (!usesIdentityAuth(config)) {
@@ -151,15 +129,11 @@ export function planFileFeatureUpdates(config) {
   return updates;
 }
 
-/**
- * @param {object} config
- */
 export function planFileStorageRegistry(config) {
   const ns = config.projectName;
   const presentation = config.presentation ?? config.manifest?.backend?.presentation ?? 'controllers';
   const minimalApiMode = isMinimalApi(presentation);
 
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const updates = [];
 
   if (presentation === 'controllers' || minimalApiMode) {
@@ -215,9 +189,6 @@ export function planFileStorageRegistry(config) {
   return updates;
 }
 
-/**
- * @param {string} ns
- */
 function renderStoredFileEntity(ns) {
   return `using ${ns}.Domain.Common;
 
@@ -236,9 +207,6 @@ public sealed class StoredFile : BaseEntity
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderStorageAbstraction(ns) {
   return `namespace ${ns}.Application.Abstractions.Storage;
 
@@ -259,9 +227,6 @@ public sealed record StoredFileResult(string StoragePath, long Size);
 `;
 }
 
-/**
- * @param {string} dtoNamespace
- */
 function renderStoredFileDto(dtoNamespace) {
   return `namespace ${dtoNamespace};
 
@@ -278,9 +243,6 @@ public sealed record StoredFileDto
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderUploadCommand(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -296,10 +258,6 @@ public sealed record UploadFileCommand(
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} [dapperOnly]
- */
 function renderUploadHandler(ns, dapperOnly = false) {
   const persistField = dapperOnly
     ? '    private readonly IFilesRepository _files;'
@@ -383,9 +341,6 @@ ${persistCall}
 `;
 }
 
-/**
- * @param {string} dtoNamespace
- */
 function renderFileDownload(dtoNamespace) {
   return `namespace ${dtoNamespace};
 
@@ -393,9 +348,6 @@ public sealed record FileDownload(Stream Content, string FileName, string Conten
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderDownloadQuery(ns) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -407,10 +359,6 @@ public sealed record DownloadFileQuery(Guid Id) : IRequest<Result<FileDownload>>
 `;
 }
 
-/**
- * @param {boolean} dapperOnly
- * @param {string} id
- */
 function renderDownloadBody(dapperOnly, id) {
   const load = dapperOnly
     ? `await _files.GetByIdAsync(${id}, cancellationToken)`
@@ -430,10 +378,6 @@ function renderDownloadBody(dapperOnly, id) {
         return Result.Success(new FileDownload(content, file.FileName, file.ContentType));`;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} dapperOnly
- */
 function renderDownloadHandler(ns, dapperOnly) {
   const type = dapperOnly ? 'IFilesRepository' : 'IApplicationDbContext';
   const name = dapperOnly ? 'files' : 'dbContext';
@@ -468,9 +412,6 @@ ${renderDownloadBody(dapperOnly, 'request.Id')}
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderLocalStorageService(ns) {
   return `using System.Text.RegularExpressions;
 using ${ns}.Application.Abstractions.Storage;
@@ -621,9 +562,6 @@ public sealed class LocalFileStorageService : IFileStorageService
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderStorageRegistration(ns) {
   return `using Microsoft.Extensions.DependencyInjection;
 using ${ns}.Application.Abstractions.Storage;
@@ -641,9 +579,6 @@ public static class FileStorageRegistration
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderStoredFileConfiguration(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -674,13 +609,6 @@ public sealed class StoredFileConfiguration : IEntityTypeConfiguration<StoredFil
 `;
 }
 
-/**
- * Response hardening for stored files. Uploaded bytes are untrusted: only raster images are
- * shown inline, everything else downloads, and nothing may be sniffed or run as a document.
- *
- * @param {string} target C# expression of the header dictionary
- * @param {string} indent
- */
 export function renderFileResponseHeaders(target, indent) {
   return [
     ['X-Content-Type-Options', 'nosniff'],
@@ -691,10 +619,6 @@ export function renderFileResponseHeaders(target, indent) {
     .join('\n');
 }
 
-/**
- * @param {string} ns
- * @param {{ servicesMode?: boolean, authEnabled?: boolean }} [options]
- */
 function renderFilesController(ns, { servicesMode = false, authEnabled = false } = {}) {
   const usings = [
     'using Microsoft.AspNetCore.Http;',
@@ -770,9 +694,6 @@ ${renderFileResponseHeaders('Response.Headers', '        ')}
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderFilesServiceInterface(ns) {
   return `using ${ns}.Application.Common.Results;
 using ${ns}.Application.Modules.Files.DTOs;
@@ -793,10 +714,6 @@ public interface IFilesService
 `;
 }
 
-/**
- * @param {string} ns
- * @param {boolean} [dapperOnly]
- */
 function renderFilesService(ns, dapperOnly = false) {
   const persistField = dapperOnly
     ? '    private readonly IFilesRepository _files;'
@@ -885,10 +802,6 @@ ${renderDownloadBody(dapperOnly, 'id')}
 `;
 }
 
-/**
- * @param {string} ns
- * @param {{ servicesMode?: boolean, authEnabled?: boolean }} [options]
- */
 function renderFilesMinimalEndpoints(ns, { servicesMode = false, authEnabled = false } = {}) {
   const usings = [
     'using Microsoft.AspNetCore.Builder;',
@@ -941,7 +854,6 @@ public static class FilesEndpoints
                 ? Results.Ok(result.Value)
                 : EndpointResults.Problem(result.Error);
         })
-            // Called by API clients with a bearer token or a SameSite cookie, not by HTML forms.
             .DisableAntiforgery()
             .WithMetadata(new RequestSizeLimitAttribute(FileUploadPolicy.MaxRequestBytes))${authChain}
             .WithTags("Files")
@@ -977,9 +889,6 @@ ${renderFileResponseHeaders('response.Headers', '            ')}
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderFilesRepositoryInterface(ns) {
   return `using ${ns}.Domain.Entities;
 
@@ -994,10 +903,6 @@ public interface IFilesRepository
 `;
 }
 
-/**
- * @param {string} ns
- * @param {string} [database]
- */
 function renderFilesRepository(ns, database = 'sqlserver') {
   const table = database === 'sqlserver' ? '[Files]' : '\\"Files\\"';
   const q = (name) => (database === 'sqlserver' ? `[${name}]` : `\\"${name}\\"`);

@@ -21,7 +21,6 @@ import {
 import { resolveReactPackages } from '../src/generators/frontend/react/react-common.generator.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
 
-// Preferences live in the home directory. Never touch the real one.
 const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'flatron-home-'));
 process.env.HOME = testHome;
 process.env.USERPROFILE = testHome;
@@ -208,7 +207,6 @@ test('user preferences save and load in global path', () => {
   const loaded = loadUserPreferences();
   assert.deepEqual(loaded, testPrefs);
 
-  // Restore previous state
   if (original) {
     saveUserPreferences(original);
   } else {

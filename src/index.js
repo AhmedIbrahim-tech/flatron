@@ -113,7 +113,6 @@ Examples:
       return;
     }
 
-    // Plain errors are user-facing messages. A stack trace is only useful for a defect.
     const isDefect = error instanceof Error && error.constructor !== Error;
     logger.error(
       error instanceof Error

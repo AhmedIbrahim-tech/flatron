@@ -1,15 +1,7 @@
-/**
- * The feature store of Angular projects without NgRx: a service that holds the
- * list, the opened record and the request status in signals.
- *
- * @param {{ Singular: string, kebab: string, camel: string, ops: Record<string, boolean> }} ctx
- */
 export function renderSignalStore({ Singular, kebab, ops }) {
   const writes = ops.create || ops.update;
-  /** @type {string[]} */
   const methods = [
     `  load(query: ${Singular}Query): void {
-    // Only the latest search may fill the list.
     this.search?.unsubscribe();
     this.search = this.run(this.service.search(query), (result) => {
       this.items.set(result.data);
@@ -87,7 +79,7 @@ export class ${Singular}Store {
   readonly pagination = signal<PaginationResult<${Singular}> | null>(null);
   readonly status = signal<RequestStatus>("idle");
   readonly error = signal<string | null>(null);
-${writes ? '\n  /** Emits after a record was created or updated. */\n  readonly saved$ = new Subject<void>();\n' : ''}
+${writes ? '\n  readonly saved$ = new Subject<void>();\n' : ''}
 ${methods.join('\n\n')}
 
   private run<T>(request: Observable<T>, onSuccess: (value: T) => void): Subscription {

@@ -6,14 +6,6 @@ import { usesFetchClient } from '../../feature-profile.js';
 import { frontendSourceName } from '../emit-language.js';
 import { SAVE_FILE } from '../save-file-source.js';
 
-/**
- * Plan the shared, reusable React form controls used by generated feature
- * modules. Every file is written only when it does not already exist so that
- * user customizations survive regeneration.
- *
- * @param {object} [config]
- * @returns {{ relativePath: string, contents: string, writeMode: 'ifMissing' }[]}
- */
 export function planSharedReactControls(config = {}) {
   const formsBase = (...segments) =>
     getFrontendFilePath(config, 'src', 'shared', 'components', 'forms', ...segments);
@@ -47,10 +39,6 @@ export function planSharedReactControls(config = {}) {
   }));
 }
 
-/**
- * The scaffold ships this hook, but projects created by earlier versions do not
- * have it yet, so features bring it along from the same template.
- */
 function readConfirmDialogHook() {
   return readFileSync(
     path.join(
@@ -85,10 +73,6 @@ type LoadedImage = {
   url: string | null;
 };
 
-/**
- * Shows an uploaded image. The files endpoint requires the signed-in user, which
- * a plain image URL cannot provide, so the image is loaded through the API client.
- */
 export function StoredImage({ fileId, alt = "", className }: StoredImageProps) {
   const [loaded, setLoaded] = useState<LoadedImage | null>(null);
 
@@ -129,9 +113,6 @@ export function StoredImage({ fileId, alt = "", className }: StoredImageProps) {
 }
 `;
 
-/**
- * @param {boolean} usesFetch
- */
 function renderStoredFileLink(usesFetch) {
   const disposition = usesFetch
     ? 'response.headers.get("content-disposition")'
@@ -147,10 +128,6 @@ type StoredFileLinkProps = {
   label?: string;
 };
 
-/**
- * Downloads an uploaded file. The files endpoint requires the signed-in user,
- * which a plain link cannot provide, so the file is fetched through the API client.
- */
 export function StoredFileLink({ fileId, label = "Download" }: StoredFileLinkProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -206,7 +183,6 @@ type LookupState = {
 
 const emptyState: LookupState = { endpoint: null, options: [], error: null };
 
-/** Loads the options behind a lookup endpoint, reloading when it changes. */
 export function useLookupOptions(endpoint: string) {
   const [state, setState] = useState<LookupState>(emptyState);
 
@@ -258,10 +234,6 @@ async function uploadFile(file: File): Promise<StoredFileDto> {
   return response.data;
 }
 
-/**
- * Uploads files and keeps the selected ids in sync with the form. Files that
- * were saved earlier are listed by id because their details are not loaded.
- */
 export function useFileUpload({
   ids,
   onChange,
@@ -364,20 +336,17 @@ export function EnumSelect({
 const DATE_TIME_FIELD = `"use client";
 
 type DateTimeFieldProps = {
-  /** ISO 8601 timestamp. */
   value: string | null;
   onChange: (value: string | null) => void;
   id?: string;
   disabled?: boolean;
 };
 
-/** Converts an API timestamp to the local format of a datetime-local input. */
 function toInputValue(value: string | null) {
   if (!value) {
     return "";
   }
 
-  // The API stores UTC; timestamps without an offset are UTC as well.
   const hasOffset = /(?:Z|[+-]\\d{2}:\\d{2})$/i.test(value);
   const date = new Date(hasOffset || !value.includes("T") ? value : value + "Z");
   if (Number.isNaN(date.getTime())) {
@@ -516,12 +485,6 @@ export function MultiLookupSelect({
 }
 `;
 
-/**
- * File and image uploads share their behaviour and only differ in how the
- * selected files are listed.
- *
- * @param {'FileUploadField' | 'ImageUploadField'} name
- */
 function renderUploadField(name) {
   const isImage = name === 'ImageUploadField';
   const list = isImage

@@ -2,34 +2,11 @@ import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular
 import { isCookieAuthMode } from '../../models/backend.js';
 import { paths } from '../modules-orchestrator-helpers.js';
 
-/**
- * V4 Authentication — Angular module generator.
- *
- * Security model (mirrors the React generator):
- *  - The access token lives in RUNTIME MEMORY ONLY (NgRx state + a signal-backed
- *    `AuthTokenStore` read synchronously by the interceptor). It is never
- *    persisted to localStorage/sessionStorage.
- *  - The refresh token is an HttpOnly cookie sent via `withCredentials`.
- *  - `RefreshClient` builds an `HttpClient` from `HttpBackend`, which bypasses
- *    ALL interceptors — the refresh call can therefore never recurse through the
- *    401-refresh interceptor.
- *  - A shared `AuthRefreshCoordinator` performs a single-flight refresh so a
- *    burst of concurrent 401s only triggers one refresh.
- *  - `provideAppInitializer` performs one silent refresh at startup; anonymous
- *    visitors are handled quietly (no toast).
- *
- * @param {{ frontendStrategy?: { library?: string, framework?: string }, projectName?: string }} config
- * @returns {{
- *   files: { relativePath: string, contents: string, writeMode?: string }[],
- *   registryUpdates: { relativePath: string, update: (existing: string) => string }[],
- * }}
- */
 export function planAuthAngularModule(config) {
   const cookies = isCookieAuthMode(config?.manifest?.backend?.authentication);
   const coreBase = (...segments) => paths.client('app', 'core', 'auth', ...segments);
   const authFeatureBase = (...segments) => paths.angularFeature('auth', ...segments);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [
     { relativePath: coreBase('auth.models.ts'), contents: renderModels(cookies) },
     { relativePath: coreBase('refresh-client.ts'), contents: renderRefreshClient(cookies) },
@@ -66,7 +43,6 @@ export function planAuthAngularModule(config) {
     },
   ];
 
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [
     {
       relativePath: paths.client('app', 'app.config.ts'),
@@ -90,16 +66,6 @@ export function planAuthAngularModule(config) {
   return { files, registryUpdates };
 }
 
-// ===========================================================================
-// Registry patchers
-// ===========================================================================
-
-/**
- * Idempotently wires the auth interceptor and `provideAuth()` into the
- * generated `app.config.ts`.
- * @param {string} existing
- * @returns {string}
- */
 export function buildAngularAppConfigUpdate(existing) {
   if (!existing || !existing.includes('withInterceptors(')) {
     return existing;
@@ -137,11 +103,6 @@ export function buildAngularAppConfigUpdate(existing) {
   return content;
 }
 
-/**
- * Idempotently guards the dashboard route tree with `authGuard`.
- * @param {string} existing
- * @returns {string}
- */
 export function buildAngularRoutesGuardUpdate(existing) {
   if (!existing || existing.includes('authGuard')) {
     return existing;
@@ -163,12 +124,6 @@ export function buildAngularRoutesGuardUpdate(existing) {
   return content;
 }
 
-/**
- * Idempotently replace the sign-in link of the dashboard top bar with the
- * account menu. A layout the user has rewritten is left alone.
- * @param {string} existing
- * @returns {string}
- */
 export function buildAngularAccountMenuUpdate(existing) {
   const link = /<a routerLink="\/login" class="ui-btn ui-btn-ghost">[^<]*<\/a>/;
   if (!existing || existing.includes('AccountMenuComponent') || !link.test(existing)) {
@@ -179,10 +134,6 @@ export function buildAngularAccountMenuUpdate(existing) {
     'import { AccountMenuComponent } from "../../core/auth/account-menu.component";',
   );
 }
-
-// ===========================================================================
-// core/auth file renderers
-// ===========================================================================
 
 function renderModels(cookies) {
   return `export interface AuthUser {
@@ -206,14 +157,9 @@ export interface RegisterRequest {
 
 ${
   cookies
-    ? `/** The API signs in with an HttpOnly cookie, so there is never an access token. */
-export interface AuthResponse {
+    ? `export interface AuthResponse {
   accessToken: null;`
-    : `/**
- * Login/refresh responses carry the access token in the body (kept in memory
- * only). The refresh token is set separately as an HttpOnly cookie by the API.
- */
-export interface AuthResponse {
+    : `export interface AuthResponse {
   accessToken: string;`
 }
   user: AuthUser;
@@ -235,12 +181,6 @@ import { ${cookies ? 'Observable, map' : 'Observable'} } from "rxjs";
 import { APP_CONFIG_TOKEN } from "../config/app-config.token";
 import { AUTH_API_ROUTES, type AuthResponse${cookies ? ', type AuthUser' : ''} } from "./auth.models";
 
-/**
- * Refresh transport built directly on \`HttpBackend\`, which BYPASSES every
- * HTTP interceptor (including the 401-refresh interceptor). This is what makes
- * the refresh call recursion-proof. \`withCredentials\` sends the HttpOnly
- * refresh cookie.
- */
 @Injectable({ providedIn: "root" })
 export class RefreshClient {
   private readonly http = new HttpClient(inject(HttpBackend));
@@ -248,8 +188,7 @@ export class RefreshClient {
 
 ${
   cookies
-    ? `  /** Restores the session behind the HttpOnly cookie, if there is one. */
-  refresh(): Observable<AuthResponse> {
+    ? `  refresh(): Observable<AuthResponse> {
     return this.http
       .get<AuthUser>(\`\${this.config.apiUrl}\${AUTH_API_ROUTES.me}\`, {
         withCredentials: true,
@@ -280,25 +219,18 @@ import {
   type RegisterRequest,
 } from "./auth.models";
 
-/**
- * Login/register/logout/me all flow through the global \`apiInterceptor\`, which
- * prefixes the API base URL and sets \`withCredentials\`. Refresh is handled
- * separately by \`RefreshClient\` / \`AuthRefreshCoordinator\`.
- */
 @Injectable({ providedIn: "root" })
 export class AuthService {
   private readonly http = inject(HttpClient);
 
 ${
   cookies
-    ? `  /** The API returns the user itself and keeps the session in a cookie. */
-  login(input: LoginRequest): Observable<AuthResponse> {
+    ? `  login(input: LoginRequest): Observable<AuthResponse> {
     return this.http
       .post<AuthUser>(AUTH_API_ROUTES.login, input)
       .pipe(map((user) => ({ accessToken: null, user })));
   }
 
-  /** Registration does not sign in, so it is followed by a login. */
   register(input: RegisterRequest): Observable<AuthResponse> {
     return this.http
       .post<void>(AUTH_API_ROUTES.register, input)
@@ -308,7 +240,6 @@ ${
     return this.http.post<AuthResponse>(AUTH_API_ROUTES.login, input);
   }
 
-  /** Registration does not sign in, so it is followed by a login. */
   register(input: RegisterRequest): Observable<AuthResponse> {
     return this.http
       .post<void>(AUTH_API_ROUTES.register, input)
@@ -330,11 +261,6 @@ ${
 function renderTokenStore() {
   return `import { Injectable, signal } from "@angular/core";
 
-/**
- * Runtime-memory holder for the access token. The interceptor reads it
- * synchronously on every request. Cleared on logout / session expiry. It is
- * never persisted to storage.
- */
 @Injectable({ providedIn: "root" })
 export class AuthTokenStore {
   private readonly accessToken = signal<string | null>(null);
@@ -566,11 +492,6 @@ export class AuthEffects {
     { dispatch: false },
   );
 
-  /**
-   * The request needs the token, so the session is cleared afterwards. The login
-   * page is then loaded anew: no data of the previous user stays in memory and
-   * open connections are closed.
-   */
   logout$ = createEffect(() =>
     this.actions$.pipe(
       ofType(AuthActions.logout),
@@ -651,12 +572,6 @@ import { Observable, catchError, finalize, map, of, shareReplay } from "rxjs";
 import { RefreshClient } from "./refresh-client";
 import { AuthActions } from "./auth.actions";
 
-/**
- * Single-flight refresh. Concurrent 401s all subscribe to the same in-flight
- * refresh; the shared result is replayed to every caller and the slot is reset
- * once it settles. On success it emits the new access token and dispatches
- * \`refreshSuccess\`; on failure it emits \`null\` and dispatches \`sessionExpired\`.
- */
 @Injectable({ providedIn: "root" })
 export class AuthRefreshCoordinator {
   private readonly refreshClient = inject(RefreshClient);
@@ -697,12 +612,6 @@ import { AuthRefreshCoordinator } from "./auth.refresh-coordinator";
 
 const RETRY_HEADER = "X-Auth-Retry";
 
-/**
- * Attaches the in-memory Bearer token and, on a 401, runs a single-flight
- * refresh (via \`AuthRefreshCoordinator\`) before retrying the original request
- * exactly once. Register this AFTER \`apiInterceptor\` so the request already
- * carries the absolute URL and \`withCredentials\`.
- */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const tokenStore = inject(AuthTokenStore);
   const coordinator = inject(AuthRefreshCoordinator);
@@ -766,7 +675,6 @@ import { Store } from "@ngrx/store";
 import { AuthActions } from "./auth.actions";
 import { selectAuthUser } from "./auth.selectors";
 
-/** Shows who is signed in and lets them sign out. */
 @Component({
   selector: "app-account-menu",
   standalone: true,
@@ -807,13 +715,6 @@ import { type CanActivateFn, Router } from "@angular/router";
 import { Store } from "@ngrx/store";
 import { selectPermissions } from "./auth.selectors";
 
-/**
- * Route guard factory: allows activation only when the current user holds the
- * given permission, otherwise redirects to the dashboard.
- *
- * @example
- * { path: "admin", canActivate: [permissionGuard("users.manage")], ... }
- */
 export function permissionGuard(permission: string): CanActivateFn {
   return () => {
     const store = inject(Store);
@@ -847,10 +748,6 @@ import { authFeatureKey } from "./auth.state";
 import { AuthTokenStore } from "./auth.token-store";
 import { ACCESS_TOKEN_PROVIDER } from "../services/access-token.provider";
 
-/**
- * Registers the auth NgRx feature + effects and performs a single silent
- * refresh at startup. Spread into the root \`ApplicationConfig.providers\`.
- */
 export function provideAuth(): EnvironmentProviders[] {
   return [
     makeEnvironmentProviders([
@@ -1059,21 +956,11 @@ export class RegisterPageComponent {
 `;
 }
 
-// ===========================================================================
-// Shared helpers
-// ===========================================================================
-
-/**
- * @param {string} content
- * @param {string} importLine
- */
 function ensureImport(content, importLine) {
   if (content.includes(importLine)) {
     return content;
   }
 
-  // Insert BEFORE the first import so we never split a multi-line import
-  // statement (e.g. `import {\n  a,\n  b,\n} from "...";`).
   const lines = content.split('\n');
   let firstImport = -1;
   for (let index = 0; index < lines.length; index += 1) {

@@ -15,13 +15,8 @@ import {
 import { FIELD_KINDS, FIELD_TYPES, MEDIA_KINDS, RELATIONSHIP_TYPES } from './feature-generator/fields/field-types.js';
 import { MODULE_GENERATOR_VERSION, MODULES } from './module-generator/module.registry.js';
 
-/** Bump when the shape of the contract changes, not when its values do. */
 export const CONTRACT_VERSION = 1;
 
-/**
- * Everything another tool needs to build valid Flatron commands and to predict
- * the resulting manifest. Flatron Platform keeps a snapshot of this output.
- */
 export function buildCliContract() {
   const meta = readPackageMeta();
 

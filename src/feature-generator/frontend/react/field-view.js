@@ -3,15 +3,6 @@ import { toCamelCase } from '../../utils/feature-naming.js';
 import { pluralizePascal } from '../../utils/feature-naming.js';
 import { toPascalCase } from '../../../utils/naming.js';
 
-/**
- * Field categories understood by the React feature generators.
- * @typedef {'scalar' | 'enum' | 'relationship' | 'media'} FieldKind
- */
-
-/**
- * .NET Guids are not always RFC 4122 values (SQL Server sequential ids, seeded
- * ids), so the lenient check is required; `z.uuid()` would reject them.
- */
 const GUID_SCHEMA = 'z.guid()';
 
 const NUMERIC_TYPES = new Set(['int', 'long', 'decimal', 'double']);
@@ -29,10 +20,6 @@ const SCALAR_TYPES = new Set([
   'DateTimeOffset',
 ]);
 
-/**
- * @param {object} field
- * @returns {FieldKind}
- */
 export function classifyField(field) {
   const kind = field.kind;
   if (kind === 'enum') {
@@ -47,10 +34,6 @@ export function classifyField(field) {
   return 'scalar';
 }
 
-/**
- * Resolve the underlying scalar type for a field, tolerating V2 and V3 shapes.
- * @param {object} field
- */
 function resolveScalarType(field) {
   if (typeof field.type === 'string' && SCALAR_TYPES.has(field.type)) {
     return field.type;
@@ -61,9 +44,6 @@ function resolveScalarType(field) {
   return 'string';
 }
 
-/**
- * @param {string} pascal
- */
 export function toLabel(pascal) {
   return String(pascal)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
@@ -71,27 +51,16 @@ export function toLabel(pascal) {
     .trim();
 }
 
-/**
- * @param {object} field
- */
 function isRequired(field) {
   return field.required !== false;
 }
 
-/**
- * @param {object} field
- */
 function isNullable(field) {
   return field.nullable === true;
 }
 
-/**
- * Build a zod schema expression for a scalar field.
- * @param {object} view
- */
 function scalarZod(view) {
   const { type } = view;
-  /** @type {string} */
   let schema;
 
   switch (type) {
@@ -136,14 +105,9 @@ function scalarZod(view) {
       schema = 'z.string()';
   }
 
-  // Optional values are always sent as null, never omitted, so the form values
-  // match the request types exactly.
   return view.nullable ? `${schema}.nullable()` : schema;
 }
 
-/**
- * @param {object} view
- */
 function scalarDefault(view) {
   if (view.type === 'boolean') {
     return 'false';
@@ -154,12 +118,6 @@ function scalarDefault(view) {
   return view.nullable ? 'null' : '""';
 }
 
-/**
- * Options for `form.register`. Blank inputs report `""`, which has to become
- * null for optional fields and a number for numeric ones.
- *
- * @param {object} view
- */
 function registerOptions(view) {
   if (NUMERIC_TYPES.has(view.type)) {
     return view.nullable
@@ -169,11 +127,6 @@ function registerOptions(view) {
   return view.nullable ? ', { setValueAs: (value) => value || null }' : '';
 }
 
-/**
- * Bind a native input to the plain `values`/`onChange` form contract.
- *
- * @param {object} view
- */
 function plainBinding(view) {
   const { camel, nullable } = view;
   let next = 'event.target.value';
@@ -187,10 +140,6 @@ function plainBinding(view) {
           onChange={(event) => onChange("${camel}", ${next})}${required}`;
 }
 
-/**
- * Render the JSX control for a scalar field.
- * @param {object} view
- */
 function scalarFormNode(view) {
   if (DATE_TYPES.has(view.type)) {
     return controllerNode({
@@ -230,7 +179,6 @@ function scalarFormNode(view) {
     ? plainBinding(view)
     : `{...form.register("${view.camel}"${registerOptions(view)})}`;
 
-  /** @type {string} */
   let openTag;
   if (NUMERIC_TYPES.has(view.type)) {
     const step = view.type === 'int' || view.type === 'long' ? '1' : 'any';
@@ -254,10 +202,6 @@ function scalarFormNode(view) {
       </label>${error}`;
 }
 
-/**
- * Wrap a custom control in a react-hook-form Controller.
- * @param {object} options
- */
 function controllerNode({ name, label, control, forms }) {
   if (forms === 'none') {
     const bound = control
@@ -286,17 +230,10 @@ ${control}
       />`;
 }
 
-/**
- * @param {Array<{ name: string, value: unknown }>} values
- */
 function enumValueLiteral(value) {
   return typeof value === 'number' ? String(value) : JSON.stringify(value);
 }
 
-/**
- * Produce a descriptor bundling everything the generators need for a field.
- * @param {object} field
- */
 export function describeField(field, options = {}) {
   const kind = classifyField(field);
   const name = field.name;
@@ -306,7 +243,6 @@ export function describeField(field, options = {}) {
   const nullable = isNullable(field);
   const forms = options.forms === 'none' ? 'none' : 'rhf';
 
-  /** @type {ReturnType<typeof baseDescriptor>} */
   const descriptor = baseDescriptor({ kind, name, camel, label, required, nullable, forms });
 
   if (kind === 'scalar') {
@@ -321,19 +257,16 @@ export function describeField(field, options = {}) {
   return mediaDescriptor(descriptor, field);
 }
 
-/**
- * @param {object} base
- */
 function baseDescriptor(base) {
   return {
     ...base,
-    readLines: /** @type {string[]} */ ([]),
-    requestLines: /** @type {string[]} */ ([]),
-    schemaLines: /** @type {string[]} */ ([]),
-    defaultLines: /** @type {string[]} */ ([]),
-    initialLines: /** @type {string[]} */ ([]),
-    enumDecl: /** @type {string | null} */ (null),
-    optionsConst: /** @type {string | null} */ (null),
+    readLines: [],
+    requestLines: [],
+    schemaLines: [],
+    defaultLines: [],
+    initialLines: [],
+    enumDecl: null,
+    optionsConst: null,
     needsLookupType: false,
     storedMedia: null,
     controls: {
@@ -348,17 +281,13 @@ function baseDescriptor(base) {
     formNode: '',
     tableLabel: base.label,
     tableCell: '',
-    tableNeedsOptions: /** @type {string | null} */ (null),
+    tableNeedsOptions: null,
     publicLabel: base.label,
     publicValue: '',
-    publicNeedsOptions: /** @type {string | null} */ (null),
+    publicNeedsOptions: null,
   };
 }
 
-/**
- * @param {ReturnType<typeof baseDescriptor>} descriptor
- * @param {object} field
- */
 function scalarDescriptor(descriptor, field) {
   const type = resolveScalarType(field);
   const view = {
@@ -399,10 +328,6 @@ function scalarDescriptor(descriptor, field) {
   return descriptor;
 }
 
-/**
- * @param {ReturnType<typeof baseDescriptor>} descriptor
- * @param {object} field
- */
 function enumDescriptor(descriptor, field) {
   const enumName = toPascalCase(field.enumName ?? field.enum?.name ?? `${descriptor.name}Enum`);
   const optionsConst = `${toCamelCase(enumName)}Options`;
@@ -484,10 +409,6 @@ export type ${enumName} = (typeof ${optionsConst})[number]["value"];`;
   return descriptor;
 }
 
-/**
- * @param {ReturnType<typeof baseDescriptor>} descriptor
- * @param {object} field
- */
 function relationshipDescriptor(descriptor, field) {
   const rel = field.relationship ?? {};
   const relType = field.relationshipType ?? rel.type ?? 'many-to-one';
@@ -501,7 +422,6 @@ function relationshipDescriptor(descriptor, field) {
 
   if (isCollection) {
     const idsCamel = toCamelCase(field.commandIdsName ?? `${targetPascal}Ids`);
-    // The API returns the related records as `{ id, displayName }` items.
     const collectionCamel = toCamelCase(field.collectionName ?? descriptor.name);
     descriptor.needsLookupType = true;
 
@@ -567,10 +487,6 @@ function relationshipDescriptor(descriptor, field) {
   return descriptor;
 }
 
-/**
- * @param {ReturnType<typeof baseDescriptor>} descriptor
- * @param {object} field
- */
 function mediaDescriptor(descriptor, field) {
   const media = field.media ?? {};
   const multiple =
@@ -588,7 +504,6 @@ function mediaDescriptor(descriptor, field) {
 
   const componentName = isImage ? 'ImageUploadField' : 'FileUploadField';
 
-  /** @type {string[]} */
   const extraProps = [];
   if (isImage) {
     extraProps.push('accept="image/*"');
@@ -667,10 +582,6 @@ function mediaDescriptor(descriptor, field) {
   return descriptor;
 }
 
-/**
- * Imports needed by the cells of the given fields to show stored images and files.
- * @param {ReturnType<typeof baseDescriptor>[]} fields
- */
 export function storedMediaImports(fields) {
   return ['StoredFileLink', 'StoredImage']
     .filter((name) => fields.some((field) => field.storedMedia === name))

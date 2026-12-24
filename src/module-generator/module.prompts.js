@@ -8,18 +8,9 @@ import {
 } from './module.registry.js';
 import { logger } from '../utils/logger.js';
 
-/**
- * Interactive prompt wizard for Flatron application modules.
- *
- * @param {object} parsed CLI parsed arguments
- * @param {string} projectRoot Project root directory
- * @param {object} manifest Parsed .fullstack-app.json manifest
- * @returns {Promise<object | null>} Resolved options for module generator or null if cancelled
- */
 export async function promptModuleOptions(parsed, projectRoot, manifest) {
   let moduleId = parsed.moduleName;
 
-  // 1. Module selection if not passed directly
   if (!moduleId) {
     const choices = listModuleIds().map((id) => {
       const mod = MODULES[id];
@@ -42,7 +33,6 @@ export async function promptModuleOptions(parsed, projectRoot, manifest) {
     throw new Error(`Unknown module "${moduleId}".`);
   }
 
-  // 2. Already installed check
   const alreadyInstalled = isModuleEnabled(manifest, moduleId);
   let force = Boolean(parsed.force);
 
@@ -65,14 +55,12 @@ export async function promptModuleOptions(parsed, projectRoot, manifest) {
     force = true;
   }
 
-  // 3. Project compatibility verification
   const compat = validateModuleCompatibility(moduleId, manifest);
   if (!compat.compatible) {
     logger.error(`\nIncompatible module: ${compat.reason}`);
     return null;
   }
 
-  // 4. Resolve dependencies
   const installOrder = resolveModuleInstallOrder(moduleId);
   const missingDeps = installOrder.filter(
     (id) => id !== moduleId && !isModuleEnabled(manifest, id),
@@ -106,7 +94,6 @@ export async function promptModuleOptions(parsed, projectRoot, manifest) {
     }
   }
 
-  // 5. Display module details
   process.stdout.write('\n');
   process.stdout.write(`Module: ${selectedMod.name}\n`);
   process.stdout.write(`${selectedMod.summary}\n\n`);
@@ -120,7 +107,6 @@ export async function promptModuleOptions(parsed, projectRoot, manifest) {
   );
   process.stdout.write(`Already installed: ${alreadyInstalled ? 'Yes' : 'No'}\n`);
 
-  // 6. Database / Migration determination
   const relevantModules = installOrder.filter(
     (id) => !isModuleEnabled(manifest, id) || (id === moduleId && force),
   );
@@ -140,7 +126,6 @@ export async function promptModuleOptions(parsed, projectRoot, manifest) {
     });
   }
 
-  // 7. Review installation plan
   process.stdout.write('\n');
   process.stdout.write('--------------------------------------------------\n');
   process.stdout.write('Installation Plan\n');
@@ -164,7 +149,6 @@ export async function promptModuleOptions(parsed, projectRoot, manifest) {
   process.stdout.write(`Equivalent command: ${previewCmd}\n`);
   process.stdout.write('--------------------------------------------------\n\n');
 
-  // 8. Final confirmation
   if (!parsed.yes) {
     const confirmed = await confirm({
       message: `Install module${relevantModules.length > 1 ? 's' : ''}?`,

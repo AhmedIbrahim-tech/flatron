@@ -13,16 +13,10 @@ import {
 } from '../modules-orchestrator-helpers.js';
 import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 
-/**
- * @param {object} config
- */
 export function planLocalizationModule(config) {
   const ns = config.projectName;
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
-  /** @type {{ method: string, namespace: string }[]} */
   const registrations = [];
 
   files.push({

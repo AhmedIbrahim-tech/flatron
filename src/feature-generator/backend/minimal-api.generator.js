@@ -5,10 +5,6 @@ import { endpointAuthorization, endpointAuthorizationUsings } from './authorizat
 import { applicationFeatureName, planRouterUpdate } from './clean-architecture.js';
 import { insertBeforeRun, prependUsing } from './source-text.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 export function planMinimalApiFiles(config) {
   const { singularName, pluralName } = config.feature;
   const endpoints = describeEndpoints(config);
@@ -29,12 +25,6 @@ export function planMinimalApiFiles(config) {
   ];
 }
 
-/**
- * Shared mapping from application errors to HTTP status codes, mirroring
- * ApiControllerBase so both API styles answer the same way.
- *
- * @param {object} config
- */
 export function planEndpointResults(config) {
   return {
     relativePath: getBackendFilePath(config, 'API', 'Endpoints', 'EndpointResults.cs'),
@@ -43,15 +33,11 @@ export function planEndpointResults(config) {
   };
 }
 
-/**
- * @param {object} config
- */
 export function planMinimalApiRegistryUpdates(config) {
   const { singularName, pluralName } = config.feature;
   const ops = config.operations;
   const ns = config.projectName;
 
-  /** @type {{ name: string, suffix?: string }[]} */
   const routes = [{ name: 'Root' }];
   if (ops.list) routes.push({ name: 'Search', suffix: '/Search' });
   if (canBeLookupTarget(config)) routes.push({ name: 'Lookup', suffix: '/Lookup' });
@@ -67,12 +53,6 @@ export function planMinimalApiRegistryUpdates(config) {
   ];
 }
 
-/**
- * Map an endpoint group in Program.cs.
- * @param {object} config
- * @param {string} endpointNamespace
- * @param {string} mapMethod
- */
 export function planEndpointMapping(config, endpointNamespace, mapMethod) {
   return {
     relativePath: getBackendFilePath(config, 'API', 'Program.cs'),
@@ -81,22 +61,6 @@ export function planEndpointMapping(config, endpointNamespace, mapMethod) {
   };
 }
 
-/**
- * @typedef {object} EndpointSpec
- * @property {string} name
- * @property {string} verb
- * @property {string} route
- * @property {string} action
- * @property {string[]} params
- * @property {string} call
- * @property {string} result
- * @property {string[]} usings
- */
-
-/**
- * @param {object} config
- * @returns {EndpointSpec[]}
- */
 function describeEndpoints(config) {
   const { singularName, pluralName } = config.feature;
   const ops = config.operations;
@@ -108,7 +72,6 @@ function describeEndpoints(config) {
   const invoke = (service, request) =>
     isServices ? `service.${service}` : `sender.Send(${request}, cancellationToken)`;
 
-  /** @type {EndpointSpec[]} */
   const endpoints = [];
 
   if (ops.list) {
@@ -209,10 +172,6 @@ function describeEndpoints(config) {
   return endpoints;
 }
 
-/**
- * @param {object} config
- * @param {EndpointSpec} endpoint
- */
 function renderEndpoint(config, endpoint) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -257,10 +216,6 @@ public static class ${endpoint.name}Endpoint
 `;
 }
 
-/**
- * @param {object} config
- * @param {EndpointSpec[]} endpoints
- */
 function renderEndpointsRoot(config, endpoints) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -281,9 +236,6 @@ ${endpoints.map((endpoint) => `        app.Map${endpoint.name}Endpoint();`).join
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderEndpointResults(ns) {
   return `using Microsoft.AspNetCore.Http;
 using ${ns}.Application.Common.Results;

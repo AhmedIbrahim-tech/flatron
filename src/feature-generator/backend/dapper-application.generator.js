@@ -10,12 +10,6 @@ import {
   toDtoListCall,
 } from './mapping.js';
 
-/**
- * @param {object} config
- * @param {string} indent
- * @param {string} prefix
- * @param {string} end
- */
 function requestAssignments(config, indent, prefix, end) {
   const groups = groupFields(config.fields);
   const entities = `${config.projectName}.Domain.Entities`;
@@ -36,9 +30,6 @@ ${indent}    .ToList()${end}`,
   return [...direct, ...collections].join('\n');
 }
 
-/**
- * @param {object} config
- */
 function referenceCheck(config) {
   return hasReferences(config)
     ? `        var referenceError = await _repository.ValidateReferencesAsync(entity, cancellationToken);
@@ -51,19 +42,11 @@ function referenceCheck(config) {
     : '';
 }
 
-/**
- * True when the entity points at other entities or stored files.
- * @param {object} config
- */
 export function hasReferences(config) {
   const groups = groupFields(config.fields);
   return groups.toOne.length + groups.toMany.length + groups.media.length > 0;
 }
 
-/**
- * Method body shared by the CQRS handler and the application service.
- * @param {object} config
- */
 export function dapperCreateBody(config) {
   return `        var entity = new ${entityClrName(config)}
         {
@@ -75,10 +58,6 @@ ${referenceCheck(config)}        await _repository.InsertAsync(entity, cancellat
         return Result.Success(${toDtoCall(config, 'created')});`;
 }
 
-/**
- * @param {object} config
- * @param {string} idExpr
- */
 export function dapperUpdateBody(config, idExpr) {
   const { singularName } = config.feature;
   return `        var entity = await _repository.GetByIdAsync(${idExpr}, cancellationToken);
@@ -105,10 +84,6 @@ ${referenceCheck(config)}        var expectedRowVersion = Convert.FromBase64Stri
         return Result.Success(${toDtoCall(config, 'updated')});`;
 }
 
-/**
- * @param {object} config
- * @param {string} idExpr
- */
 export function dapperRestoreBody(config, idExpr) {
   const { singularName } = config.feature;
   return `        var restored = await _repository.RestoreAsync(${idExpr}, cancellationToken)
@@ -125,9 +100,6 @@ export function dapperRestoreBody(config, idExpr) {
         return Result.Success(${toDtoCall(config, 'restored')});`;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperSearchHandler(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -168,9 +140,6 @@ public sealed class Search${pluralName}QueryHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperGetByIdHandler(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -212,9 +181,6 @@ public sealed class Get${singularName}ByIdQueryHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperCreateHandler(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -248,9 +214,6 @@ ${dapperCreateBody(config)}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperUpdateHandler(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -283,9 +246,6 @@ ${dapperUpdateBody(config, 'request.Id')}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperDeleteHandler(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -324,9 +284,6 @@ public sealed class Delete${singularName}CommandHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperRestoreHandler(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
@@ -359,10 +316,6 @@ ${dapperRestoreBody(config, 'request.Id')}
 `;
 }
 
-/**
- * @param {object} config
- * @param {string} display
- */
 export function renderDapperLookupHandler(config, display) {
   const { pluralName } = config.feature;
   const ns = config.projectName;

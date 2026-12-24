@@ -9,9 +9,6 @@ import { installReactCommonPackages, overlayReactCommon, writeReactProviders, fi
 import { BOOTSTRAP_STYLESHEET } from '../../bootstrap-classes.js';
 import { setupShadcn } from '../shadcn.js';
 
-/**
- * @param {object} options
- */
 export async function generateViteFrontend(options) {
   const frontend = options.frontend ?? {};
   const isTs = frontend.language !== 'javascript';
@@ -175,10 +172,6 @@ export default defineConfig({
   }
 }
 
-/**
- * Replace the Vite demo stylesheet. Its `#root` and heading rules are meant for
- * the starter screen and would restyle the generated application shell.
- */
 async function ensureTailwindCss(clientDir) {
   await writeFile(path.join(clientDir, 'src', 'index.css'), '@import "tailwindcss";\n');
 }
@@ -187,7 +180,6 @@ async function ensureBootstrapCss(clientDir) {
   await writeFile(path.join(clientDir, 'src', 'index.css'), BOOTSTRAP_STYLESHEET);
 }
 
-/** Teach editors and tooling about the `@/` alias in JavaScript projects. */
 async function writeJsconfig(clientDir) {
   const jsconfig = {
     compilerOptions: {
@@ -227,10 +219,6 @@ async function ensureTsconfigPaths(clientDir) {
   }
 }
 
-/**
- * Strip // comments and trailing commas so Vite/TS JSONC configs parse.
- * @param {string} text
- */
 function stripJsonc(text) {
   return text
     .replace(/^\s*\/\/.*$/gm, '')

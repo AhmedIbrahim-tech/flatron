@@ -5,12 +5,6 @@ import { isCookieAuthMode, isJwtAuthMode, shouldGenerateIdentityArtifacts } from
 import { readPackageMeta } from '../cli/arguments.js';
 import { resolveProjectPaths } from '../utils/project-paths.js';
 
-/**
- * How to set up the database and the values that must not be committed.
- *
- * @param {object} backend
- * @param {string} startupProject
- */
 function configurationSection(backend, startupProject) {
   const lines = ['## Database and Secrets', ''];
 
@@ -49,9 +43,6 @@ function configurationSection(backend, startupProject) {
   return lines;
 }
 
-/**
- * @param {object} options
- */
 export async function writeGeneratedReadme(options) {
   const pm = options.packageManager ?? 'npm';
   const installCmd = pm === 'yarn' ? 'yarn' : `${pm} install`;

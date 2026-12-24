@@ -7,24 +7,14 @@ import { renderDapperLookupHandler } from './dapper-application.generator.js';
 export const LOOKUP_DEFAULT_TAKE = 50;
 export const LOOKUP_MAX_TAKE = 100;
 
-/** Server-rendered select lists have no type-ahead, so they load more options at once. */
 export const WEB_LOOKUP_MAX_TAKE = 1000;
 
-/**
- * @param {object} config
- */
 export function lookupMaxTake(config) {
   return isMvc(config.presentation) || isRazorPages(config.presentation)
     ? WEB_LOOKUP_MAX_TAKE
     : LOOKUP_MAX_TAKE;
 }
 
-/**
- * The display member used by the lookup endpoint: the first searchable string
- * scalar field, falling back to the first string field.
- * @param {object} config
- * @returns {string | null}
- */
 export function lookupDisplayMember(config) {
   const { scalar } = groupFields(config.fields);
   const searchable = scalar.find(
@@ -37,20 +27,10 @@ export function lookupDisplayMember(config) {
   return anyString ? anyString.name : null;
 }
 
-/**
- * A feature can be used as a relationship lookup target when it exposes a
- * string display member.
- * @param {object} config
- */
 export function canBeLookupTarget(config) {
   return lookupDisplayMember(config) != null;
 }
 
-/**
- * Plan the lookup query/handler and the shared LookupItemDto model.
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 export function planLookupFiles(config) {
   const display = lookupDisplayMember(config);
   if (!display) {
@@ -83,9 +63,6 @@ export function planLookupFiles(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
 export function renderLookupQuery(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -101,10 +78,6 @@ public sealed record Lookup${pluralName}Query(string? Search = null, int Take = 
 `;
 }
 
-/**
- * @param {object} config
- * @param {string} display
- */
 export function renderLookupHandler(config, display) {
   if (usesDapper(config.orm)) {
     return renderDapperLookupHandler(config, display);
@@ -163,9 +136,6 @@ public sealed class Lookup${pluralName}QueryHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderLookupItemDto(config) {
   const ns = config.projectName;
 

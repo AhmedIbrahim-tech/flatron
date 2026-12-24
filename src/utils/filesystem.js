@@ -2,9 +2,6 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/**
- * @param {string} targetPath
- */
 export async function pathExists(targetPath) {
   try {
     await fs.access(targetPath);
@@ -14,26 +11,15 @@ export async function pathExists(targetPath) {
   }
 }
 
-/**
- * @param {string} dirPath
- */
 export async function ensureDir(dirPath) {
   await fs.mkdir(dirPath, { recursive: true });
 }
 
-/**
- * @param {string} filePath
- * @param {string} contents
- */
 export async function writeFile(filePath, contents) {
   await ensureDir(path.dirname(filePath));
   await fs.writeFile(filePath, contents, 'utf8');
 }
 
-/**
- * @param {string} filePath
- * @param {string} contents
- */
 export async function writeFileIfMissing(filePath, contents) {
   if (await pathExists(filePath)) {
     return false;
@@ -43,10 +29,6 @@ export async function writeFileIfMissing(filePath, contents) {
   return true;
 }
 
-/**
- * @param {string} name
- * @param {Record<string, string>} replacements
- */
 function applyName(name, replacements) {
   if (name === 'gitignore') {
     return '.gitignore';
@@ -64,10 +46,6 @@ function applyName(name, replacements) {
   return result;
 }
 
-/**
- * @param {string} contents
- * @param {Record<string, string>} replacements
- */
 export function applyReplacements(contents, replacements) {
   let result = contents;
   for (const [token, value] of Object.entries(replacements)) {
@@ -77,11 +55,6 @@ export function applyReplacements(contents, replacements) {
   return result;
 }
 
-/**
- * @param {string} from
- * @param {string} to
- * @param {Record<string, string>} [replacements]
- */
 export async function copyTemplate(from, to, replacements = {}) {
   const stats = await fs.stat(from);
 
@@ -100,9 +73,6 @@ export async function copyTemplate(from, to, replacements = {}) {
   await writeFile(to, applyReplacements(raw, replacements));
 }
 
-/**
- * @param {string} relativeFromSrc
- */
 export function resolveFromSrc(relativeFromSrc) {
   const srcDir = path.dirname(fileURLToPath(new URL('../index.js', import.meta.url)));
   return path.join(srcDir, relativeFromSrc);
@@ -112,9 +82,6 @@ export function templatesRoot() {
   return resolveFromSrc('templates');
 }
 
-/**
- * @param {string} dirPath
- */
 export async function isNonEmptyDirectory(dirPath) {
   if (!(await pathExists(dirPath))) {
     return false;
@@ -129,10 +96,6 @@ export async function isNonEmptyDirectory(dirPath) {
   return entries.length > 0;
 }
 
-/**
- * @param {string} csprojPath
- * @param {Record<string, string>} properties
- */
 export async function upsertCsprojProperties(csprojPath, properties) {
   let xml = await fs.readFile(csprojPath, 'utf8');
 
@@ -152,10 +115,6 @@ export async function upsertCsprojProperties(csprojPath, properties) {
   await fs.writeFile(csprojPath, xml, 'utf8');
 }
 
-/**
- * @param {string} dirPath
- * @param {(filePath: string) => boolean} predicate
- */
 export async function removeFilesMatching(dirPath, predicate) {
   if (!(await pathExists(dirPath))) {
     return;

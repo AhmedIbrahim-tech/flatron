@@ -5,53 +5,9 @@ import { assertBackendCompatibility, isCookieAuthMode } from '../../models/backe
 
 export { isCookieAuthMode };
 
-/**
- * V4 Authentication module — backend generator.
- *
- * Produces complete, compilable C# files for a Clean Architecture solution
- * (Domain / Application / Infrastructure / API) using `projectName` as the
- * root namespace.
- *
- * Security guarantees baked into the generated code:
- *   - Refresh tokens are NEVER stored in plaintext (SHA-256 hash only).
- *   - Refresh tokens are NEVER returned in JSON — they only travel in an
- *     HttpOnly cookie.
- *   - No production admin password is hardcoded (seeding is opt-in via config).
- *   - Access tokens are short-lived (default 15 minutes).
- *
- * The generator cannot rewrite `Program.cs`, `ApplicationDbContext.cs`, or the
- * `.csproj` files by itself. `planAuthBackend` therefore returns pure file
- * plans, and the orchestrator is expected to:
- *   1. Change `ApplicationDbContext` base class to
- *      `IdentityDbContext<ApplicationUser, ApplicationRole, Guid>`.
- *   2. Patch `Program.cs` (see `auth-program-patch.js`).
- *   3. Merge the appsettings fragment (see `getAuthAppsettingsPatch`).
- *   4. Ensure the required packages / framework references are present.
- * See `AUTH_BACKEND_ORCHESTRATION_NOTES` for the full checklist.
- */
-
-/**
- * @typedef {object} AuthBackendConfig
- * @property {string} projectName Root namespace / PascalCase project name.
- * @property {string} [defaultRole] Role assigned on registration. Default `User`.
- * @property {string[]} [roles] Roles to seed. Default `['Admin','Editor','User']`.
- * @property {boolean} [dryRun] Passed through by the CLI (unused while planning).
- * @property {boolean} [force] Passed through by the CLI (unused while planning).
- */
-
-/**
- * @typedef {object} PlannedFile
- * @property {string} relativePath
- * @property {string} contents
- * @property {'create'|'ifMissing'|'replace'} [writeMode]
- */
-
 const DEFAULT_ROLES = ['Admin', 'Editor', 'User'];
 const DEFAULT_ROLE = 'User';
 
-/**
- * Human-readable checklist the orchestrator must action after writing files.
- */
 export const AUTH_BACKEND_ORCHESTRATION_NOTES = [
   'Change ApplicationDbContext base type from "DbContext" to "IdentityDbContext<ApplicationUser, ApplicationRole, Guid>" (keep the IApplicationDbContext interface and the existing OnModelCreating body — base.OnModelCreating configures Identity).',
   'Add "using <ProjectName>.Infrastructure.Identity;" to ApplicationDbContext.cs for the ApplicationUser/ApplicationRole types.',
@@ -62,19 +18,6 @@ export const AUTH_BACKEND_ORCHESTRATION_NOTES = [
   'Run an EF migration (e.g. AddAuthModule) to create the Identity + RefreshTokens tables.',
 ];
 
-/**
- * Resolve the effective authentication mode when installing the Auth module.
- *
- * Projects created with `--auth none` do not yet have an active authentication mode
- * in their manifest, so installing the Auth module defaults to `identity-jwt` for
- * API presentations (controllers / minimal-api) and `identity` (Identity + Cookies)
- * for server-rendered web presentations (mvc / razor-pages). Existing non-`none`
- * modes are preserved verbatim.
- *
- * @param {object | null | undefined} manifest
- * @param {string} [explicitAuthMode]
- * @returns {string}
- */
 export function resolveEffectiveAuthMode(manifest, explicitAuthMode) {
   const presentation = manifest?.backend?.presentation ?? 'controllers';
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
@@ -91,12 +34,6 @@ export function resolveEffectiveAuthMode(manifest, explicitAuthMode) {
   return isWeb ? 'identity' : 'identity-jwt';
 }
 
-/**
- * Plan every backend file required by the Authentication module.
- *
- * @param {AuthBackendConfig} config
- * @returns {PlannedFile[]}
- */
 export function planAuthBackend(config) {
   const orm = config?.manifest?.backend?.orm ?? config?.orm ?? 'efcore';
   if (orm === 'dapper') {
@@ -133,7 +70,6 @@ export function planAuthBackend(config) {
     isJwt,
   };
 
-  /** @type {PlannedFile[]} */
   const files = [];
 
   const infraIdentity = (...segments) =>
@@ -156,14 +92,12 @@ export function planAuthBackend(config) {
   const isWebProject = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationTarget = isWebProject ? web : api;
 
-  // --- Infrastructure/Identity -------------------------------------------
   files.push(
     { relativePath: infraIdentity('Entities', 'ApplicationUser.cs'), contents: renderApplicationUser(ctx) },
     { relativePath: infraIdentity('Entities', 'ApplicationRole.cs'), contents: renderApplicationRole(ctx) },
     { relativePath: infraIdentity('Services', 'IdentityService.cs'), contents: renderIdentityService(ctx) },
   );
 
-  // --- Infrastructure/Authentication -------------------------------------
   if (isJwt) {
     files.push(
       { relativePath: infraAuth('Options', 'JwtOptions.cs'), contents: renderJwtOptions(ctx), writeMode: 'replace' },
@@ -174,7 +108,6 @@ export function planAuthBackend(config) {
     );
   }
 
-  // --- Presentation Layer (Services, Authentication & Authorization) ----
   files.push(
     { relativePath: presentationTarget('Services', 'CurrentUserService.cs'), contents: renderCurrentUserService(ctx) },
     { relativePath: presentationTarget('Authorization', 'PermissionRequirement.cs'), contents: renderPermissionRequirement(ctx) },
@@ -229,7 +162,6 @@ export function planAuthBackend(config) {
     });
   }
 
-  // --- Infrastructure/Persistence ----------------------------------------
   if (isJwt) {
     files.push(
       { relativePath: infraPersistence('Entities', 'RefreshToken.cs'), contents: renderRefreshTokenEntity(ctx) },
@@ -237,7 +169,6 @@ export function planAuthBackend(config) {
     );
   }
 
-  // --- Application/Abstractions (shared → ifMissing) ----------------------
   files.push(
     { relativePath: appAbstractions('Identity', 'ICurrentUser.cs'), contents: renderICurrentUser(ctx), writeMode: 'ifMissing' },
     { relativePath: appAbstractions('Email', 'IEmailSender.cs'), contents: renderIEmailSender(ctx), writeMode: 'ifMissing' },
@@ -251,13 +182,11 @@ export function planAuthBackend(config) {
     );
   }
 
-  // --- Application/Common/Authorization -----------------------------------
   files.push(
     { relativePath: appAuthz('AppRoles.cs'), contents: renderAppRoles(ctx) },
     { relativePath: appAuthz('AppPermissions.cs'), contents: renderAppPermissions(ctx) },
   );
 
-  // --- Application Layer (Architecture Dependent) -----------------------
   if (architecture === 'services') {
     files.push(
       { relativePath: appModule('DTOs', 'UserInfoDto.cs'), contents: renderUserInfoDto(ctx) },
@@ -292,7 +221,6 @@ export function planAuthBackend(config) {
     );
   }
 
-  // --- Presentation Layer ------------------------------------------------
   if (presentation === 'controllers') {
     files.push({ relativePath: api('Controllers', 'AuthController.cs'), contents: renderAuthController(ctx) });
   } else if (presentation === 'minimal-api') {
@@ -319,11 +247,6 @@ export function planAuthBackend(config) {
   return files;
 }
 
-/**
- * Router + persistence registry updates for the Authentication module.
- *
- * @param {AuthBackendConfig} config
- */
 export function planAuthRegistryUpdates(config) {
   const ns = requireProjectName(config);
   const presentation = config?.manifest?.backend?.presentation ?? config?.presentation ?? 'controllers';
@@ -365,13 +288,6 @@ export function planAuthRegistryUpdates(config) {
   return updates;
 }
 
-/**
- * Marker paths indicating the auth module is already installed. When any of
- * these exist the orchestrator should refuse to overwrite without `--force`.
- *
- * @param {AuthBackendConfig} config
- * @returns {string[]}
- */
 export function authBackendConflictPaths(config) {
   requireProjectName(config);
   const presentation = config?.manifest?.backend?.presentation ?? config?.presentation ?? 'controllers';
@@ -401,19 +317,11 @@ export function authBackendConflictPaths(config) {
   return conflictPaths;
 }
 
-/**
- * appsettings.json fragment to deep-merge. Secrets are intentionally empty:
- * the signing key must be provided via the `Jwt__SigningKey` environment
- * variable, and admin seeding is disabled by default.
- *
- * @returns {Record<string, unknown>}
- */
 export function getAuthAppsettingsPatch() {
   return {
     Jwt: {
       Issuer: 'fullstack-app',
       Audience: 'fullstack-app-client',
-      // Provide via environment: Jwt__SigningKey. Never commit a real key.
       SigningKey: '',
       AccessTokenMinutes: 15,
     },
@@ -422,8 +330,6 @@ export function getAuthAppsettingsPatch() {
       Path: '/',
       HttpOnly: true,
       Secure: true,
-      // "None" requires HTTPS. Use "Lax" + Secure=false in a Development override
-      // when serving the API over http://localhost.
       SameSite: 'None',
       Days: 7,
     },
@@ -437,14 +343,6 @@ export function getAuthAppsettingsPatch() {
   };
 }
 
-/* ====================================================================== */
-/* Config helpers                                                         */
-/* ====================================================================== */
-
-/**
- * @param {AuthBackendConfig} config
- * @returns {string}
- */
 function requireProjectName(config) {
   const name = config?.projectName;
   if (!name || typeof name !== 'string') {
@@ -453,23 +351,12 @@ function requireProjectName(config) {
   return name;
 }
 
-/**
- * @param {unknown} role
- * @returns {string}
- */
 function normalizeRole(role) {
   return typeof role === 'string' ? role.trim() : '';
 }
 
-/**
- * Deduplicate roles (case-insensitive) and guarantee the default role exists.
- * @param {unknown} roles
- * @param {string} defaultRole
- * @returns {string[]}
- */
 function normalizeRoles(roles, defaultRole) {
   const source = Array.isArray(roles) && roles.length > 0 ? roles : DEFAULT_ROLES;
-  /** @type {string[]} */
   const result = [];
   const seen = new Set();
   for (const candidate of [...source, defaultRole]) {
@@ -487,11 +374,6 @@ function normalizeRoles(roles, defaultRole) {
   return result;
 }
 
-/**
- * Turn an arbitrary role name into a valid C# identifier for a constant.
- * @param {string} role
- * @returns {string}
- */
 function toRoleConst(role) {
   const cleaned = String(role)
     .replace(/[^A-Za-z0-9]+/g, ' ')
@@ -505,22 +387,11 @@ function toRoleConst(role) {
   return /^[0-9]/.test(cleaned) ? `Role${cleaned}` : cleaned;
 }
 
-/**
- * Resolve the constant name to use for the admin role (case-insensitive match),
- * falling back to the default role when no explicit Admin role is configured.
- * @param {{ roles: string[], defaultRole: string }} ctx
- * @returns {string}
- */
 function adminRoleConst(ctx) {
   const admin = ctx.roles.find((role) => role.toLowerCase() === 'admin');
   return toRoleConst(admin ?? ctx.defaultRole);
 }
 
-/* ====================================================================== */
-/* Infrastructure/Authentication renderers                                */
-/* ====================================================================== */
-
-/** @param {{ ns: string }} ctx */
 function renderApplicationUser({ ns }) {
   return `using Microsoft.AspNetCore.Identity;
 
@@ -533,7 +404,6 @@ public sealed class ApplicationUser : IdentityUser<Guid>
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderApplicationRole({ ns }) {
   return `using Microsoft.AspNetCore.Identity;
 
@@ -553,7 +423,6 @@ public sealed class ApplicationRole : IdentityRole<Guid>
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderJwtOptions({ ns }) {
   return `namespace ${ns}.Infrastructure.Authentication.Options;
 
@@ -572,7 +441,6 @@ public sealed class JwtOptions
 `;
 }
 
-/** @param {{ ns: string, presentation?: string }} ctx */
 function renderRefreshTokenCookieOptions({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const folder = isWeb ? 'Web' : 'API';
@@ -597,7 +465,6 @@ public sealed class RefreshTokenCookieOptions
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderIJwtTokenService({ ns }) {
   return `namespace ${ns}.Infrastructure.Authentication.Services;
 
@@ -614,7 +481,6 @@ public sealed record AccessTokenResult(string AccessToken, DateTime ExpiresAtUtc
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderJwtTokenService({ ns }) {
   return `using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -680,7 +546,6 @@ public sealed class JwtTokenService : IJwtTokenService
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderIRefreshTokenService({ ns }) {
   return `namespace ${ns}.Infrastructure.Authentication.Services;
 
@@ -727,7 +592,6 @@ public sealed record RefreshTokenRotationResult(
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRefreshTokenService({ ns }) {
   return `using System.Security.Cryptography;
 using System.Text;
@@ -790,8 +654,6 @@ public sealed class RefreshTokenService : IRefreshTokenService
             return RefreshTokenRotationResult.Failure();
         }
 
-        // Reuse detection: a token that was already revoked is being replayed,
-        // so treat the whole chain as compromised and revoke every active token.
         if (existing.RevokedAtUtc is not null)
         {
             await RevokeAllForUserAsync(existing.UserId, requestIp, cancellationToken);
@@ -893,7 +755,6 @@ public sealed class RefreshTokenService : IRefreshTokenService
 `;
 }
 
-/** @param {{ ns: string, presentation?: string }} ctx */
 function renderRefreshTokenCookieManager({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const folder = isWeb ? 'Web' : 'API';
@@ -963,7 +824,6 @@ public sealed class RefreshTokenCookieManager : IRefreshTokenCookieManager
 `;
 }
 
-/** @param {{ ns: string, presentation?: string }} ctx */
 function renderAuthCookieService({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const folder = isWeb ? 'Web' : 'API';
@@ -1012,7 +872,6 @@ public sealed class AuthCookieService : IAuthCookieService
 `;
 }
 
-/** @param {{ ns: string, presentation?: string }} ctx */
 function renderCurrentUserService({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const folder = isWeb ? 'Web' : 'API';
@@ -1061,7 +920,6 @@ public sealed class CurrentUserService : ICurrentUser
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean, isCookieAuth: boolean, architecture: string }} ctx */
 function renderIdentityService(ctx) {
   const { ns, isJwt, architecture } = ctx;
   const dtoNs = `${ns}.Application.${architecture === 'services' ? 'Modules' : 'Features'}.Authentication.DTOs`;
@@ -1416,17 +1274,12 @@ public sealed class IdentityService : IIdentityService
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderDevelopmentEmailSender({ ns }) {
   return `using Microsoft.Extensions.Logging;
 using ${ns}.Application.Abstractions.Email;
 
 namespace ${ns}.Infrastructure.Email.Services;
 
-/// <summary>
-/// A no-op email sender for local development. It deliberately never logs
-/// message bodies, links, or tokens — only the recipient and subject.
-/// </summary>
 public sealed class DevelopmentEmailSender : IEmailSender
 {
     private readonly ILogger<DevelopmentEmailSender> _logger;
@@ -1452,7 +1305,6 @@ public sealed class DevelopmentEmailSender : IEmailSender
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderDatabaseSeeder({ ns }) {
   return `using Microsoft.Extensions.Logging;
 using ${ns}.Infrastructure.Seeders.Identity;
@@ -1503,7 +1355,6 @@ public sealed class DatabaseSeeder
 `;
 }
 
-/** @param {{ ns: string, roles: string[], defaultRole: string }} ctx */
 function renderRoleSeeder(ctx) {
   const { ns } = ctx;
   return `using Microsoft.AspNetCore.Identity;
@@ -1551,7 +1402,6 @@ public sealed class RoleSeeder
 `;
 }
 
-/** @param {{ ns: string, roles: string[], defaultRole: string }} ctx */
 function renderPermissionSeeder(ctx) {
   const { ns } = ctx;
   const adminConst = adminRoleConst(ctx);
@@ -1604,7 +1454,6 @@ public sealed class PermissionSeeder
 `;
 }
 
-/** @param {{ ns: string, roles: string[], defaultRole: string }} ctx */
 function renderAdminUserSeeder(ctx) {
   const { ns } = ctx;
   const adminConst = adminRoleConst(ctx);
@@ -1679,7 +1528,6 @@ public sealed class AdminUserSeeder
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean, isCookieAuth: boolean, architecture: string }} ctx */
 function renderAuthDependencyInjection(ctx) {
   const { ns, isCookieAuth, architecture } = ctx;
   const isServices = architecture === 'services';
@@ -1872,8 +1720,6 @@ public static class AuthenticationServiceExtensions
                 {
                     OnMessageReceived = context =>
                     {
-                        // Browsers cannot send an Authorization header with WebSocket requests,
-                        // so SignalR passes the token in the query string. Hub paths only.
                         var accessToken = context.Request.Query["access_token"];
                         if (!string.IsNullOrEmpty(accessToken)
                             && context.HttpContext.Request.Path.StartsWithSegments("/hubs"))
@@ -1910,12 +1756,6 @@ ${isServices ? `        services.AddScoped<IAuthService, AuthService>();` : ''}
         return services;
     }
 
-    /// <summary>
-    /// The signing key never lives in source control. Production must provide it
-    /// (Jwt__SigningKey environment variable or a secret store). Development falls
-    /// back to a random key per run, so access tokens expire on restart and clients
-    /// recover through the refresh cookie.
-    /// </summary>
     private static string ResolveSigningKey(IConfiguration configuration, IHostEnvironment environment)
     {
         var configured = configuration[$"{JwtOptions.SectionName}:SigningKey"];
@@ -1942,7 +1782,6 @@ ${isServices ? `        services.AddScoped<IAuthService, AuthService>();` : ''}
 }
 
 
-/** @param {{ ns: string }} ctx */
 function renderAuthApplicationBuilderExtensions({ ns }) {
   return `using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -1952,9 +1791,6 @@ namespace ${ns}.Infrastructure.DependencyInjection;
 
 public static class AuthApplicationBuilderExtensions
 {
-    /// <summary>
-    /// Adds authentication + authorization middleware. Call before MapControllers.
-    /// </summary>
     public static IApplicationBuilder UseAuthModule(this IApplicationBuilder app)
     {
         app.UseAuthentication();
@@ -1962,9 +1798,6 @@ public static class AuthApplicationBuilderExtensions
         return app;
     }
 
-    /// <summary>
-    /// Idempotently seeds roles, permission claims, and the optional admin user.
-    /// </summary>
     public static async Task SeedAuthModuleAsync(
         this IServiceProvider services,
         CancellationToken cancellationToken = default)
@@ -1977,21 +1810,11 @@ public static class AuthApplicationBuilderExtensions
 `;
 }
 
-/* ====================================================================== */
-/* Infrastructure/Persistence renderers                                   */
-/* ====================================================================== */
-
-/** @param {{ ns: string }} ctx */
 function renderTrustedOriginMiddleware({ ns }) {
   return `using Microsoft.Extensions.Primitives;
 
 namespace ${ns}.API.Middleware;
 
-/// <summary>
-/// Rejects state-changing requests that a browser sends from a site outside
-/// "Cors:AllowedOrigins". CORS only hides the response of such a request: the request
-/// itself would still run with the user's cookies.
-/// </summary>
 public sealed class TrustedOriginMiddleware
 {
     private readonly RequestDelegate _next;
@@ -2023,15 +1846,12 @@ public sealed class TrustedOriginMiddleware
 
     private bool IsTrusted(HttpRequest request)
     {
-        // Browsers always set Origin on cross-site POST, PUT, PATCH and DELETE requests.
-        // Other clients do not, and they never carry the user's cookies by themselves.
         var origin = request.Headers.Origin;
         if (StringValues.IsNullOrEmpty(origin) || _allowedOrigins.Contains(origin.ToString()))
         {
             return true;
         }
 
-        // Set by the browser, not by page scripts. It stays correct behind a reverse proxy.
         var site = request.Headers["Sec-Fetch-Site"];
         if (!StringValues.IsNullOrEmpty(site))
         {
@@ -2045,7 +1865,6 @@ public sealed class TrustedOriginMiddleware
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRefreshTokenEntity({ ns }) {
   return `namespace ${ns}.Infrastructure.Persistence.Entities;
 
@@ -2055,7 +1874,6 @@ public sealed class RefreshToken
 
     public Guid UserId { get; set; }
 
-    /// <summary>SHA-256 hash of the raw token. The raw token is never stored.</summary>
     public string TokenHash { get; set; } = string.Empty;
 
     public DateTime CreatedAtUtc { get; set; }
@@ -2079,7 +1897,6 @@ public sealed class RefreshToken
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRefreshTokenConfiguration({ ns }) {
   return `using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -2112,11 +1929,6 @@ public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refresh
 `;
 }
 
-/* ====================================================================== */
-/* Application/Abstractions renderers                                      */
-/* ====================================================================== */
-
-/** @param {{ ns: string }} ctx */
 function renderICurrentUser({ ns }) {
   return `namespace ${ns}.Application.Abstractions.Identity;
 
@@ -2135,7 +1947,6 @@ public interface ICurrentUser
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderIEmailSender({ ns }) {
   return `namespace ${ns}.Application.Abstractions.Email;
 
@@ -2150,7 +1961,6 @@ public interface IEmailSender
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean, isCookieAuth: boolean, architecture: string }} ctx */
 function renderIIdentityService(ctx) {
   const { ns, isJwt, architecture } = ctx;
   const dtoNs = `${ns}.Application.${architecture === 'services' ? 'Modules' : 'Features'}.Authentication.DTOs`;
@@ -2195,7 +2005,6 @@ ${isJwt ? `
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderIAuthCookieService({ ns }) {
   return `namespace ${ns}.Application.Abstractions.Authentication;
 
@@ -2210,7 +2019,6 @@ public interface IAuthCookieService
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderAuthTokens({ ns, architecture }) {
   const dtoNs = `${ns}.Application.${architecture === 'services' ? 'Modules' : 'Features'}.Authentication.DTOs`;
 
@@ -2218,11 +2026,6 @@ function renderAuthTokens({ ns, architecture }) {
 
 namespace ${ns}.Application.Abstractions.Authentication;
 
-/// <summary>
-/// Internal transport for a freshly minted access token plus its paired raw
-/// refresh token. The raw refresh token is only ever written to an HttpOnly
-/// cookie — it must never be serialized into an API response body.
-/// </summary>
 public sealed record AuthTokens
 {
     public string AccessToken { get; init; } = string.Empty;
@@ -2238,11 +2041,6 @@ public sealed record AuthTokens
 `;
 }
 
-/* ====================================================================== */
-/* Application/Common/Authorization renderers                             */
-/* ====================================================================== */
-
-/** @param {{ ns: string, roles: string[] }} ctx */
 function renderAppRoles({ ns, roles }) {
   const constants = roles
     .map((role) => `    public const string ${toRoleConst(role)} = "${role}";`)
@@ -2263,13 +2061,11 @@ ${allEntries}
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderAppPermissions({ ns }) {
   return `namespace ${ns}.Application.Common.Authorization;
 
 public static class AppPermissions
 {
-    /// <summary>Claim type used to carry permissions on the access token.</summary>
     public const string ClaimType = "permission";
 
     public static class Users
@@ -2288,7 +2084,6 @@ public static class AppPermissions
         public const string View = "Audit.View";
     }
 
-    /// <summary>Compose a permission string from a feature and an action.</summary>
     public static string For(string feature, string action) => $"{feature}.{action}";
 
     public static readonly IReadOnlyList<string> All = new[]
@@ -2318,7 +2113,6 @@ public static class PermissionConstants
 `;
 }
 
-/** @param {{ ns: string, presentation: string }} ctx */
 function renderPermissionRequirement({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const targetNs = isWeb ? `${ns}.Web.Authorization` : `${ns}.API.Authorization`;
@@ -2338,7 +2132,6 @@ public sealed class PermissionRequirement : IAuthorizationRequirement
 `;
 }
 
-/** @param {{ ns: string, presentation: string }} ctx */
 function renderPermissionAuthorizationHandler({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const targetNs = isWeb ? `${ns}.Web.Authorization` : `${ns}.API.Authorization`;
@@ -2368,7 +2161,6 @@ public sealed class PermissionAuthorizationHandler : AuthorizationHandler<Permis
 `;
 }
 
-/** @param {{ ns: string, presentation: string }} ctx */
 function renderPermissionPolicyProvider({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const targetNs = isWeb ? `${ns}.Web.Authorization` : `${ns}.API.Authorization`;
@@ -2377,11 +2169,6 @@ using Microsoft.Extensions.Options;
 
 namespace ${targetNs};
 
-/// <summary>
-/// Dynamically materializes an authorization policy for any policy name that
-/// starts with the permission prefix, so features can require permissions
-/// without pre-registering a policy for each one.
-/// </summary>
 public sealed class PermissionPolicyProvider : IAuthorizationPolicyProvider
 {
     public const string PolicyPrefix = "perm:";
@@ -2417,7 +2204,6 @@ public sealed class PermissionPolicyProvider : IAuthorizationPolicyProvider
 `;
 }
 
-/** @param {{ ns: string, presentation: string }} ctx */
 function renderHasPermissionAttribute({ ns, presentation }) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const targetNs = isWeb ? `${ns}.Web.Attributes` : `${ns}.API.Attributes`;
@@ -2427,10 +2213,6 @@ using ${authzNs};
 
 namespace ${targetNs};
 
-/// <summary>
-/// Requires the caller to hold the given permission, e.g.
-/// [HasPermission(AppPermissions.Users.Manage)].
-/// </summary>
 public sealed class HasPermissionAttribute : AuthorizeAttribute
 {
     public HasPermissionAttribute(string permission)
@@ -2441,11 +2223,6 @@ public sealed class HasPermissionAttribute : AuthorizeAttribute
 `;
 }
 
-/* ====================================================================== */
-/* Application/Features/Auth renderers                                     */
-/* ====================================================================== */
-
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderUserInfoDto({ ns, architecture }) {
   const layer = architecture === 'services' ? 'Modules' : 'Features';
   return `namespace ${ns}.Application.${layer}.Authentication.DTOs;
@@ -2465,15 +2242,10 @@ public sealed record UserInfoDto
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderAuthResponseDto({ ns, architecture }) {
   const layer = architecture === 'services' ? 'Modules' : 'Features';
   return `namespace ${ns}.Application.${layer}.Authentication.DTOs;
 
-/// <summary>
-/// The JSON response for login/refresh. It intentionally does NOT include the
-/// refresh token — that value only lives in an HttpOnly cookie.
-/// </summary>
 public sealed record AuthResponseDto
 {
     public string AccessToken { get; init; } = string.Empty;
@@ -2485,7 +2257,6 @@ public sealed record AuthResponseDto
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRegisterCommand({ ns }) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -2503,7 +2274,6 @@ public sealed record RegisterCommand : IRequest<Result>
 `;
 }
 
-/** @param {{ ns: string, defaultRole: string }} ctx */
 function renderRegisterHandler(ctx) {
   const { ns } = ctx;
   const defaultConst = toRoleConst(ctx.defaultRole);
@@ -2525,7 +2295,6 @@ public sealed class RegisterCommandHandler : IRequestHandler<RegisterCommand, Re
 
     public async Task<Result> Handle(RegisterCommand request, CancellationToken cancellationToken)
     {
-        // Registration never auto-logs the user in; it only creates the account.
         var result = await _identityService.RegisterAsync(
             request.Email,
             request.Password,
@@ -2539,7 +2308,6 @@ public sealed class RegisterCommandHandler : IRequestHandler<RegisterCommand, Re
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRegisterValidator({ ns }) {
   return `using FluentValidation;
 
@@ -2566,7 +2334,6 @@ public sealed class RegisterCommandValidator : AbstractValidator<RegisterCommand
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean }} ctx */
 function renderLoginCommand({ ns, isJwt }) {
   if (!isJwt) {
     return `using MediatR;
@@ -2601,7 +2368,6 @@ public sealed record LoginCommand : IRequest<Result<AuthResponseDto>>
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean }} ctx */
 function renderLoginHandler({ ns, isJwt }) {
   if (!isJwt) {
     return `using MediatR;
@@ -2669,7 +2435,6 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, Result<A
 
         var tokens = result.Value;
 
-        // The refresh token only leaves the server as an HttpOnly cookie.
         _cookieService.WriteRefreshToken(tokens.RefreshToken, tokens.RefreshExpiresAtUtc);
 
         return Result.Success(new AuthResponseDto
@@ -2683,7 +2448,6 @@ public sealed class LoginCommandHandler : IRequestHandler<LoginCommand, Result<A
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderLoginValidator({ ns }) {
   return `using FluentValidation;
 
@@ -2704,7 +2468,6 @@ public sealed class LoginCommandValidator : AbstractValidator<LoginCommand>
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRefreshCommand({ ns }) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -2716,7 +2479,6 @@ public sealed record RefreshTokenCommand : IRequest<Result<AuthResponseDto>>;
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRefreshHandler({ ns }) {
   return `using MediatR;
 using ${ns}.Application.Abstractions.Authentication;
@@ -2769,7 +2531,6 @@ public sealed class RefreshTokenCommandHandler : IRequestHandler<RefreshTokenCom
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderLogoutCommand({ ns }) {
   return `using MediatR;
 using ${ns}.Application.Common.Results;
@@ -2780,7 +2541,6 @@ public sealed record LogoutCommand : IRequest<Result>;
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean }} ctx */
 function renderLogoutHandler({ ns, isJwt }) {
   if (!isJwt) {
     return `using MediatR;
@@ -2840,7 +2600,6 @@ public sealed class LogoutCommandHandler : IRequestHandler<LogoutCommand, Result
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderGetMeQuery({ ns, architecture }) {
   const layer = architecture === 'services' ? 'Modules' : 'Features';
   return `using MediatR;
@@ -2853,7 +2612,6 @@ public sealed record GetMeQuery : IRequest<Result<UserInfoDto>>;
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderGetMeHandler({ ns, architecture }) {
   const layer = architecture === 'services' ? 'Modules' : 'Features';
   return `using MediatR;
@@ -2888,11 +2646,6 @@ public sealed class GetMeQueryHandler : IRequestHandler<GetMeQuery, Result<UserI
 `;
 }
 
-/* ====================================================================== */
-/* Application Services DTOs & Services                                   */
-/* ====================================================================== */
-
-/** @param {{ ns: string }} ctx */
 function renderRegisterRequestDto({ ns }) {
   return `namespace ${ns}.Application.Modules.Authentication.DTOs;
 
@@ -2907,7 +2660,6 @@ public sealed record RegisterRequestDto
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderLoginRequestDto({ ns }) {
   return `namespace ${ns}.Application.Modules.Authentication.DTOs;
 
@@ -2922,7 +2674,6 @@ public sealed record LoginRequestDto
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRegisterRequestValidator({ ns }) {
   return `using FluentValidation;
 using ${ns}.Application.Modules.Authentication.DTOs;
@@ -2950,7 +2701,6 @@ public sealed class RegisterRequestValidator : AbstractValidator<RegisterRequest
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderLoginRequestValidator({ ns }) {
   return `using FluentValidation;
 using ${ns}.Application.Modules.Authentication.DTOs;
@@ -2972,7 +2722,6 @@ public sealed class LoginRequestValidator : AbstractValidator<LoginRequestDto>
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean }} ctx */
 function renderIAuthService({ ns, isJwt }) {
   return `using ${ns}.Application.Common.Results;
 using ${ns}.Application.Modules.Authentication.DTOs;
@@ -2996,7 +2745,6 @@ ${isJwt ? `
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean, defaultRole: string }} ctx */
 function renderAuthService(ctx) {
   const { ns, isJwt, defaultRole } = ctx;
   const defaultConst = toRoleConst(defaultRole);
@@ -3117,11 +2865,6 @@ ${isJwt ? `
 `;
 }
 
-/* ====================================================================== */
-/* API / Controllers / Endpoints / Views renderers                        */
-/* ====================================================================== */
-
-/** @param {{ ns: string, isJwt: boolean, architecture: string }} ctx */
 function renderAuthController({ ns, isJwt, architecture }) {
   const isServices = architecture === 'services';
 
@@ -3267,7 +3010,6 @@ ${isJwt ? `
 `;
 }
 
-/** @param {{ ns: string, isJwt: boolean, architecture: string }} ctx */
 function renderMinimalApiAuthEndpoints({ ns, isJwt, architecture }) {
   const isServices = architecture === 'services';
 
@@ -3399,7 +3141,6 @@ ${isJwt ? `
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderMvcAccountController({ ns, architecture }) {
   const isServices = architecture === 'services';
 
@@ -3594,7 +3335,6 @@ public sealed class AccountController : Controller
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderLoginViewModel({ ns }) {
   return `using System.ComponentModel.DataAnnotations;
 
@@ -3617,7 +3357,6 @@ public sealed class LoginViewModel
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRegisterViewModel({ ns }) {
   return `using System.ComponentModel.DataAnnotations;
 
@@ -3643,7 +3382,6 @@ public sealed class RegisterViewModel
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderLoginView({ ns }) {
   return `@model ${ns}.Web.ViewModels.Account.LoginViewModel
 @{
@@ -3677,7 +3415,6 @@ function renderLoginView({ ns }) {
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRegisterView({ ns }) {
   return `@model ${ns}.Web.ViewModels.Account.RegisterViewModel
 @{
@@ -3716,7 +3453,6 @@ function renderRegisterView({ ns }) {
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRazorLoginPage({ ns }) {
   return `@page
 @model ${ns}.Web.Pages.Account.LoginModel
@@ -3750,7 +3486,6 @@ function renderRazorLoginPage({ ns }) {
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderRazorLoginPageModel({ ns, architecture }) {
   const isServices = architecture === 'services';
 
@@ -3893,7 +3628,6 @@ public sealed class LoginModel : PageModel
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRazorRegisterPage({ ns }) {
   return `@page
 @model ${ns}.Web.Pages.Account.RegisterModel
@@ -3933,7 +3667,6 @@ function renderRazorRegisterPage({ ns }) {
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderRazorRegisterPageModel({ ns, architecture }) {
   const isServices = architecture === 'services';
 
@@ -4064,7 +3797,6 @@ public sealed class RegisterModel : PageModel
 `;
 }
 
-/** @param {{ ns: string }} ctx */
 function renderRazorLogoutPage({ ns }) {
   return `@page
 @model ${ns}.Web.Pages.Account.LogoutModel
@@ -4084,7 +3816,6 @@ function renderRazorLogoutPage({ ns }) {
 `;
 }
 
-/** @param {{ ns: string, architecture: string }} ctx */
 function renderRazorLogoutPageModel({ ns, architecture }) {
   const isServices = architecture === 'services';
 

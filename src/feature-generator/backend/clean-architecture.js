@@ -1,17 +1,10 @@
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import {
-  ensureTrailingNewline,
   upsertMethodStatement,
   upsertNestedStaticClass,
   upsertTypeMember,
   upsertUsing,
 } from '../../utils/csharp-source.js';
-
-/**
- * Canonical Clean Architecture file locations and registry updaters.
- * Features are business capabilities distributed across layers — never a
- * single feature-named folder that mixes Domain, Application, and API.
- */
 
 export function applicationFeatureName(config) {
   return config.feature.singularName;
@@ -59,7 +52,6 @@ export function applicationModuleNamespace(config, ...segments) {
   return parts.join('.');
 }
 
-/** Fully-qualified domain entity type, safe inside Features.{Entity} namespaces. */
 export function entityClrName(config) {
   return `${config.projectName}.Domain.Entities.${config.feature.singularName}`;
 }
@@ -98,10 +90,6 @@ public static class Router
 `;
 }
 
-/**
- * @param {string} resourcePath URL segment after api/v1/, e.g. "Products" or "Auth"
- * @param {{ name: string, suffix?: string }[]} routes
- */
 export function renderRouterNestedClassBody(resourcePath, routes) {
   const lines = [`        private const string Prefix = Rule + "${resourcePath}";`];
   for (const route of routes) {
@@ -114,13 +102,6 @@ export function renderRouterNestedClassBody(resourcePath, routes) {
   return lines.join('\n');
 }
 
-/**
- * @param {object} configOrManifest
- * @param {string} ns
- * @param {string} className
- * @param {string} resourcePath
- * @param {{ name: string, suffix?: string }[]} routes
- */
 export function planRouterUpdate(configOrManifest, ns, className, resourcePath, routes) {
   return {
     relativePath: routerFilePath(configOrManifest),
@@ -139,12 +120,6 @@ export function planRouterUpdate(configOrManifest, ns, className, resourcePath, 
   };
 }
 
-/**
- * @param {object} configOrManifest
- * @param {string} ns
- * @param {string} entityName
- * @param {string} dbSetName
- */
 export function planDbSetUpdates(configOrManifest, ns, entityName, dbSetName, entityNamespace) {
   return [
     {
@@ -170,12 +145,6 @@ export function planDbSetUpdates(configOrManifest, ns, entityName, dbSetName, en
   ];
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string} entityName
- * @param {string} dbSetName
- */
 export function upsertInterfaceDbSet(existing, ns, entityName, dbSetName, entityNamespace) {
   if (!existing?.trim()) {
     throw new Error('IApplicationDbContext.cs is missing; generate the backend project first.');
@@ -191,13 +160,6 @@ export function upsertInterfaceDbSet(existing, ns, entityName, dbSetName, entity
   );
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string} entityName
- * @param {string} dbSetName
- * @param {string} [entityNamespace]
- */
 export function upsertContextDbSet(existing, ns, entityName, dbSetName, entityNamespace) {
   if (!existing?.trim()) {
     throw new Error('ApplicationDbContext.cs is missing; generate the backend project first.');
@@ -213,12 +175,6 @@ export function upsertContextDbSet(existing, ns, entityName, dbSetName, entityNa
   );
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string[]} usingLines
- * @param {string} registration
- */
 export function upsertInfrastructureRegistration(existing, ns, usingLines, registration) {
   let content = existing?.trim()
     ? existing
@@ -232,21 +188,9 @@ export function upsertInfrastructureRegistration(existing, ns, usingLines, regis
   }
 
   const statement = registration.trim();
-  const placeholder = '        // Feature generator appends optional infrastructure registrations here.';
-  if (content.includes(placeholder) && !content.includes(statement)) {
-    return ensureTrailingNewline(content.replace(placeholder, `        ${statement}`));
-  }
-
   return upsertMethodStatement(content, 'RegisterFeatureInfrastructure', statement);
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string} singularName Singular application feature name (e.g. Product)
- * @param {string} pluralName
- * @param {string} [mapping]
- */
 export function upsertApplicationServiceRegistration(existing, ns, singularName, pluralName, mapping = 'manual') {
   const registration = `        services.AddScoped<I${singularName}Service, ${singularName}Service>();`;
   let content = existing?.trim()
@@ -255,18 +199,9 @@ export function upsertApplicationServiceRegistration(existing, ns, singularName,
 
   content = upsertUsing(content, `using ${ns}.Application.Modules.${pluralName}.Interfaces;`);
   content = upsertUsing(content, `using ${ns}.Application.Modules.${pluralName}.Services;`);
-  const placeholder = '        // Feature generator appends service registrations here.';
-  if (content.includes(placeholder) && !content.includes(registration.trim())) {
-    return ensureTrailingNewline(content.replace(placeholder, registration));
-  }
-
   return upsertMethodStatement(content, 'RegisterFeatureServices', registration);
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- */
 export function upsertAutoMapperRegistration(existing, ns) {
   if (!existing?.trim()) {
     return renderApplicationServiceExtensions(ns, { mapping: 'automapper' });
@@ -308,7 +243,6 @@ export function renderApplicationServiceExtensions(ns, { servicesArchitecture = 
     ? `
     static void RegisterFeatureServices(IServiceCollection services)
     {
-        // Feature generator appends service registrations here.
     }
 `
     : '';
@@ -353,7 +287,6 @@ ${includeGeneratedHook ? `
         IServiceCollection services,
         IConfiguration configuration)
     {
-        // Feature generator appends optional infrastructure registrations here.
     }
 ` : ''}}
 `;

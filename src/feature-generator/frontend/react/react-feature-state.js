@@ -1,10 +1,3 @@
-/**
- * Zustand and local-state controllers for generated React features.
- */
-
-/**
- * @param {object} ctx
- */
 export function renderZustandStore(ctx) {
   const hasList = ctx.ops.search || ctx.ops.list;
   const paginationType = hasList
@@ -81,27 +74,14 @@ export const use${ctx.Plural}Store = create<${ctx.Singular}Store>((set) => ({
 `;
 }
 
-/**
- * @param {object} ctx
- */
 export function renderZustandController(ctx) {
   return renderServiceController(ctx, 'zustand');
 }
 
-/**
- * @param {object} ctx
- */
 export function renderLocalController(ctx) {
   return renderServiceController(ctx, 'local');
 }
 
-/**
- * The service controller only declares the state and actions that the selected
- * operations use, so any operation subset compiles without unused symbols.
- *
- * @param {object} ctx
- * @param {'zustand' | 'local'} mode
- */
 function renderServiceController(ctx, mode) {
   const { Singular, Plural, camel, ops } = ctx;
   const isLocal = mode === 'local';
@@ -159,9 +139,7 @@ function renderServiceController(ctx, mode) {
         .map((name) => `  const ${name} = use${Plural}Store((state) => state.${name});`)
         .join('\n');
 
-  /** @type {string[]} */
   const callbacks = [];
-  /** @type {string[]} */
   const returns = [...values];
 
   if (hasList) {
@@ -200,9 +178,6 @@ function renderServiceController(ctx, mode) {
     returns.push('loadById');
   }
 
-  /**
-   * @param {{ name: string, input: string, action: string, verb: string, before?: string, body: string, result: string, failure: string, deps: string[] }} options
-   */
   const mutation = ({ name, input, action, verb, before = '', body, result, failure, deps }) =>
     `  const ${name} = useCallback(
     async (${input}) => {
@@ -316,10 +291,6 @@ ${returns.map((name) => `    ${name},`).join('\n')}
 `;
 }
 
-/**
- * @param {object} ctx
- * @param {{ hasList: boolean, hasUpsert: boolean, hasMutation: boolean }} usage
- */
 function renderLocalState(ctx, { hasList, hasUpsert, hasMutation }) {
   const { Singular, ops } = ctx;
   const setsItems = hasList || hasMutation;
@@ -363,9 +334,6 @@ function renderLocalState(ctx, { hasList, hasUpsert, hasMutation }) {
   return lines.join('\n');
 }
 
-/**
- * @param {object} ctx
- */
 export function deleteMessage(ctx) {
   const question = `Are you sure you want to delete this ${ctx.enSingular.toLowerCase()}?`;
   return ctx.ops.restore ? `${question} You can restore it later.` : question;

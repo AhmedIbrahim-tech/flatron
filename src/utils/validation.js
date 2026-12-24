@@ -26,7 +26,6 @@ const WINDOWS_RESERVED = new Set([
   'LPT9',
 ]);
 
-// Control characters are matched on purpose: they are invalid in file names.
 // eslint-disable-next-line no-control-regex
 const UNSAFE_CHARS = /[<>:"|?*\u0000-\u001f]/;
 const PATH_SEPARATORS = /[\\/]/;
@@ -34,10 +33,6 @@ const TRAVERSAL = /(^|[\\/])\.\.([\\/]|$)/;
 const VALID_FOLDER = /^[A-Za-z][A-Za-z0-9._-]*$/;
 const VALID_CSHARP_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9]*$/;
 
-/**
- * @param {unknown} value
- * @returns {{ ok: true, names: { folderName: string, pascalName: string, displayName: string } } | { ok: false, error: string }}
- */
 export function validateProjectName(value) {
   if (typeof value !== 'string') {
     return { ok: false, error: 'Project name is required.' };
@@ -91,9 +86,6 @@ export function validateProjectName(value) {
   return { ok: true, names };
 }
 
-/**
- * @param {string} packageManager
- */
 export function validatePackageManager(packageManager) {
   const allowed = new Set(['npm', 'yarn', 'pnpm']);
   return allowed.has(packageManager);

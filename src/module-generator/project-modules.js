@@ -5,10 +5,6 @@ import {
 } from './module.registry.js';
 import { normalizeAuthenticationMode } from '../models/backend.js';
 
-/**
- * Module installation order during project creation.
- * @type {[import('./module.registry.js').ModuleId, string][]}
- */
 const PROJECT_MODULES = [
   ['auth', 'auth'],
   ['permissions', 'permissions'],
@@ -20,11 +16,6 @@ const PROJECT_MODULES = [
   ['dashboard', 'dashboard'],
 ];
 
-/**
- * The manifest a new project starts with, as far as module compatibility cares.
- *
- * @param {object} options
- */
 function toManifestView(options) {
   return {
     mode: options.mode,
@@ -34,19 +25,9 @@ function toManifestView(options) {
   };
 }
 
-/**
- * Decide which modules a new project gets.
- *
- * `--localization` selects the UI localization foundation. The backend Domain
- * Localization module is added alongside it when the stack can host it, and is
- * skipped (with a notice) otherwise. `--domain-localization` is a hard request.
- *
- * @param {{ parsed: Record<string, unknown>, mode: string, backend: object, frontend: object }} input
- */
 export function resolveProjectModules({ parsed, mode, backend, frontend }) {
   const hasBackend = Boolean(backend?.enabled);
   const hasFrontend = Boolean(frontend?.enabled);
-  /** @type {{ id: string, reason: string }[]} */
   const skipped = [];
 
   let localization = false;
@@ -82,22 +63,11 @@ export function resolveProjectModules({ parsed, mode, backend, frontend }) {
   };
 }
 
-/**
- * Modules to install after scaffolding, dependencies first.
- *
- * @param {object} options
- * @returns {import('./module.registry.js').ModuleId[]}
- */
 export function listProjectModules(options) {
   const modules = options.modules ?? {};
   return PROJECT_MODULES.filter(([, key]) => Boolean(modules[key])).map(([id]) => id);
 }
 
-/**
- * Fail before any file is written when a selected module cannot be installed.
- *
- * @param {object} options
- */
 export function assertModulesCompatible(options) {
   const manifest = toManifestView(options);
   const authentication = options.backend?.enabled

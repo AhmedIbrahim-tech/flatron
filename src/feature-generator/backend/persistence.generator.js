@@ -9,10 +9,6 @@ import {
   relationshipDeleteBehavior,
 } from './schema-naming.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planPersistenceFiles(config) {
   if (isDapperOnly(config.orm)) {
     return planDapperPersistenceFiles(config);
@@ -20,7 +16,6 @@ export function planPersistenceFiles(config) {
 
   const { singularName } = config.feature;
 
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     {
       relativePath: getBackendFilePath(
@@ -41,10 +36,6 @@ export function planPersistenceFiles(config) {
   return files;
 }
 
-/**
- * Upsert DbSet members into the canonical persistence abstractions.
- * @param {object} config
- */
 export function planPersistenceRegistryUpdates(config) {
   if (isDapperOnly(config.orm)) {
     return [];
@@ -58,23 +49,16 @@ export function planPersistenceRegistryUpdates(config) {
   );
 }
 
-/**
- * @param {object} config
- */
 function storageAvailable(config) {
   return config.hasFileStorage ?? hasMediaField(config.fields);
 }
 
-/**
- * @param {object} config
- */
 function renderConfiguration(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
   const hasStorage = storageAvailable(config);
 
-  /** @type {string[]} */
   const blocks = [];
 
   const scalarBlock = groups.scalar
@@ -141,9 +125,6 @@ ${configBody}    }
 `;
 }
 
-/**
- * @param {object} field
- */
 function scalarConfig(field) {
   if (field.type === 'string') {
     const max = field.maxLength ?? 200;
@@ -164,19 +145,12 @@ function scalarConfig(field) {
   return null;
 }
 
-/**
- * @param {object} field
- */
 function enumConfig(field) {
   const required = field.required && !field.nullable ? '\n            .IsRequired()' : '';
   return `        builder.Property(entity => entity.${field.name})
             .HasConversion<int>()${required};`;
 }
 
-/**
- * @param {object} config
- * @param {object} field
- */
 function toOneConfig(config, field) {
   const requiredCall = field.required && !field.nullable
     ? '\n            .IsRequired()'
@@ -190,10 +164,6 @@ function toOneConfig(config, field) {
         builder.HasIndex(entity => entity.${field.foreignKeyName});`;
 }
 
-/**
- * @param {object} config
- * @param {object} field
- */
 function toManyConfig(config, field) {
   if (field.relationshipType !== 'one-to-many') {
     return joinTableConfig(config, field, field.target);
@@ -205,15 +175,6 @@ function toManyConfig(config, field) {
             .OnDelete(DeleteBehavior.${relationshipDeleteBehavior(config, field)});`;
 }
 
-/**
- * Join tables use explicit names so several collections may point at the same entity and
- * Dapper queries can rely on them. Only the owner side cascades: a second cascading path
- * from the item side is rejected by SQL Server.
- *
- * @param {object} config
- * @param {object} field
- * @param {string} itemEntity
- */
 function joinTableConfig(config, field, itemEntity) {
   const { singularName } = config.feature;
   const { table, ownerColumn, itemColumn } = collectionStorage(config, field);
@@ -237,10 +198,6 @@ function joinTableConfig(config, field, itemEntity) {
                 });`;
 }
 
-/**
- * @param {object} config
- * @param {object} field
- */
 function mediaSingleConfig(config, field) {
   const isRequired = field.required && !field.nullable;
   const requiredCall = isRequired ? '\n            .IsRequired()' : '';

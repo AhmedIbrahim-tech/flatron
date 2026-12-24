@@ -2,7 +2,6 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { pathExists, writeFile } from '../../../utils/filesystem.js';
 
-/** Runtime packages every shadcn/ui component relies on. */
 export const SHADCN_PACKAGES = [
   'class-variance-authority',
   'clsx',
@@ -52,10 +51,6 @@ const THEME_TOKENS = [
   ['sidebar-ring', 'oklch(0.705 0.015 286.067)', 'oklch(0.552 0.016 285.938)'],
 ];
 
-/**
- * Tailwind entry stylesheet with the tokens shadcn/ui components expect. The
- * application shell keeps its own `--ui-*` variables, so the two never clash.
- */
 export function renderShadcnStylesheet() {
   const lines = (format) => THEME_TOKENS.map(format).join('\n');
   return `@import "tailwindcss";
@@ -92,9 +87,6 @@ ${lines(([name]) => `  --color-${name}: var(--${name});`)}
 `;
 }
 
-/**
- * @param {{ framework: 'next' | 'vite', isTs: boolean }} options
- */
 export function renderComponentsJson({ framework, isTs }) {
   return `${JSON.stringify(
     {
@@ -123,20 +115,10 @@ export function renderComponentsJson({ framework, isTs }) {
   )}\n`;
 }
 
-/**
- * @param {'next' | 'vite'} framework
- */
 function shadcnStylesheetPath(framework) {
   return framework === 'next' ? 'src/app/globals.css' : 'src/index.css';
 }
 
-/**
- * Prepare a React client so `npx shadcn@latest add <component>` works.
- * Sources are TypeScript; JavaScript projects are converted afterwards.
- *
- * @param {string} clientDir
- * @param {{ framework: 'next' | 'vite', isTs: boolean }} options
- */
 export async function setupShadcn(clientDir, options) {
   await writeFile(path.join(clientDir, 'components.json'), renderComponentsJson(options));
   await writeFile(path.join(clientDir, 'src', 'lib', 'utils.ts'), CN_HELPER);
@@ -150,15 +132,6 @@ export async function setupShadcn(clientDir, options) {
   }
 }
 
-/**
- * `src/components/ui` holds upstream shadcn/ui code that its CLI re-downloads.
- * Two upstream habits cannot be fixed there, so they are scoped out for that
- * folder only: components exported together with their variants, and (in the
- * JavaScript output) a namespace React import that only served the types.
- *
- * @param {string} clientDir
- * @param {boolean} isTs
- */
 async function scopeVendoredUiRules(clientDir, isTs) {
   const configPath = path.join(clientDir, 'eslint.config.js');
   if (!(await pathExists(configPath))) {
@@ -174,7 +147,6 @@ async function scopeVendoredUiRules(clientDir, isTs) {
     ? ''
     : "\n      'no-unused-vars': ['error', { varsIgnorePattern: '^React$' }],";
   const entry = `  {
-    // Vendored shadcn/ui code: variants are exported next to the component.
     files: ['src/components/ui/**'],
     rules: {
       'react-refresh/only-export-components': 'off',${unusedReact}

@@ -4,14 +4,6 @@ import { isRazorPages, isServicesArchitecture } from './architecture.js';
 import { renderFileResponseHeaders } from './file-storage.generator.js';
 import { planWebServiceRegistration } from './web-forms.js';
 
-/**
- * File support for server-rendered projects: forms post files directly, so there is no
- * upload endpoint, only the uploader used by form handlers and a download route.
- *
- * @param {string} ns
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, isEndpoint?: boolean }[]}
- */
 export function planWebFileFiles(ns, config) {
   const options = {
     servicesMode: isServicesArchitecture(config.architecture),
@@ -46,9 +38,6 @@ export function planWebFileFiles(ns, config) {
   return files;
 }
 
-/**
- * @param {object} config
- */
 export function planWebFileRegistryUpdates(config) {
   return [
     planWebServiceRegistration(
@@ -59,10 +48,6 @@ export function planWebFileRegistryUpdates(config) {
   ];
 }
 
-/**
- * @param {string} ns
- * @param {{ servicesMode: boolean }} options
- */
 function renderFormFileUploader(ns, { servicesMode }) {
   const usings = servicesMode
     ? [`using ${ns}.Application.Modules.Files.Interfaces;`]
@@ -86,7 +71,6 @@ using ${ns}.Application.Common.Results;
 
 namespace ${ns}.Web.Files;
 
-/// <summary>Stores files posted by HTML forms after checking the limits of the target field.</summary>
 public sealed class FormFileUploader
 {
     private readonly ${type} _${name};
@@ -96,7 +80,6 @@ public sealed class FormFileUploader
         _${name} = ${name};
     }
 
-    /// <param name="field">Key in FileFieldRules, e.g. "Product.Cover".</param>
     public async Task<Result<Guid>> UploadAsync(
         string field,
         IFormFile file,
@@ -118,10 +101,6 @@ public sealed class FormFileUploader
 `;
 }
 
-/**
- * @param {string} ns
- * @param {{ servicesMode: boolean, authEnabled: boolean, isRazor: boolean }} options
- */
 function renderDownload(ns, { servicesMode, authEnabled, isRazor }) {
   const usings = [
     'using Microsoft.AspNetCore.Mvc;',
@@ -138,7 +117,6 @@ function renderDownload(ns, { servicesMode, authEnabled, isRazor }) {
     ? '_files.DownloadAsync(id, cancellationToken)'
     : '_sender.Send(new DownloadFileQuery(id), cancellationToken)';
 
-  // PageModel.File, unlike Controller.File, has no range processing overload.
   const range = isRazor ? '' : ', enableRangeProcessing: true';
 
   return `${usings.join('\n')}

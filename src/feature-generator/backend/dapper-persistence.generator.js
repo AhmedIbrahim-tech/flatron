@@ -23,10 +23,6 @@ import {
   upsertInfrastructureRegistration as upsertInfraRegistrations,
 } from './clean-architecture.js';
 
-/**
- * Plan the Dapper repository, and the SQL schema script when no EF Core migrations exist.
- * @param {object} config
- */
 export function planDapperPersistenceFiles(config) {
   const interfaceName = dapperReadRepositoryName(config);
   const className = dapperReadRepositoryClassName(config);
@@ -56,9 +52,6 @@ export function planDapperPersistenceFiles(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
 export function planDapperRepositoryRegistry(config) {
   const ns = config.projectName;
   const interfaceName = dapperReadRepositoryName(config);
@@ -76,30 +69,14 @@ export function planDapperRepositoryRegistry(config) {
   };
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string} usingA
- * @param {string} usingB
- * @param {string} registration
- */
 export function upsertInfrastructureRegistration(existing, ns, usingA, usingB, registration) {
   return upsertInfraRegistrations(existing, ns, [usingA, usingB], registration);
 }
 
-/**
- * Resolve query/DTO namespaces referenced by Dapper repository interfaces and
- * implementations so they always match the canonical CQRS (`Features.{Singular}`)
- * or Application Services (`Modules.{Plural}`) namespace model.
- *
- * @param {object} config
- * @returns {string[]}
- */
 export function dapperQueryUsings(config) {
   const ns = config.projectName;
   const ops = config.operations;
   const isServices = isServicesArchitecture(config.architecture);
-  /** @type {string[]} */
   const usings = [];
 
   if (ops.list) {
@@ -120,9 +97,6 @@ export function dapperQueryUsings(config) {
   return usings;
 }
 
-/**
- * @param {object} config
- */
 function renderRepositoryInterface(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -156,7 +130,6 @@ function renderRepositoryInterface(config) {
   }
   if (!queriesOnly && (ops.create || ops.update) && hasReferences(config)) {
     methods.push(`
-    /// <summary>Returns an error when a referenced entity is missing or a file breaks its field limits.</summary>
     Task<Error?> ValidateReferencesAsync(${singularName} entity, CancellationToken cancellationToken);
 `);
   }
@@ -164,8 +137,7 @@ function renderRepositoryInterface(config) {
     methods.push(`    Task InsertAsync(${singularName} entity, CancellationToken cancellationToken);`);
   }
   if (!queriesOnly && ops.update) {
-    methods.push(`    /// <summary>Returns false when the row was changed or deleted since it was read.</summary>
-    Task<bool> UpdateAsync(${singularName} entity, byte[] expectedRowVersion, CancellationToken cancellationToken);`);
+    methods.push(`    Task<bool> UpdateAsync(${singularName} entity, byte[] expectedRowVersion, CancellationToken cancellationToken);`);
   }
   if (!queriesOnly && ops.delete) {
     methods.push(`    Task<bool> SoftDeleteAsync(Guid id, CancellationToken cancellationToken);`);
@@ -193,10 +165,6 @@ ${methods.join('\n')}
 `;
 }
 
-/**
- * Create, update, and restore re-read the row to return hydrated relations.
- * @param {object} config
- */
 function needsGetById(config) {
   const ops = config.operations;
   return Boolean(
@@ -204,9 +172,6 @@ function needsGetById(config) {
   );
 }
 
-/**
- * @param {object} config
- */
 function renderRepositoryImplementation(config) {
   const ns = config.projectName;
   const ops = config.operations;
@@ -290,18 +255,11 @@ ${methods.join('\n\n')}${linkRow}
 `;
 }
 
-/**
- * SQL fragments that differ between providers. Quoted identifiers are escaped for use
- * inside a C# string literal.
- *
- * @param {string} database
- */
 function sqlDialect(database) {
   const isPostgres = database === 'postgresql';
   const isSqlServer = database === 'sqlserver';
   return {
     database,
-    /** @param {string} name */
     id: (name) => (isSqlServer ? `[${name}]` : `\\"${name}\\"`),
     false: isPostgres ? 'FALSE' : '0',
     true: isPostgres ? 'TRUE' : '1',
@@ -310,18 +268,10 @@ function sqlDialect(database) {
       ? 'OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY'
       : 'LIMIT @PageSize OFFSET @Offset',
     top: isSqlServer ? 'OFFSET 0 ROWS FETCH NEXT @Take ROWS ONLY' : 'LIMIT @Take',
-    /**
-     * Npgsql binds an array parameter; the other providers rely on Dapper list expansion.
-     * @param {string} parameter
-     */
     in: (parameter) => (isPostgres ? `= ANY(${parameter})` : `IN ${parameter}`),
   };
 }
 
-/**
- * Columns written on both insert and update.
- * @param {ReturnType<typeof groupFields>} groups
- */
 function fieldColumns(groups) {
   return [
     ...groups.scalar.map((field) => field.name),
@@ -331,10 +281,6 @@ function fieldColumns(groups) {
   ];
 }
 
-/**
- * To-many relationships and multiple media, with where their links are stored.
- * @param {{ config: object, groups: ReturnType<typeof groupFields> }} model
- */
 function collectionFields({ config, groups }) {
   return [
     ...groups.toMany.map((field) => ({ field, type: field.target, display: field.display })),
@@ -346,7 +292,6 @@ function collectionFields({ config, groups }) {
   }));
 }
 
-/** Aliases of the joined to-one tables: r0, r1, ... */
 const joinAlias = (index) => `r${index}`;
 
 function selectColumns({ groups, sql }) {
@@ -385,7 +330,6 @@ function searchFilter(property, condition) {
 function linkFilter({ config, groups, sql }, field) {
   const { kind, table, ownerColumn, itemColumn } = collectionStorage(config, field);
   const property = toManyFilterName(groups, field);
-  // The foreign key form (hybrid one-to-many) keeps the owner id on the item itself.
   const owner = `l.${sql.id(ownerColumn)} = t.${sql.id('Id')}`;
   const item = `l.${sql.id(kind === 'join' ? itemColumn : 'Id')} = @${property}`;
   return searchFilter(
@@ -419,7 +363,6 @@ function renderSearchMethod(model) {
         }`);
   }
 
-  // SQLite stores these types as text: "10" would sort before "9", and offsets would be ignored.
   const sortExpression = (field) => {
     if (sql.database === 'sqlite' && field.type === 'decimal') {
       return `CAST(${column(field.name)} AS REAL)`;
@@ -450,7 +393,6 @@ ${sortCases}
             "updatedatutc" => "${column('UpdatedAtUtc')}",
             _ => null,
         };
-        // Without a sort column, list the newest rows first.
         var direction = sortColumn is null
             || string.Equals(query.SortDirection, "desc", StringComparison.OrdinalIgnoreCase)
             ? "DESC"
@@ -515,9 +457,6 @@ function renderGetByIdMethod({ config, sql }) {
     }`;
 }
 
-/**
- * Read rows with their to-one navigations, then attach the linked items.
- */
 function renderQueryHelper({ config, groups }) {
   const { singularName } = config.feature;
   const hasCollections = groups.toMany.length + groups.mediaMultiple.length > 0;
@@ -608,7 +547,6 @@ ${blocks.join('\n\n')}
 
 function renderValidateReferences({ config, groups, sql }) {
   const { singularName } = config.feature;
-  /** @type {string[]} */
   const blocks = [];
 
   const count = (table, ids) => `await connection.ExecuteScalarAsync<int>(new CommandDefinition(
@@ -689,9 +627,6 @@ ${blocks.join('\n\n')}
     }`;
 }
 
-/**
- * Wrap a write in a transaction when it also touches link tables.
- */
 function renderInsertMethod({ config, groups, sql, table }, collections) {
   const { singularName } = config.feature;
   const columns = ['Id', 'CreatedAtUtc', 'IsDeleted', 'RowVersion', ...fieldColumns(groups)];
@@ -760,10 +695,6 @@ ${hasCollections ? `        if (affected == 0)
     }`;
 }
 
-/**
- * Replace the links of one owner. Links to soft-deleted items are kept so that
- * restoring the item also restores the link.
- */
 function renderSaveCollections({ config, sql }, collections) {
   const { singularName } = config.feature;
   const blocks = collections.map(({ name, storage }) => {
@@ -773,7 +704,6 @@ function renderSaveCollections({ config, sql }, collections) {
     const rows = `${name[0].toLowerCase()}${name.slice(1)}Links`;
     const release = storage.uniqueItem
       ? `
-            // An item belongs to one owner at a time, so take it over from a previous owner.
             await connection.ExecuteAsync(new CommandDefinition(
                 "DELETE FROM ${table} WHERE ${item} = @ItemId",
                 ${rows},

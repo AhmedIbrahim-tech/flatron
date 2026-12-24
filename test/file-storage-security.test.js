@@ -62,7 +62,6 @@ test('EF Core media features use _dbContext.StoredFiles everywhere and never _db
 
     const combined = files.map((f) => f.contents).join('\n');
     assert.match(combined, /_dbContext\.StoredFiles\.Add\(entity\)/);
-    // The file is loaded, not only counted, so the limits of the field can be checked.
     assert.match(combined, /coverImageReference = await _dbContext\.StoredFiles[\s\S]*?FirstOrDefaultAsync/);
     assert.match(combined, /FileFieldRules\.Validate\("Product\.CoverImage", coverImageReference\)/);
     assert.match(combined, /FileFieldRules\.Validate\("Product\.Gallery", file\)/);
@@ -107,7 +106,6 @@ test('Minimal API emits FilesEndpoints.cs and wires MapFilesEndpoints without Fi
   const patched = progUpdate.update('var app = builder.Build();\napp.Run();\n');
   assert.match(patched, /using AcmeApp\.API\.Endpoints\.Files;/);
   assert.match(patched, /app\.MapFilesEndpoints\(\);/);
-  // Idempotent
   const patchedTwice = progUpdate.update(patched);
   assert.equal((patchedTwice.match(/MapFilesEndpoints/g) ?? []).length, 1);
 });
@@ -148,7 +146,6 @@ test('LocalFileStorageService includes canonical path-traversal guards, safe fil
   assert.match(storage.contents, /FileMode\.CreateNew/);
   assert.match(storage.contents, /totalBytes > FileUploadPolicy\.MaxUploadBytes/);
 
-  // Both OpenReadAsync and DeleteAsync must call ResolveSafePath
   assert.equal((storage.contents.match(/ResolveSafePath\(storagePath\)/g) ?? []).length, 2);
 });
 

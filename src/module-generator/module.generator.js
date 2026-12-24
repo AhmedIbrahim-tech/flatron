@@ -73,9 +73,6 @@ export async function listModulesCli() {
   process.stdout.write('\n');
 }
 
-/**
- * @param {string} cwd
- */
 export async function printModuleStatus(cwd) {
   const projectRoot = await findProjectRoot(cwd);
   if (!projectRoot) {
@@ -97,9 +94,6 @@ export async function printModuleStatus(cwd) {
   process.stdout.write('\n');
 }
 
-/**
- * @param {object} options
- */
 export async function generateModule(options) {
   const projectRoot =
     options.projectRoot ?? (await findProjectRoot(process.cwd()));
@@ -117,7 +111,6 @@ export async function generateModule(options) {
   const frontendStrategy = resolveFrontendStrategy(manifest);
   const projectName = inferProjectName(projectRoot, manifest);
 
-  // Validate module compatibility before installing
   const compat = validateModuleCompatibility(moduleId, manifest);
   if (!compat.compatible) {
     throw new Error(compat.reason);
@@ -129,7 +122,6 @@ export async function generateModule(options) {
     return { skipped: true, reason: 'already-enabled', moduleId };
   }
 
-  // Dependencies are installed too, so they must be compatible before anything is written.
   const missing = getMissingDependencies(manifest, moduleId);
   if (missing.length > 0) {
     const depNames = missing.map((id) => MODULES[id].name).join(', ');
@@ -153,7 +145,6 @@ export async function generateModule(options) {
     (id) => !isModuleEnabled(manifest, id) || (id === moduleId && options.force),
   );
 
-  /** @type {object[]} */
   const plans = [];
   for (const id of installOrder) {
     const plan = await planModule(id, {
@@ -213,15 +204,10 @@ export async function generateModule(options) {
   return { moduleId, plans, manifest };
 }
 
-/**
- * @param {object} context
- */
 async function applyModulePlans(context) {
   const { projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options } = context;
 
-  /** @type {{ method: string, namespace: string }[]} */
   const allRegistrations = [];
-  /** @type {string[]} */
   const allNotes = [];
 
   for (const plan of plans) {
@@ -245,7 +231,6 @@ async function applyModulePlans(context) {
   if (manifest?.backend?.enabled !== false && manifest?.mode !== 'frontend-only' && allRegistrations.length > 0) {
     await syncInfrastructureRegistrations(projectRoot, projectName, allRegistrations, manifest);
   }
-  // Each module records its own version. This one belongs to the CLI that created the project.
   manifest.generatorVersion = manifest.generatorVersion ?? MODULE_GENERATOR_VERSION;
   await writeManifest(projectRoot, manifest);
 
@@ -268,10 +253,6 @@ async function applyModulePlans(context) {
   }
 }
 
-/**
- * Install multiple modules (used by project creation).
- * @param {object} options
- */
 export async function installEnabledModules(options) {
   const { projectRoot, moduleIds, yes = true } = options;
   for (const id of moduleIds) {
@@ -288,10 +269,6 @@ export async function installEnabledModules(options) {
   }
 }
 
-/**
- * @param {import('./module.registry.js').ModuleId} moduleId
- * @param {object} config
- */
 async function planModule(moduleId, config) {
   if (config.manifest) {
     setModuleManifestContext(config.manifest);
@@ -318,9 +295,6 @@ async function planModule(moduleId, config) {
   }
 }
 
-/**
- * @param {object} config
- */
 function planAuthCombined(config) {
   const orm = config.manifest?.backend?.orm ?? 'efcore';
   const effectiveAuthMode = resolveEffectiveAuthMode(config.manifest);
@@ -335,7 +309,6 @@ function planAuthCombined(config) {
     );
   }
 
-  // The Permissions module owns the database-backed handler once it is installed.
   const backendFiles = planAuthBackend(config).filter(
     (file) =>
       !isModuleEnabled(config.manifest, 'permissions') ||
@@ -364,11 +337,6 @@ function planAuthCombined(config) {
   });
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} plan
- * @param {boolean} force
- */
 async function writePlanFiles(projectRoot, plan, force) {
   for (const file of plan.files ?? []) {
     const absolute = path.join(projectRoot, file.relativePath);
@@ -382,10 +350,6 @@ async function writePlanFiles(projectRoot, plan, force) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} plan
- */
 async function applyRegistryUpdates(projectRoot, plan) {
   for (const update of plan.registryUpdates ?? []) {
     const absolute = path.join(projectRoot, update.relativePath);
@@ -400,12 +364,6 @@ async function applyRegistryUpdates(projectRoot, plan) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy, manifest) {
   await patchIdentityDbContext(projectRoot, projectName, manifest);
   await patchPresentationAuthDi(projectRoot, projectName, manifest);
@@ -426,13 +384,6 @@ async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy
   await ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest);
 }
 
-/**
- * The starter hub lets a caller broadcast to every connection, so it must not stay
- * anonymous once the project has authentication.
- *
- * @param {string} projectRoot
- * @param {object} [manifest]
- */
 async function protectAppHub(projectRoot, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const hubPath = path.join(backendDir, presentationProject(manifest), 'Hubs', 'AppHub.cs');
@@ -449,15 +400,6 @@ async function protectAppHub(projectRoot, manifest) {
   }
 }
 
-/**
- * Idempotently ensure presentation-layer auth/authorization services are registered
- * in ApiServiceExtensions.cs or WebServiceExtensions.cs (needed when installing the
- * Auth module onto a project originally scaffolded with `--auth none`).
- *
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {object} [manifest]
- */
 async function patchPresentationAuthDi(projectRoot, projectName, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -523,11 +465,6 @@ async function patchPresentationAuthDi(projectRoot, projectName, manifest) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {object} [manifest]
- */
 async function patchIdentityDbContext(projectRoot, projectName, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const dbContextPath = path.join(
@@ -564,10 +501,6 @@ async function patchIdentityDbContext(projectRoot, projectName, manifest) {
   logger.success('ApplicationDbContext upgraded to IdentityDbContext');
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} [manifest]
- */
 async function patchProgramCs(projectRoot, projectName, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -604,11 +537,6 @@ async function patchProgramCs(projectRoot, projectName, manifest) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -657,36 +585,17 @@ async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
   }
 }
 
-/**
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- */
 function defaultOrigin(frontendStrategy) {
   if (frontendStrategy?.library === 'angular') return 'http://localhost:4200';
   if (frontendStrategy?.framework === 'vite') return 'http://localhost:5173';
   return 'http://localhost:3000';
 }
 
-/**
- * Determine whether a `.csproj` XML string already declares a `<PackageReference>`
- * for the given package name.
- *
- * @param {string} xml
- * @param {string} packageName
- * @returns {boolean}
- */
 export function csprojHasPackageReference(xml, packageName) {
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`<PackageReference\\s+[^>]*Include="${escaped}"`, 'i').test(xml);
 }
 
-/**
- * Resolve the NuGet packages required by the Auth module for each backend `.csproj`
- * based on the effective authentication mode and presentation layer.
- *
- * @param {string} backendDir
- * @param {object} [manifest]
- * @returns {{ project: string, packages: string[] }[]}
- */
 export function getRequiredAuthPackages(backendDir, manifest) {
   const presentation = manifest?.backend?.presentation ?? 'controllers';
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
@@ -720,10 +629,6 @@ export function getRequiredAuthPackages(backendDir, manifest) {
   ];
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} [manifest]
- */
 async function ensureAuthPackages(projectRoot, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const packages = getRequiredAuthPackages(backendDir, manifest);
@@ -746,21 +651,12 @@ async function ensureAuthPackages(projectRoot, manifest) {
   await ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest);
 }
 
-/**
- * Idempotently add `<FrameworkReference Include="Microsoft.AspNetCore.App" />`
- * to Infrastructure.csproj for modules that reference ASP.NET Core types in
- * Infrastructure (e.g., Auth Identity/HttpContext, Localization CurrentLanguageContext).
- *
- * @param {string} projectRoot
- * @param {object} [manifest]
- */
 async function ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
   if (await pathExists(infraCsproj)) {
     let contents = await fs.readFile(infraCsproj, 'utf8');
     if (!/<FrameworkReference\s+[^>]*Include="Microsoft\.AspNetCore\.App"/i.test(contents)) {
-      // The shared framework already contains these, so explicit references raise NU1510.
       contents = contents.replace(
         /^[ \t]*<PackageReference\s+[^>]*Include="Microsoft\.Extensions\.(?:Configuration|DependencyInjection|Logging)\.Abstractions"[^>]*\/>\r?\n/gm,
         '',
@@ -774,11 +670,6 @@ async function ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -808,13 +699,6 @@ async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifes
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} plan
- * @param {string} packageManager
- * @param {{ library?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function installPlanPackages(projectRoot, plan, packageManager, frontendStrategy, manifest) {
   const clientDir = getFrontendDirectory(projectRoot, manifest);
   if (!clientDir || !(await pathExists(clientDir))) return;
@@ -834,12 +718,6 @@ async function installPlanPackages(projectRoot, plan, packageManager, frontendSt
   });
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {{ method: string, namespace: string }[]} registrations
- * @param {object} [manifest]
- */
 async function syncInfrastructureRegistrations(projectRoot, projectName, registrations, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const target = path.join(
@@ -854,7 +732,6 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
     path.join(backendDir, 'Infrastructure', 'DependencyInjection.Modules.g.cs'),
   ];
 
-  /** @type {{ method: string, namespace: string }[]} */
   const unique = [];
   const seen = new Set();
 
@@ -919,10 +796,6 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
   await writeFile(target, contents);
 }
 
-/**
- * @param {object} manifest
- * @param {string} moduleId
- */
 function markModuleEnabled(manifest, moduleId) {
   manifest.modules = manifest.modules ?? {};
   const key = moduleManifestKey(moduleId);
@@ -939,12 +812,6 @@ function markModuleEnabled(manifest, moduleId) {
   }
 }
 
-/**
- * @param {string} moduleId
- * @param {object[]} plans
- * @param {object} manifest
- * @param {string[]} [conflicts]
- */
 function printDryRun(moduleId, plans, manifest, conflicts = []) {
   process.stdout.write(`\nDry run for module: ${moduleId}\n`);
   process.stdout.write(`Generator version: ${MODULE_GENERATOR_VERSION}\n\n`);
@@ -1002,20 +869,12 @@ function printDryRun(moduleId, plans, manifest, conflicts = []) {
   process.stdout.write('(No filesystem changes were made.)\n');
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} manifest
- */
 function inferProjectName(projectRoot, manifest) {
   if (manifest.projectName) return manifest.projectName;
   const folder = path.basename(projectRoot);
   return folder.replace(/(^|[-_])(\w)/g, (_, __, c) => c.toUpperCase());
 }
 
-/**
- * @param {Record<string, unknown>} target
- * @param {Record<string, unknown>} source
- */
 function deepMerge(target, source) {
   const result = { ...target };
   for (const [key, value] of Object.entries(source)) {
@@ -1028,8 +887,8 @@ function deepMerge(target, source) {
       !Array.isArray(target[key])
     ) {
       result[key] = deepMerge(
-        /** @type {Record<string, unknown>} */ (target[key]),
-        /** @type {Record<string, unknown>} */ (value),
+        target[key],
+        value,
       );
     } else {
       result[key] = value;
@@ -1038,9 +897,6 @@ function deepMerge(target, source) {
   return result;
 }
 
-/**
- * @param {string} value
- */
 function pascal(value) {
   return String(value)
     .split(/[-_]/)

@@ -7,13 +7,9 @@ import {
   MODULES,
 } from './module.registry.js';
 
-/**
- * @param {string[]} argv
- */
 export function parseModuleArguments(argv) {
   const args = argv.slice(2);
 
-  /** @type {Record<string, unknown>} */
   const options = {
     moduleName: undefined,
     dryRun: false,

@@ -34,7 +34,6 @@ import { planUsersModule } from '../src/module-generator/users/users.generator.j
 import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { copyTemplate, templatesRoot } from '../src/utils/filesystem.js';
 
-/** Every field kind in its required and optional form. */
 const KITCHEN_FIELDS = [
   { name: 'Title', type: 'string', required: true, minLength: 2, maxLength: 80 },
   { name: 'Note', type: 'string', required: false },
@@ -65,7 +64,6 @@ const KITCHEN_FIELDS = [
 
 const PLAIN_FIELDS = [{ name: 'Name', type: 'string', required: false }];
 
-/** Features covering the supported operation subsets. */
 const FEATURES = [
   { singularName: 'Kitchen', fields: KITCHEN_FIELDS },
   { singularName: 'Lean', fields: PLAIN_FIELDS, operations: { search: false, pagination: false } },
@@ -134,10 +132,6 @@ function buildManifest(app) {
   };
 }
 
-/**
- * Assemble the source tree the CLI would write, without installing packages.
- * The scaffolded registries (routes, navigation, reducers) are merged for real.
- */
 async function assembleReactApp(app) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flatron-fe-'));
   const clientDir = path.join(root, 'Frontend');
@@ -184,7 +178,6 @@ async function assembleReactApp(app) {
     frontendStrategy: { library: 'react', framework: app.framework },
     frontend,
   };
-  /** The module orchestrator adapts module output centrally. */
   const applyModule = (plan) => apply(applyFrontendLanguage(plan, manifest));
   applyModule(planAuthReactModule(moduleConfig));
   for (const plan of [
@@ -297,7 +290,6 @@ function collectProblems(src, { language, state, realtime }) {
       report('TypeScript file in a JavaScript project');
     }
     try {
-      // Without the typescript transform any leftover annotation is an error.
       transform(source, {
         transforms: isJavaScript ? ['jsx'] : ['typescript', 'jsx'],
         jsxRuntime: 'preserve',
@@ -415,7 +407,6 @@ test('components.json matches the selected framework and language', () => {
   assert.equal(next.tailwind.css, 'src/app/globals.css');
 });
 
-/** Property names and types of the first type, interface, or record matching `pattern`. */
 function members(source, pattern, line) {
   const start = source.search(pattern);
   assert.notEqual(start, -1, `${pattern} not found`);
@@ -462,14 +453,12 @@ test('generated client types and routes match the generated API contract', async
       );
       assert.deepEqual(Object.keys(request).sort(), Object.keys(command).sort(), library);
 
-      // A value the API may omit has to be nullable for the client, and vice versa.
       for (const [name, type] of Object.entries(command)) {
         if (type !== 'string') {
           assert.equal(request[name].includes('null'), type.endsWith('?'), `${library} ${name}: ${request[name]} / ${type}`);
         }
       }
 
-      // Enums travel as numbers.
       assert.match(types, /\{ value: 1, label: "Low" \}/);
 
       const sources = frontend.map((file) => file.contents).join('\n');
@@ -511,7 +500,6 @@ test('Angular form controls match the shape of their field', async () => {
   assert.match(form, /starts: fromDateTimeInput\(value\.starts\)/);
   assert.match(form, /optKey: value\.optKey \|\| null/);
 
-  // Every label points at a control, and a group of checkboxes is named by its heading.
   const targets = [...form.matchAll(/<label for="([^"]+)"/g)].map((match) => match[1]);
   assert.ok(targets.length > 0);
   for (const target of targets) {
@@ -575,10 +563,8 @@ test('auth clients follow the session contract of the authentication mode', () =
         assert.doesNotThrow(() => transform(source, { transforms: ['typescript', 'jsx'] }));
       }
       const text = sources.join('\n');
-      // The cookie API has no refresh endpoint; the session is read from /Auth/Me.
       assert.equal(text.includes('/api/v1/Auth/Refresh'), authentication === 'identity-jwt');
       assert.equal(/accessToken: null;/.test(text), authentication === 'identity');
-      // Registration never signs in, so the client has to.
       assert.match(text, /login\(\{ email: input\.email, password: input\.password \}\)/);
     }
   }
@@ -640,7 +626,6 @@ test('feature labels are merged into the English and Arabic catalogs', () => {
   assert.equal(mergeAngularMessages(angular, 'tags', messages.en), angular);
 });
 
-/** Every class token written in the class attributes of a source. */
 function classTokens(source) {
   const lists = [];
   for (const [, quoted] of source.matchAll(/(?:className|(?<![\w-])class)="([^"]*)"/g)) {
@@ -706,7 +691,6 @@ test('signing out ends the server session, clears the client and opens the login
     const signOut = /const signOut = [\s\S]*?\n {2}\}, \[/.exec(source('useAuthController.ts'))[0];
     assert.match(signOut, /window\.location\.assign\(authAppRoutes\.login\)/, state);
     assert.match(signOut, state === 'redux' ? /dispatch\(logout\(\)\)/ : /authService\.logout\(\)/, state);
-    // A request that fails must not be reported as a successful sign-out.
     assert.match(signOut, /notify\.error\([\s\S]*?return;[\s\S]*?location\.assign/, state);
     assert.match(source('AccountMenu.tsx'), /onClick=\{\(\) => void handleSignOut\(\)\}/);
   }
@@ -716,7 +700,6 @@ test('signing out ends the server session, clears the client and opens the login
   setModuleManifestContext(manifest);
   const plan = planAuthAngularModule({ manifest, frontendStrategy: { library: 'angular' } });
   const effects = plan.files.find((file) => file.relativePath.endsWith('auth.effects.ts')).contents;
-  // The request needs the token, so nothing may clear it beforehand.
   const logout = /logout\$ = [\s\S]*?\n {2}\);/.exec(effects)[0];
   assert.match(logout, /authService\.logout\(\)[\s\S]*location\.assign\("\/login"\)[\s\S]*sessionExpired\(\)/);
   assert.doesNotMatch(logout, /tokenStore\.clear/);
@@ -734,7 +717,6 @@ test('signing out ends the server session, clears the client and opens the login
   assert.match(layout, /imports: \[AccountMenuComponent, /);
   assert.equal(update(layout), layout);
 
-  // Modules patch the same layout, in whichever order they are installed.
   const bell = planNotificationsModule({ manifest, frontendStrategy: { library: 'angular' } })
     .registryUpdates.find((entry) => entry.relativePath.endsWith('dashboard-layout.component.ts')).update;
   const original = fs.readFileSync(

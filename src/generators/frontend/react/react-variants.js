@@ -1,18 +1,7 @@
-/**
- * TypeScript sources for the parts of the React overlay that depend on the
- * selected state, HTTP client, and forms profile. JavaScript projects receive
- * the same sources after the overlay has been converted.
- */
-
-/**
- * @param {'axios' | 'fetch'} httpClient
- */
 export function renderApiClient(httpClient) {
   return httpClient === 'fetch' ? FETCH_API_CLIENT : AXIOS_API_CLIENT;
 }
 
-// No default Content-Type: axios picks JSON for objects and multipart for
-// FormData. A fixed JSON header would serialize uploads as JSON.
 const AXIOS_API_CLIENT = `import axios from "axios";
 import { publicEnv } from "@/lib/config/env";
 
@@ -43,7 +32,6 @@ export type FetchClientOptions = {
   params?: object;
   headers?: HeadersInit;
   signal?: AbortSignal;
-  /** Successful bodies are read as JSON unless a blob is requested. */
   responseType?: "blob";
 };
 
@@ -52,7 +40,6 @@ export type FetchClientRequestConfig = Omit<FetchClientOptions, "headers"> & {
   method: string;
   data?: unknown;
   headers: Headers;
-  /** Set once a request has been replayed after a token refresh. */
   _authRetry?: boolean;
 };
 
@@ -225,9 +212,6 @@ apiClient.interceptors.request.use((config) => {
 });
 `;
 
-/**
- * @param {'axios' | 'fetch'} httpClient
- */
 export function renderGetErrorMessage(httpClient) {
   const isFetch = httpClient === 'fetch';
   return `${isFetch ? 'import { FetchClientError } from "@/lib/api/api-client";' : 'import axios from "axios";'}
@@ -264,9 +248,6 @@ export function getErrorMessage(error: unknown): string {
 `;
 }
 
-/**
- * @param {{ state: string }} profile
- */
 export function renderProviders(profile) {
   const useStore = profile.state === 'redux';
   return `"use client";
@@ -453,7 +434,6 @@ export function useCategoriesController() {
 }
 `;
 
-/** Category form used when the project has no form library. */
 export const PLAIN_CATEGORY_FORM = `"use client";
 
 import { useState } from "react";
@@ -584,18 +564,10 @@ export default function EditCategoryPage({ id }: { id: string }) {
 }
 `;
 
-/**
- * Bridge between the in-memory access token and code outside the HTTP client.
- * Written by the SignalR overlay and by the auth module.
- */
 export const ACCESS_TOKEN_MODULE = `type AccessTokenReader = () => string | null;
 
 let readAccessToken: AccessTokenReader = () => null;
 
-/**
- * The access token lives in memory only. The auth module registers a reader
- * here so non-HTTP clients (for example SignalR) can use the current token.
- */
 export function setAccessTokenReader(reader: AccessTokenReader) {
   readAccessToken = reader;
 }

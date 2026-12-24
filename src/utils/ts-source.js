@@ -1,7 +1,3 @@
-/**
- * @param {string} content
- * @param {string} importLine
- */
 export function ensureImport(content, importLine) {
   if (content.includes(importLine)) {
     return content;
@@ -27,11 +23,6 @@ export function ensureImport(content, importLine) {
   return lines.join('\n');
 }
 
-/**
- * @param {string} content
- * @param {string} objectName
- * @param {string} entryLine
- */
 export function ensureObjectEntry(content, objectName, entryLine) {
   const emptyPattern = new RegExp(`export const ${objectName} = \\{\\};`);
   if (emptyPattern.test(content)) {

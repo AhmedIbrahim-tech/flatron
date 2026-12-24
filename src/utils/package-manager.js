@@ -1,8 +1,5 @@
 import { runCommand } from './command.js';
 
-/**
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- */
 export function getCreateNextAppPackageManagerFlag(packageManager) {
   switch (packageManager) {
     case 'yarn':
@@ -14,9 +11,6 @@ export function getCreateNextAppPackageManagerFlag(packageManager) {
   }
 }
 
-/**
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- */
 function addInvocation(packageManager, packages, dev) {
   switch (packageManager) {
     case 'yarn':
@@ -28,10 +22,6 @@ function addInvocation(packageManager, packages, dev) {
   }
 }
 
-/**
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- * @param {{ cwd: string, step?: string }} options
- */
 export function install(packageManager, options) {
   const args = packageManager === 'yarn' ? [] : ['install'];
   runCommand(packageManager, args, {
@@ -40,11 +30,6 @@ export function install(packageManager, options) {
   });
 }
 
-/**
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- * @param {string[]} packages
- * @param {{ cwd: string, step?: string }} options
- */
 export function add(packageManager, packages, options) {
   if (packages.length === 0) {
     return;
@@ -57,11 +42,6 @@ export function add(packageManager, packages, options) {
   });
 }
 
-/**
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- * @param {string[]} packages
- * @param {{ cwd: string, step?: string }} options
- */
 export function addDev(packageManager, packages, options) {
   if (packages.length === 0) {
     return;
@@ -74,11 +54,6 @@ export function addDev(packageManager, packages, options) {
   });
 }
 
-/**
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- * @param {string} script
- * @param {{ cwd: string, step?: string, extraArgs?: string[] }} options
- */
 export function run(packageManager, script, options) {
   const extraArgs = options.extraArgs ?? [];
 
@@ -103,16 +78,6 @@ export function run(packageManager, script, options) {
   }
 }
 
-/**
- * Execute a local or downloaded binary without interpolating a shell string.
- * npm exec -- <tool> ...
- * yarn exec <tool> ...
- * pnpm exec <tool> ...
- *
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- * @param {string[]} toolAndArgs
- * @param {{ cwd: string, step?: string, env?: NodeJS.ProcessEnv }} options
- */
 export function exec(packageManager, toolAndArgs, options) {
   switch (packageManager) {
     case 'yarn':
@@ -138,10 +103,6 @@ export function exec(packageManager, toolAndArgs, options) {
   }
 }
 
-/**
- * User-agent hint so create-vite/create-next-app pick the selected manager.
- * @param {'npm' | 'yarn' | 'pnpm'} packageManager
- */
 export function packageManagerUserAgent(packageManager) {
   switch (packageManager) {
     case 'yarn':

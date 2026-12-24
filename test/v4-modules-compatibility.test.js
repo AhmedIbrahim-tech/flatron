@@ -73,7 +73,6 @@ function allContent(plan) {
 }
 
 test('validateModuleCompatibility rejects unsupported combinations clearly before writing files', () => {
-  // Backend-only rejects rich-text and dashboard
   const backendOnly = makeConfig({ mode: 'backend-only' }).manifest;
   assert.equal(validateModuleCompatibility('rich-text', backendOnly).compatible, false);
   assert.match(validateModuleCompatibility('rich-text', backendOnly).reason, /requires a frontend project/i);
@@ -83,7 +82,6 @@ test('validateModuleCompatibility rejects unsupported combinations clearly befor
   assert.equal(validateModuleCompatibility('audit', backendOnly).compatible, true);
   assert.equal(validateModuleCompatibility('localization', backendOnly).compatible, true);
 
-  // Frontend-only rejects backend modules, allows rich-text
   const frontendOnly = makeConfig({ mode: 'frontend-only' }).manifest;
   for (const id of ['permissions', 'users', 'notifications', 'audit', 'localization']) {
     const res = validateModuleCompatibility(id, frontendOnly);
@@ -92,7 +90,6 @@ test('validateModuleCompatibility rejects unsupported combinations clearly befor
   }
   assert.equal(validateModuleCompatibility('rich-text', frontendOnly).compatible, true);
 
-  // MVC and Razor Pages reject API-only modules (users, notifications, audit, localization), allow permissions
   for (const pres of ['mvc', 'razor-pages']) {
     const webManifest = makeConfig({ mode: 'backend-only', presentation: pres, authentication: 'identity' }).manifest;
     for (const id of ['users', 'notifications', 'audit', 'localization']) {
@@ -103,7 +100,6 @@ test('validateModuleCompatibility rejects unsupported combinations clearly befor
     assert.equal(validateModuleCompatibility('permissions', webManifest).compatible, true);
   }
 
-  // Angular with state === 'none' rejects NgRx-backed modules (auth, users, notifications, audit), allows permissions, localization, rich-text
   const angularNone = makeConfig({
     mode: 'fullstack',
     frontendLibrary: 'angular',
@@ -117,7 +113,6 @@ test('validateModuleCompatibility rejects unsupported combinations clearly befor
   assert.equal(validateModuleCompatibility('localization', angularNone).compatible, true);
   assert.equal(validateModuleCompatibility('rich-text', angularNone).compatible, true);
 
-  // Dapper-only rejects EF Core modules
   const dapperOnly = makeConfig({ mode: 'backend-only', orm: 'dapper', authentication: 'none' }).manifest;
   for (const id of ['permissions', 'users', 'notifications', 'audit', 'localization']) {
     const res = validateModuleCompatibility(id, dapperOnly);
@@ -155,7 +150,6 @@ test('users module supports Services + Minimal API and fixes DI & attribute name
   const paths = normalizedPaths(plan);
   const joined = allContent(plan);
 
-  // No Controllers, no MediatR, no frontend files
   assert.ok(!paths.some((p) => p.includes('API/Controllers')));
   assert.ok(paths.some((p) => p.endsWith('API/Endpoints/Users/UserEndpoints.cs')));
   assert.ok(paths.some((p) => p.endsWith('Application/Modules/Users/Services/UsersService.cs')));
@@ -163,12 +157,10 @@ test('users module supports Services + Minimal API and fixes DI & attribute name
   assert.doesNotMatch(joined, /ISender/);
   assert.ok(!paths.some((p) => p.includes('src/modules/users')));
 
-  // Fixed DI namespace
   const diFile = plan.files.find((f) => f.relativePath.includes('UsersServiceExtensions.cs'));
   assert.match(diFile.contents, /using AcmeApp\.Infrastructure\.Identity\.Services;/);
   assert.doesNotMatch(diFile.contents, /using AcmeApp\.Infrastructure\.Identity;/);
 
-  // Program.cs + ApplicationServiceExtensions.cs updates present and idempotent
   const progUpdate = plan.registryUpdates.find((u) => u.relativePath.replace(/\\/g, '/').endsWith('API/Program.cs'));
   assert.ok(progUpdate);
   const patchedOnce = progUpdate.update('app.Run();\n');
@@ -180,7 +172,6 @@ test('users module supports Services + Minimal API and fixes DI & attribute name
   );
   assert.ok(appDiUpdate);
 
-  // Controllers variant includes API.Attributes using
   const ctrlPlan = planUsersModule(
     makeConfig({ mode: 'backend-only', architecture: 'cqrs-mediatr', presentation: 'controllers' }),
   );

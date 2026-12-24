@@ -4,21 +4,9 @@ import { pluralizePascal } from '../utils/feature-naming.js';
 import { isMediaMultiple } from '../fields/field-types.js';
 import { isDapperOnly } from './architecture.js';
 
-/**
- * Database names shared by the EF Core configuration, the Dapper SQL, and the
- * Dapper-only schema scripts. All three must agree: hybrid projects read through
- * Dapper what EF Core migrations created.
- */
-
 export const FILES_TABLE = 'Files';
 export const FILE_LINK_COLUMN = 'StoredFileId';
 
-/**
- * Features already registered in the project, in creation order.
- *
- * @param {object} config
- * @returns {Record<string, { entity: string, plural: string, fields?: { name: string, kind: string, required?: boolean }[] }>}
- */
 export function projectFeatures(config) {
   if (config.projectFeatures) {
     return config.projectFeatures;
@@ -34,14 +22,6 @@ export function projectFeatures(config) {
   }
 }
 
-/**
- * Resolve the entity a relationship points at. The plural is taken from the project
- * manifest because the target may have been created with `--plural`.
- *
- * @param {object} config
- * @param {object} field
- * @returns {{ singular: string, plural: string, fields: { name: string, kind: string, required?: boolean }[] | null }}
- */
 export function resolveTarget(config, field) {
   const target = String(field.target);
   if (target === config.feature.singularName) {
@@ -58,17 +38,6 @@ export function resolveTarget(config, field) {
   };
 }
 
-/**
- * How a to-many relationship or multiple-media field is stored.
- *
- * - `join`: a link table owned by this feature (many-to-many, multiple media, and
- *   one-to-many in Dapper-only projects, where another feature's table is never altered).
- *   `uniqueItem` marks links whose item belongs to at most one owner.
- * - `foreignKey`: EF Core one-to-many, a foreign key column on the target table.
- *
- * @param {object} config
- * @param {object} field
- */
 export function collectionStorage(config, field) {
   const owner = config.feature.singularName;
   const ownerColumn = `${owner}Id`;
@@ -106,13 +75,6 @@ export function collectionStorage(config, field) {
   };
 }
 
-/**
- * Search filter property for a to-many relationship, e.g. `TagId`.
- * Falls back to the collection name when a to-one field already uses that name.
- *
- * @param {ReturnType<typeof import('../fields/field-types.js').groupFields>} groups
- * @param {object} field
- */
 export function toManyFilterName(groups, field) {
   const name = `${field.target}Id`;
   return groups.toOne.some((other) => other.foreignKeyName === name)
@@ -120,16 +82,6 @@ export function toManyFilterName(groups, field) {
     : name;
 }
 
-/**
- * EF Core delete behavior that SQL Server can actually apply.
- *
- * SQL Server refuses a table with more than one cascading path to the same parent
- * (error 1785), and `dotnet ef migrations add` does not detect it. Duplicated or
- * self-referencing cascades therefore run on the client for that provider.
- *
- * @param {object} config
- * @param {object} field
- */
 export function relationshipDeleteBehavior(config, field) {
   const behavior = field.deleteBehavior;
   if (config.database !== 'sqlserver' || !['Cascade', 'SetNull'].includes(behavior)) {
@@ -148,14 +100,9 @@ export function relationshipDeleteBehavior(config, field) {
   return isFirst && !isSelfReference ? behavior : `Client${behavior}`;
 }
 
-/**
- * @param {object} config
- * @param {object} field
- */
 export function mediaDeleteBehavior(config, field) {
   if (field.required && !field.nullable) {
     return 'Restrict';
   }
-  // Two SET NULL paths from one table to Files are also rejected by SQL Server.
   return config.database === 'sqlserver' ? 'ClientSetNull' : 'SetNull';
 }

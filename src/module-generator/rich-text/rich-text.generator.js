@@ -7,14 +7,9 @@ import {
   moduleRegistrationFile,
 } from '../modules-orchestrator-helpers.js';
 
-/**
- * @param {object} config
- */
 export function planRichTextModule(config) {
   const ns = config.projectName;
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ method: string, namespace: string }[]} */
   const registrations = [];
 
   if (hasBackend(config)) {

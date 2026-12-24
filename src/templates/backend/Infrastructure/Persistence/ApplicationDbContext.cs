@@ -22,10 +22,6 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
         base.OnModelCreating(modelBuilder);
     }
 
-    /// <summary>
-    /// SQL Server generates rowversion values itself. Every other provider stores a plain
-    /// concurrency token that this context stamps on each write.
-    /// </summary>
     private bool DatabaseGeneratesRowVersion =>
         Database.ProviderName == "Microsoft.EntityFrameworkCore.SqlServer";
 
@@ -111,10 +107,6 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
         }
     }
 
-    /// <summary>
-    /// SQLite cannot sort DateTimeOffset values, and PostgreSQL only accepts UTC values for
-    /// "timestamp with time zone". Both store the same instant in UTC instead.
-    /// </summary>
     private void ApplyDateConversions(ModelBuilder modelBuilder)
     {
         var isSqlite = Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite";

@@ -27,13 +27,9 @@ export const SYSTEM_FIELD_NAMES = new Set([
 
 const VALID_CSHARP = /^[A-Za-z_][A-Za-z0-9]*$/;
 const VALID_TS = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-// Control characters are matched on purpose: they are invalid in file names.
 // eslint-disable-next-line no-control-regex
 const UNSAFE_FS = /[<>:"|?*\\/\u0000-\u001f]/;
 
-/**
- * @param {string} name
- */
 export function validateFeatureName(name) {
   if (!name || typeof name !== 'string') {
     return { ok: false, error: 'Feature name is required.' };
@@ -65,9 +61,6 @@ export function validateFeatureName(name) {
   return { ok: true, name: pascal };
 }
 
-/**
- * @param {string} name
- */
 export function validateFieldName(name) {
   if (!name || typeof name !== 'string') {
     return { ok: false, error: 'Field name is required.' };

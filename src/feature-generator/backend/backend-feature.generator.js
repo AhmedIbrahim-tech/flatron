@@ -26,10 +26,6 @@ import {
 } from './clean-architecture.js';
 import { isAutoMapper } from '../feature-profile.js';
 
-/**
- * @param {object} config
- * @param {{ hasFileStorage?: boolean }} [context]
- */
 export function planBackendFeature(config, context = {}) {
   if (!config.generation.backend) {
     return [];
@@ -37,7 +33,6 @@ export function planBackendFeature(config, context = {}) {
 
   assertBackendFeatureSupported(config, context);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
 
   if (hasMediaField(config.fields) && !context.hasFileStorage) {
@@ -66,17 +61,11 @@ export function planBackendFeature(config, context = {}) {
   return files;
 }
 
-/**
- * Updates to shared files: DI, routes, DbContext, and upload rules.
- * @param {object} config
- * @param {{ hasFileStorage?: boolean }} [context]
- */
 export function planBackendRegistryUpdates(config, context = {}) {
   if (!config.generation.backend) {
     return [];
   }
 
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const updates = [];
 
   if (usesDapper(config.orm)) {
@@ -116,10 +105,6 @@ export function planBackendRegistryUpdates(config, context = {}) {
   return updates.map((entry) => ({ ...entry, update: preserveBom(entry.update) }));
 }
 
-/**
- * Conflict markers for an existing backend feature.
- * @param {object} config
- */
 export function backendConflictPaths(config) {
   const { singularName, pluralName } = config.feature;
   const presentation = config.presentation ?? 'controllers';

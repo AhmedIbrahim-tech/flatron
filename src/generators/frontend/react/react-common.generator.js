@@ -19,10 +19,6 @@ import {
   renderProviders,
 } from './react-variants.js';
 
-/**
- * @param {object} frontend
- * @returns {string[]}
- */
 export function resolveReactPackages(frontend = {}) {
   const packages = ['lucide-react', 'sonner', 'framer-motion'];
 
@@ -59,10 +55,6 @@ export function resolveReactPackages(frontend = {}) {
   return [...new Set(packages)];
 }
 
-/**
- * Resolves which overlay files to skip/write for the selected React profile.
- * @param {object} [frontend]
- */
 export function resolveReactOverlayProfile(frontend = {}) {
   const language = frontend.language === 'javascript' ? 'javascript' : 'typescript';
   const httpClient = frontend.httpClient === 'fetch' ? 'fetch' : 'axios';
@@ -73,7 +65,6 @@ export function resolveReactOverlayProfile(frontend = {}) {
   const ext = language === 'javascript' ? 'js' : 'ts';
   const jsxExt = language === 'javascript' ? 'jsx' : 'tsx';
 
-  /** @type {string[]} */
   const skipPaths = [];
 
   if (state === 'zustand' || state === 'none') {
@@ -114,19 +105,12 @@ export function resolveReactOverlayProfile(frontend = {}) {
   };
 }
 
-/**
- * Source text for the selected HTTP client. Used by overlay and regression tests.
- * @param {object} frontend
- */
 export function renderApiClientSource(frontend = {}) {
   const profile = resolveReactOverlayProfile(frontend);
   const source = renderApiClient(profile.httpClient);
   return profile.language === 'javascript' ? convertTypeScriptToJavaScript(source) : source;
 }
 
-/**
- * @param {{ clientDir: string, packageManager: 'npm' | 'yarn' | 'pnpm', replacements: Record<string, string>, frontend?: object }} options
- */
 export async function overlayReactCommon(options) {
   const frontend = options.frontend ?? {};
   const profile = resolveReactOverlayProfile(frontend);
@@ -139,8 +123,6 @@ export async function overlayReactCommon(options) {
 
   await removeSkipPaths(options.clientDir, profile.skipPaths);
 
-  // Variants are always written as TypeScript; finalizeReactLanguage converts
-  // the complete source tree once every overlay is in place.
   const writeSource = (contents, ...segments) =>
     writeFile(path.join(options.clientDir, 'src', ...segments), contents);
 
@@ -179,11 +161,6 @@ export async function overlayReactCommon(options) {
   }
 }
 
-/**
- * Convert remaining overlay TypeScript files after framework templates are copied.
- * @param {string} clientDir
- * @param {object} [frontend]
- */
 export async function finalizeReactLanguage(clientDir, frontend = {}) {
   const profile = resolveReactOverlayProfile(frontend);
   if (profile.language === 'javascript') {
@@ -191,11 +168,6 @@ export async function finalizeReactLanguage(clientDir, frontend = {}) {
   }
 }
 
-/**
- * Overwrite Next/Vite Providers after framework templates are copied.
- * @param {string} clientDir
- * @param {object} frontend
- */
 export async function writeReactProviders(clientDir, frontend = {}) {
   await writeFile(
     path.join(clientDir, 'src', 'app', 'providers.tsx'),
@@ -203,9 +175,6 @@ export async function writeReactProviders(clientDir, frontend = {}) {
   );
 }
 
-/**
- * @param {{ clientDir: string, packageManager: 'npm' | 'yarn' | 'pnpm', frontend?: object }} options
- */
 export function installReactCommonPackages(options) {
   const packages = resolveReactPackages(options.frontend);
   add(options.packageManager, packages, {
@@ -214,10 +183,6 @@ export function installReactCommonPackages(options) {
   });
 }
 
-/**
- * @param {string} clientDir
- * @param {string[]} skipPaths
- */
 async function removeSkipPaths(clientDir, skipPaths) {
   for (const relative of skipPaths) {
     const absolute = path.join(clientDir, relative);
@@ -250,7 +215,6 @@ async function convertDirectory(dirPath) {
     }
     if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue;
     if (entry.name.endsWith('.d.ts')) {
-      // Ambient declarations have no JavaScript counterpart.
       await fs.unlink(full);
       continue;
     }
