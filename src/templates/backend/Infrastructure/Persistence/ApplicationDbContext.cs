@@ -20,18 +20,39 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
         base.OnModelCreating(modelBuilder);
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    /// <summary>
+    /// SQL Server generates rowversion values itself. Every other provider stores a plain
+    /// concurrency token that this context stamps on each write.
+    /// </summary>
+    private bool DatabaseGeneratesRowVersion =>
+        Database.ProviderName == "Microsoft.EntityFrameworkCore.SqlServer";
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         ApplyAuditInfo();
-        return base.SaveChangesAsync(cancellationToken);
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(
+        bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken = default)
+    {
+        ApplyAuditInfo();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     private void ApplyAuditInfo()
     {
         var utcNow = DateTime.UtcNow;
+        var stampRowVersion = !DatabaseGeneratesRowVersion;
 
         foreach (var entry in ChangeTracker.Entries<BaseEntity>())
         {
+            if (stampRowVersion && entry.State is (EntityState.Added or EntityState.Modified))
+            {
+                entry.Entity.RowVersion = Guid.NewGuid().ToByteArray();
+            }
+
             switch (entry.State)
             {
                 case EntityState.Added:
@@ -64,7 +85,7 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
         }
     }
 
-    private static void ApplyRowVersionConvention(ModelBuilder modelBuilder)
+    private void ApplyRowVersionConvention(ModelBuilder modelBuilder)
     {
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
@@ -73,10 +94,18 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
                 continue;
             }
 
-            modelBuilder
+            var rowVersion = modelBuilder
                 .Entity(entityType.ClrType)
-                .Property(nameof(BaseEntity.RowVersion))
-                .IsRowVersion();
+                .Property(nameof(BaseEntity.RowVersion));
+
+            if (DatabaseGeneratesRowVersion)
+            {
+                rowVersion.IsRowVersion();
+            }
+            else
+            {
+                rowVersion.IsRequired().IsConcurrencyToken();
+            }
         }
     }
 }

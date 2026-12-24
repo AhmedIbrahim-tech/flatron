@@ -104,6 +104,13 @@ export async function generateBackend(options) {
       AssemblyName: `${options.pascalName}.${project.folder}`,
     });
 
+    if (isWebProject && project.folder === 'Web') {
+      await fixScopedStylesheetLink(
+        path.join(backendDir, 'Web', presentation === 'mvc' ? 'Views' : 'Pages', 'Shared', '_Layout.cshtml'),
+        `${options.pascalName}.Web`,
+      );
+    }
+
     await removeFilesMatching(path.join(backendDir, project.folder), (filePath) => {
       const base = path.basename(filePath);
       return base === 'WeatherForecast.cs' || base === 'WeatherForecastController.cs' || base === 'Class1.cs';
@@ -116,12 +123,26 @@ export async function generateBackend(options) {
   logger.success('Project references configured');
 
   addBackendPackages(backendDir, backendConfig, presentationFolder, targetFramework);
-  await configureToolingPrivateAssets(backendDir);
+  await configureToolingPrivateAssets(backendDir, presentationFolder);
   logger.success('Backend packages installed');
 
   await overlayBackendTemplates(options, backendConfig, backendDir);
 }
 
+/**
+ * The scoped CSS bundle is named after the assembly, but the .NET template links it by
+ * project name.
+ *
+ * @param {string} layoutPath
+ * @param {string} assemblyName
+ */
+async function fixScopedStylesheetLink(layoutPath, assemblyName) {
+  if (!(await pathExists(layoutPath))) {
+    return;
+  }
+  const layout = await fs.readFile(layoutPath, 'utf8');
+  await writeFile(layoutPath, layout.replace('~/Web.styles.css', `~/${assemblyName}.styles.css`));
+}
 
 /**
  * @param {string} cwd
@@ -245,6 +266,12 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
   // 3. Presentation Layer Packages
   const presentationPackages = [];
 
+  if (config.orm === 'efcore' || config.orm === 'efcore-dapper') {
+    // `dotnet ef` resolves its design-time services from the startup project, and the
+    // Infrastructure reference is PrivateAssets=all, so it never flows here transitively.
+    presentationPackages.push('Microsoft.EntityFrameworkCore.Design');
+  }
+
   if (presentationFolder === 'API') {
     presentationPackages.push('Swashbuckle.AspNetCore');
     if (isJwtAuthMode(config.authMode)) {
@@ -266,17 +293,27 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
 }
 
 /**
- * Configure PrivateAssets and IncludeAssets for EF Core design-time/tooling packages in Infrastructure.csproj.
+ * Configure PrivateAssets and IncludeAssets for EF Core design-time/tooling packages in the
+ * Infrastructure project and in the startup (API or Web) project.
  *
  * @param {string} backendDir
+ * @param {string} presentationFolder
  */
-async function configureToolingPrivateAssets(backendDir) {
-  const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
-  if (!(await pathExists(infraCsproj))) {
+async function configureToolingPrivateAssets(backendDir, presentationFolder) {
+  for (const project of ['Infrastructure', presentationFolder]) {
+    await markToolingPackagesPrivate(path.join(backendDir, project, `${project}.csproj`));
+  }
+}
+
+/**
+ * @param {string} csprojPath
+ */
+async function markToolingPackagesPrivate(csprojPath) {
+  if (!(await pathExists(csprojPath))) {
     return;
   }
 
-  let xml = await fs.readFile(infraCsproj, 'utf8');
+  let xml = await fs.readFile(csprojPath, 'utf8');
 
   // Match PackageReference for Microsoft.EntityFrameworkCore.Design
   xml = xml.replace(
@@ -290,7 +327,7 @@ async function configureToolingPrivateAssets(backendDir) {
     '<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="$1">\n      <PrivateAssets>all</PrivateAssets>\n      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>\n    </PackageReference>',
   );
 
-  await writeFile(infraCsproj, xml);
+  await writeFile(csprojPath, xml);
 }
 
 /**
@@ -464,6 +501,13 @@ async function overlayBackendTemplates(options, config, backendDir) {
   // If Dapper is selected, write IDbConnectionFactory
   if (config.orm === 'dapper' || config.orm === 'efcore-dapper') {
     await writeDapperConnectionFactory(backendDir, pascalName, config);
+  }
+
+  if (config.backgroundJobs === 'hangfire') {
+    await writeFile(
+      path.join(backendDir, presentationFolder, 'Filters', 'HangfireDashboardAuthorizationFilter.cs'),
+      renderHangfireDashboardFilter(pascalName, presentationFolder),
+    );
   }
 
   // If SignalR is selected and API project, write AppHub
@@ -758,14 +802,12 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `global using ${pascalName}.Domain.Common;`,
     `global using ${pascalName}.Domain.Exceptions;`,
     `global using ${pascalName}.Application.Common.Results;`,
+    // FluentValidation is always installed in the Application project.
+    'global using FluentValidation;',
   ];
 
   if (config.architecture === 'cqrs-mediatr') {
     applicationUsings.push('global using MediatR;');
-  }
-
-  if (config.validation === 'fluentvalidation') {
-    applicationUsings.push('global using FluentValidation;');
   }
 
   if (config.mapping === 'automapper') {
@@ -907,8 +949,8 @@ builder.Host.UseSerilog((context, services, configuration) =>
 
   let hangfireEndpoint = '';
   if (config.backgroundJobs === 'hangfire') {
-    usings.push('using Hangfire;');
-    hangfireEndpoint = 'app.UseHangfireDashboard("/hangfire");\n';
+    usings.push('using Hangfire;', `using ${pascalName}.API.Filters;`);
+    hangfireEndpoint = renderHangfireDashboardEndpoint();
   }
 
   const distinctUsings = [...new Set(usings)].join('\n');
@@ -981,8 +1023,8 @@ builder.Host.UseSerilog((context, services, configuration) =>
 
   let hangfireEndpoint = '';
   if (config.backgroundJobs === 'hangfire') {
-    usings.push('using Hangfire;');
-    hangfireEndpoint = 'app.UseHangfireDashboard("/hangfire");\n';
+    usings.push('using Hangfire;', `using ${pascalName}.Web.Filters;`);
+    hangfireEndpoint = renderHangfireDashboardEndpoint();
   }
 
   const isRazor = config.presentation === 'razor-pages';
@@ -1027,6 +1069,79 @@ ${routingEndpoint}app.Run();
 }
 
 /**
+ * The dashboard is mapped as an endpoint so it always runs after the authentication
+ * middleware, wherever the auth module inserts `UseAuthentication()`.
+ */
+export function renderHangfireDashboardEndpoint() {
+  return `app.MapHangfireDashboard("/hangfire", new DashboardOptions
+{
+    Authorization =
+    [
+        new HangfireDashboardAuthorizationFilter(
+            app.Configuration["Hangfire:DashboardRole"] ?? "Admin"),
+    ],
+});
+`;
+}
+
+/**
+ * @param {string} ns
+ * @param {string} presentationFolder
+ */
+export function renderHangfireDashboardFilter(ns, presentationFolder) {
+  return `using System.Net;
+using Hangfire.Dashboard;
+using Microsoft.AspNetCore.Authentication;
+
+namespace ${ns}.${presentationFolder}.Filters;
+
+/// <summary>
+/// Guards the Hangfire dashboard, which can trigger and delete jobs.
+/// When authentication is configured the caller must be signed in and hold the dashboard
+/// role ("Admin" unless "Hangfire:DashboardRole" overrides it). Without authentication
+/// the dashboard only answers loopback requests in Development and is closed elsewhere.
+/// </summary>
+public sealed class HangfireDashboardAuthorizationFilter : IDashboardAuthorizationFilter
+{
+    private readonly string _requiredRole;
+
+    public HangfireDashboardAuthorizationFilter(string requiredRole)
+    {
+        _requiredRole = requiredRole;
+    }
+
+    public bool Authorize(DashboardContext context)
+    {
+        var httpContext = context.GetHttpContext();
+        var schemes = httpContext.RequestServices.GetService<IAuthenticationSchemeProvider>();
+        var authenticationConfigured = schemes is not null
+            && schemes.GetAllSchemesAsync().GetAwaiter().GetResult().Any();
+
+        if (authenticationConfigured)
+        {
+            return httpContext.User.Identity?.IsAuthenticated == true
+                && httpContext.User.IsInRole(_requiredRole);
+        }
+
+        var environment = httpContext.RequestServices.GetRequiredService<IHostEnvironment>();
+        return environment.IsDevelopment() && IsLocalRequest(httpContext);
+    }
+
+    private static bool IsLocalRequest(HttpContext httpContext)
+    {
+        if (httpContext.Request.Headers.ContainsKey("X-Forwarded-For"))
+        {
+            return false;
+        }
+
+        var remoteAddress = httpContext.Connection.RemoteIpAddress;
+        return remoteAddress is not null && IPAddress.IsLoopback(remoteAddress);
+    }
+}
+`;
+}
+
+/**
  * @param {string} targetDir
  * @param {string} pascalName
  * @param {object} config
@@ -1065,7 +1180,12 @@ namespace ${pascalName}.Infrastructure.Persistence;
 public class DbConnectionFactory : IDbConnectionFactory
 {
     private readonly string _connectionString;
-
+${config.database === 'sqlite' ? `
+    static DbConnectionFactory()
+    {
+        SqliteTypeHandlers.Register();
+    }
+` : ''}
     public DbConnectionFactory(IConfiguration configuration)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection")
@@ -1079,6 +1199,87 @@ public class DbConnectionFactory : IDbConnectionFactory
 }
 `;
   await writeFile(path.join(targetDir, 'Infrastructure', 'Persistence', 'DbConnectionFactory.cs'), impl);
+
+  if (config.database === 'sqlite') {
+    await writeFile(
+      path.join(targetDir, 'Infrastructure', 'Persistence', 'SqliteTypeHandlers.cs'),
+      renderSqliteTypeHandlers(pascalName),
+    );
+  }
+}
+
+/**
+ * SQLite has no native Guid, DateTime, DateTimeOffset, or decimal storage class: the driver
+ * writes them as TEXT and Dapper cannot convert that text back without explicit handlers.
+ *
+ * @param {string} ns
+ */
+export function renderSqliteTypeHandlers(ns) {
+  return `using System.Data;
+using System.Globalization;
+using Dapper;
+
+namespace ${ns}.Infrastructure.Persistence;
+
+/// <summary>
+/// Reads the TEXT values that SQLite stores for Guid, DateTime, DateTimeOffset, and decimal.
+/// Values are written unchanged so the driver keeps the same format EF Core uses.
+/// </summary>
+internal static class SqliteTypeHandlers
+{
+    public static void Register()
+    {
+        SqlMapper.AddTypeHandler(new GuidHandler());
+        SqlMapper.AddTypeHandler(new DateTimeHandler());
+        SqlMapper.AddTypeHandler(new DateTimeOffsetHandler());
+        SqlMapper.AddTypeHandler(new DecimalHandler());
+    }
+
+    private abstract class PassThroughHandler<T> : SqlMapper.TypeHandler<T>
+    {
+        public override void SetValue(IDbDataParameter parameter, T? value)
+        {
+            parameter.Value = value is null ? DBNull.Value : value;
+        }
+    }
+
+    private sealed class GuidHandler : PassThroughHandler<Guid>
+    {
+        public override Guid Parse(object value) => value switch
+        {
+            Guid guid => guid,
+            byte[] bytes => new Guid(bytes),
+            _ => Guid.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!),
+        };
+    }
+
+    private sealed class DateTimeHandler : PassThroughHandler<DateTime>
+    {
+        public override DateTime Parse(object value) => value is DateTime dateTime
+            ? dateTime
+            : DateTime.Parse(
+                Convert.ToString(value, CultureInfo.InvariantCulture)!,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind);
+    }
+
+    private sealed class DateTimeOffsetHandler : PassThroughHandler<DateTimeOffset>
+    {
+        public override DateTimeOffset Parse(object value) => value is DateTimeOffset dateTimeOffset
+            ? dateTimeOffset
+            : DateTimeOffset.Parse(
+                Convert.ToString(value, CultureInfo.InvariantCulture)!,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal);
+    }
+
+    private sealed class DecimalHandler : PassThroughHandler<decimal>
+    {
+        public override decimal Parse(object value) =>
+            Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    }
+}
+`;
 }
 
 /**
