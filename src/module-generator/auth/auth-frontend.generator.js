@@ -60,7 +60,7 @@ export function planShared(_config) {
  */
 function combine(...plans) {
   /** @type {AuthFrontendPlan} */
-  const merged = { files: [], registryUpdates: [] };
+  const merged = { files: [], registryUpdates: [], notes: [] };
 
   for (const plan of plans) {
     if (!plan) {
@@ -68,6 +68,7 @@ function combine(...plans) {
     }
     merged.files.push(...(plan.files ?? []));
     merged.registryUpdates.push(...(plan.registryUpdates ?? []));
+    merged.notes.push(...(plan.notes ?? []));
   }
 
   return merged;

@@ -48,6 +48,7 @@ export function planAuthAngularModule(config) {
     { relativePath: coreBase('auth.guard.ts'), contents: renderAuthGuard() },
     { relativePath: coreBase('permission.guard.ts'), contents: renderPermissionGuard() },
     { relativePath: coreBase('auth.providers.ts'), contents: renderProviders() },
+    { relativePath: coreBase('account-menu.component.ts'), contents: ACCOUNT_MENU },
     {
       relativePath: paths.client('app', 'core', 'services', 'access-token.provider.ts'),
       contents: ANGULAR_ACCESS_TOKEN_PROVIDER,
@@ -74,6 +75,15 @@ export function planAuthAngularModule(config) {
     {
       relativePath: paths.client('app', 'app.routes.ts'),
       update: (existing) => buildAngularRoutesGuardUpdate(existing),
+    },
+    {
+      relativePath: paths.client(
+        'app',
+        'layouts',
+        'dashboard-layout',
+        'dashboard-layout.component.ts',
+      ),
+      update: buildAngularAccountMenuUpdate,
     },
   ];
 
@@ -151,6 +161,23 @@ export function buildAngularRoutesGuardUpdate(existing) {
   );
 
   return content;
+}
+
+/**
+ * Idempotently replace the sign-in link of the dashboard top bar with the
+ * account menu. A layout the user has rewritten is left alone.
+ * @param {string} existing
+ * @returns {string}
+ */
+export function buildAngularAccountMenuUpdate(existing) {
+  const link = /<a routerLink="\/login" class="ui-btn ui-btn-ghost">[^<]*<\/a>/;
+  if (!existing || existing.includes('AccountMenuComponent') || !link.test(existing)) {
+    return existing;
+  }
+  return ensureImport(
+    existing.replace(link, '<app-account-menu />').replace(/imports: \[/, 'imports: [AccountMenuComponent, '),
+    'import { AccountMenuComponent } from "../../core/auth/account-menu.component";',
+  );
 }
 
 // ===========================================================================
@@ -419,7 +446,7 @@ export const authReducer = createReducer(
     user,
     isAuthenticated: true,
   })),
-  on(AuthActions.logout, AuthActions.sessionExpired, (state) => ({
+  on(AuthActions.sessionExpired, (state) => ({
     ...state,
     user: null,
     accessToken: null,
@@ -440,7 +467,8 @@ export const authReducer = createReducer(
 }
 
 function renderEffects() {
-  return `import { Injectable, inject } from "@angular/core";
+  return `import { DOCUMENT } from "@angular/common";
+import { Injectable, inject } from "@angular/core";
 import { Router } from "@angular/router";
 import { Actions, createEffect, ofType } from "@ngrx/effects";
 import { catchError, exhaustMap, map, of, tap } from "rxjs";
@@ -457,6 +485,7 @@ export class AuthEffects {
   private readonly tokenStore = inject(AuthTokenStore);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
+  private readonly document = inject(DOCUMENT);
 
   login$ = createEffect(() =>
     this.actions$.pipe(
@@ -537,21 +566,28 @@ export class AuthEffects {
     { dispatch: false },
   );
 
-  logout$ = createEffect(
-    () =>
-      this.actions$.pipe(
-        ofType(AuthActions.logout),
-        tap(() => this.tokenStore.clear()),
-        exhaustMap(() =>
-          this.authService.logout().pipe(
-            catchError(() => of(null)),
-            tap(() => {
-              void this.router.navigateByUrl("/login");
-            }),
-          ),
+  /**
+   * The request needs the token, so the session is cleared afterwards. The login
+   * page is then loaded anew: no data of the previous user stays in memory and
+   * open connections are closed.
+   */
+  logout$ = createEffect(() =>
+    this.actions$.pipe(
+      ofType(AuthActions.logout),
+      exhaustMap(() =>
+        this.authService.logout().pipe(
+          tap(() => this.document.defaultView?.location.assign("/login")),
+          catchError(() => {
+            this.toast.error(
+              "You are signed out here, but the server could not be reached to end the session.",
+            );
+            void this.router.navigateByUrl("/login");
+            return of(null);
+          }),
+          map(() => AuthActions.sessionExpired()),
         ),
       ),
-    { dispatch: false },
+    ),
   );
 
   notifyFailure$ = createEffect(
@@ -724,6 +760,46 @@ export const authGuard: CanActivateFn = () => {
 };
 `;
 }
+
+const ACCOUNT_MENU = `import { Component, inject, signal } from "@angular/core";
+import { Store } from "@ngrx/store";
+import { AuthActions } from "./auth.actions";
+import { selectAuthUser } from "./auth.selectors";
+
+/** Shows who is signed in and lets them sign out. */
+@Component({
+  selector: "app-account-menu",
+  standalone: true,
+  template: \`
+    <div class="ui-relative">
+      <button type="button" class="ui-btn ui-btn-ghost" [attr.aria-expanded]="open()" (click)="open.set(!open())">
+        Account
+      </button>
+      @if (open()) {
+        <div class="ui-popover ui-account">
+          <strong>{{ user()?.displayName }}</strong>
+          <span class="ui-note">{{ user()?.email }}</span>
+          <button type="button" class="ui-btn ui-btn-ghost" [disabled]="isSigningOut()" (click)="signOut()">
+            Sign out
+          </button>
+        </div>
+      }
+    </div>
+  \`,
+})
+export class AccountMenuComponent {
+  private readonly store = inject(Store);
+
+  readonly user = this.store.selectSignal(selectAuthUser);
+  readonly open = signal(false);
+  readonly isSigningOut = signal(false);
+
+  signOut(): void {
+    this.isSigningOut.set(true);
+    this.store.dispatch(AuthActions.logout());
+  }
+}
+`;
 
 function renderPermissionGuard() {
   return `import { inject } from "@angular/core";

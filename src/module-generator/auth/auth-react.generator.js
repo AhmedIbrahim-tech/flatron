@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isCookieAuthMode } from '../../models/backend.js';
+import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
 import { paths } from '../modules-orchestrator-helpers.js';
 import {
   convertTypeScriptToJavaScript,
@@ -132,6 +133,10 @@ export function planAuthReactModule(config) {
     contents: renderAuthGate(ctx),
   });
   files.push({
+    relativePath: path.join(moduleBase, 'components', 'AccountMenu.tsx'),
+    contents: ACCOUNT_MENU,
+  });
+  files.push({
     relativePath: path.join(moduleBase, 'components', 'PermissionGate.tsx'),
     contents: renderPermissionGate(),
   });
@@ -172,11 +177,12 @@ export function planAuthReactModule(config) {
     writeMode: 'ifMissing',
   });
 
-  if (framework === 'next') {
-    files.push(...planNextWiring(profile));
-  } else {
-    files.push(...planViteWiring(profile));
-  }
+  const hasAccountSlot = hasDashboardShellSlot(config, 'account');
+  files.push(
+    ...(framework === 'next'
+      ? planNextWiring(profile, hasAccountSlot)
+      : planViteWiring(profile, hasAccountSlot)),
+  );
 
   /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates =
@@ -197,6 +203,11 @@ export function planAuthReactModule(config) {
   return {
     files: applyAuthLanguage(files, profile.language),
     registryUpdates,
+    notes: hasAccountSlot
+      ? []
+      : [
+          'The dashboard shell has no account slot. Render <AccountMenu /> from "@/modules/auth" in your layout to let users sign out.',
+        ],
   };
 }
 
@@ -251,7 +262,7 @@ export const generatedReducers = {};
 /**
  * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
  */
-function planNextWiring(profile = { state: 'redux' }) {
+function planNextWiring(profile, hasAccountSlot) {
   const appBase = paths.client('app');
 
   return [
@@ -281,7 +292,7 @@ import { usePathname } from "next/navigation";
 import { DashboardShell } from "@/shared/components/navigation/DashboardShell";
 import { generatedDashboardNav } from "@/navigation/generated-dashboard-nav";
 import { AppLink } from "@/app/navigation/app-link";
-import { AuthGate } from "@/modules/auth/components/AuthGate";
+${hasAccountSlot ? ACCOUNT_MENU_IMPORT : ''}import { AuthGate } from "@/modules/auth/components/AuthGate";
 
 export default function DashboardGroupLayout({
   children,
@@ -296,7 +307,7 @@ export default function DashboardGroupLayout({
         productName="Workspace"
         pathname={pathname}
         navItems={generatedDashboardNav}
-        Link={AppLink}
+        Link={AppLink}${hasAccountSlot ? '\n        account={<AccountMenu />}' : ''}
       >
         {children}
       </DashboardShell>
@@ -312,7 +323,7 @@ export default function DashboardGroupLayout({
 /**
  * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
  */
-function planViteWiring(profile = { state: 'redux' }) {
+function planViteWiring(profile, hasAccountSlot) {
   const appBase = paths.client('app');
 
   return [
@@ -339,7 +350,7 @@ function planViteWiring(profile = { state: 'redux' }) {
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { DashboardShell } from "@/shared/components/navigation/DashboardShell";
 import { generatedDashboardNav } from "@/navigation/generated-dashboard-nav";
-import { AuthGate } from "@/modules/auth/components/AuthGate";
+${hasAccountSlot ? ACCOUNT_MENU_IMPORT : ''}import { AuthGate } from "@/modules/auth/components/AuthGate";
 import type { AppLinkProps } from "@/shared/navigation/app-link";
 
 function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
@@ -359,7 +370,7 @@ export function DashboardLayout() {
         productName="Workspace"
         pathname={location.pathname}
         navItems={generatedDashboardNav}
-        Link={AppLink}
+        Link={AppLink}${hasAccountSlot ? '\n        account={<AccountMenu />}' : ''}
       >
         <Outlet />
       </DashboardShell>
@@ -890,6 +901,14 @@ export function useAuth() {
 `;
 }
 
+const SIGN_OUT_FAILED =
+  'You are signed out here, but the server could not be reached to end the session.';
+
+const SIGN_OUT_COMMENT = `/**
+   * Ends the session and loads the login page anew, so that no data of the
+   * previous user stays in memory and open connections are closed.
+   */`;
+
 function renderUseAuthController(profile = { state: 'redux' }) {
   if (profile.state === 'zustand') {
     return `"use client";
@@ -897,6 +916,7 @@ function renderUseAuthController(profile = { state: 'redux' }) {
 import { useCallback } from "react";
 import { notify } from "@/shared/utils/toast";
 import { useAuthStore } from "../store/use-auth-store";
+import { authAppRoutes } from "../services/auth.routes";
 import { authService } from "../services/auth.service";
 import type { LoginRequest, RegisterRequest } from "../types/auth.types";
 
@@ -942,13 +962,17 @@ export function useAuthController() {
     [setError, setLoading, setSession],
   );
 
+  ${SIGN_OUT_COMMENT}
   const signOut = useCallback(async () => {
     try {
       await authService.logout();
-    } finally {
+    } catch {
       clearSession();
-      notify.success("Signed out");
+      notify.error("${SIGN_OUT_FAILED}");
+      return;
     }
+    clearSession();
+    window.location.assign(authAppRoutes.login);
   }, [clearSession]);
 
   const clearError = useCallback(() => setError(null), [setError]);
@@ -963,6 +987,7 @@ export function useAuthController() {
 
 import { useCallback, useSyncExternalStore } from "react";
 import { notify } from "@/shared/utils/toast";
+import { authAppRoutes } from "../services/auth.routes";
 import { authService } from "../services/auth.service";
 import {
   clearAuthSession,
@@ -1005,13 +1030,17 @@ export function useAuthController() {
     }
   }, []);
 
+  ${SIGN_OUT_COMMENT}
   const signOut = useCallback(async () => {
     try {
       await authService.logout();
-    } finally {
+    } catch {
       clearAuthSession();
-      notify.success("Signed out");
+      notify.error("${SIGN_OUT_FAILED}");
+      return;
     }
+    clearAuthSession();
+    window.location.assign(authAppRoutes.login);
   }, []);
 
   const clearError = useCallback(() => setAuthError(null), []);
@@ -1037,6 +1066,7 @@ import { login } from "../slices/thunks/login.thunk";
 import { register } from "../slices/thunks/register.thunk";
 import { logout } from "../slices/thunks/logout.thunk";
 import { clearAuthError } from "../slices/auth.slice";
+import { authAppRoutes } from "../services/auth.routes";
 import type { LoginRequest, RegisterRequest } from "../types/auth.types";
 
 /**
@@ -1074,9 +1104,14 @@ export function useAuthController() {
     [dispatch],
   );
 
+  ${SIGN_OUT_COMMENT}
   const signOut = useCallback(async () => {
-    await dispatch(logout());
-    notify.success("Signed out");
+    const result = await dispatch(logout());
+    if (logout.rejected.match(result)) {
+      notify.error("${SIGN_OUT_FAILED}");
+      return;
+    }
+    window.location.assign(authAppRoutes.login);
   }, [dispatch]);
 
   const clearError = useCallback(() => {
@@ -1338,6 +1373,60 @@ export function AuthGate({ children }: { children: ReactNode }) {
 }
 `;
 }
+
+const ACCOUNT_MENU_IMPORT =
+  'import { AccountMenu } from "@/modules/auth/components/AccountMenu";\n';
+
+const ACCOUNT_MENU = `"use client";
+
+import { useState } from "react";
+import { LogOut, UserRound } from "lucide-react";
+import { useAuth } from "../hooks/useAuth";
+import { useAuthController } from "../hooks/useAuthController";
+
+/** Shows who is signed in and lets them sign out. */
+export function AccountMenu() {
+  const { user } = useAuth();
+  const { signOut } = useAuthController();
+  const [open, setOpen] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    setIsSigningOut(true);
+    await signOut();
+    setIsSigningOut(false);
+  };
+
+  return (
+    <div className="ui-relative">
+      <button
+        type="button"
+        className="ui-btn ui-btn-ghost"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <UserRound size={16} />
+        Account
+      </button>
+      {open ? (
+        <div className="ui-popover ui-account">
+          <strong>{user?.displayName}</strong>
+          <span className="ui-note">{user?.email}</span>
+          <button
+            type="button"
+            className="ui-btn ui-btn-ghost"
+            disabled={isSigningOut}
+            onClick={() => void handleSignOut()}
+          >
+            <LogOut size={16} />
+            Sign out
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+`;
 
 function renderPermissionGate() {
   return `"use client";
@@ -1909,6 +1998,7 @@ export { LoginForm } from "./components/LoginForm";
 export { RegisterForm } from "./components/RegisterForm";
 export { AuthInitializer } from "./components/AuthInitializer";
 export { AuthGate } from "./components/AuthGate";
+export { AccountMenu } from "./components/AccountMenu";
 export { PermissionGate } from "./components/PermissionGate";
 export { Can } from "./components/Can";
 
