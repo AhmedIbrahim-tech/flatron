@@ -20,6 +20,8 @@ import {
 } from '../feature-generator/utils/manifest.js';
 import { pathExists, writeFile, ensureDir } from '../utils/filesystem.js';
 import { runCommand } from '../utils/command.js';
+import { requireAuthorizationOnGeneratedEndpoints } from '../feature-generator/backend/authorization.js';
+import { preserveBom } from '../feature-generator/backend/source-text.js';
 import { createEfMigration, describeMigrationCommand, presentationProject } from '../utils/ef-migrations.js';
 import { detectTargetFramework } from '../utils/dotnet.js';
 import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
@@ -385,7 +387,7 @@ async function applyRegistryUpdates(projectRoot, plan) {
     } else {
       await ensureDir(path.dirname(absolute));
     }
-    const next = update.update(existing);
+    const next = preserveBom(update.update)(existing);
     await writeFile(absolute, next);
   }
 }
@@ -401,6 +403,10 @@ async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy
   await patchPresentationAuthDi(projectRoot, projectName, manifest);
   await patchProgramCs(projectRoot, projectName, manifest);
   await protectAppHub(projectRoot, manifest);
+  const protectedFiles = await requireAuthorizationOnGeneratedEndpoints(projectRoot, manifest);
+  if (protectedFiles.length > 0) {
+    logger.info(`Existing endpoints now require sign-in:\n${protectedFiles.map((file) => `  - ${file}`).join('\n')}`);
+  }
   await mergeAuthAppsettings(projectRoot, frontendStrategy, manifest);
   await ensureAuthPackages(projectRoot, manifest);
   await ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest);

@@ -1,11 +1,23 @@
 import { groupFields } from '../fields/field-mappers.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
-import { isDapperOnly, usesDapper } from './architecture.js';
+import { isMvc, isRazorPages, usesDapper } from './architecture.js';
 import { applicationFeatureBase } from './clean-architecture.js';
 import { renderDapperLookupHandler } from './dapper-application.generator.js';
 
 export const LOOKUP_DEFAULT_TAKE = 50;
 export const LOOKUP_MAX_TAKE = 100;
+
+/** Server-rendered select lists have no type-ahead, so they load more options at once. */
+export const WEB_LOOKUP_MAX_TAKE = 1000;
+
+/**
+ * @param {object} config
+ */
+export function lookupMaxTake(config) {
+  return isMvc(config.presentation) || isRazorPages(config.presentation)
+    ? WEB_LOOKUP_MAX_TAKE
+    : LOOKUP_MAX_TAKE;
+}
 
 /**
  * The display member used by the lookup endpoint: the first searchable string
@@ -112,7 +124,7 @@ public sealed class Lookup${pluralName}QueryHandler
     : IRequestHandler<Lookup${pluralName}Query, Result<IReadOnlyList<LookupItemDto>>>
 {
     private const int DefaultTake = ${LOOKUP_DEFAULT_TAKE};
-    private const int MaxTake = ${LOOKUP_MAX_TAKE};
+    private const int MaxTake = ${lookupMaxTake(config)};
 
     private readonly IApplicationDbContext _dbContext;
 
@@ -141,7 +153,7 @@ public sealed class Lookup${pluralName}QueryHandler
             .Select(entity => new LookupItemDto
             {
                 Id = entity.Id,
-                DisplayName = entity.${display},
+                DisplayName = entity.${display} ?? string.Empty,
             })
             .ToListAsync(cancellationToken);
 

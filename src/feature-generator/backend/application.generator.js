@@ -3,11 +3,13 @@ import {
   csharpDefaultInitializer,
   groupFields,
 } from '../fields/field-mappers.js';
-import { pluralizePascal, toCamelCase } from '../utils/feature-naming.js';
+import { toCamelCase } from '../utils/feature-naming.js';
 import { planLookupFiles, canBeLookupTarget } from './lookup.generator.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isDapperOnly, isServicesArchitecture, usesDapper } from './architecture.js';
 import { applicationFeatureBase, entityClrName } from './clean-architecture.js';
+import { fileFieldKey } from './file-policy.js';
+import { resolveTarget, toManyFilterName } from './schema-naming.js';
 import { isAutoMapper } from '../feature-profile.js';
 import {
   mappingCtorAssign,
@@ -304,7 +306,7 @@ export function renderMappings(config) {
     assignments.push(`            ${field.foreignKeyName} = entity.${field.foreignKeyName},`);
     const fallback = field.nullable ? 'null' : 'string.Empty';
     assignments.push(
-      `            ${field.displayName} = entity.${field.name} != null ? entity.${field.name}.${field.display} : ${fallback},`,
+      `            ${field.displayName} = entity.${field.name} != null ? entity.${field.name}.${field.display} ?? string.Empty : ${fallback},`,
     );
   }
 
@@ -314,7 +316,7 @@ export function renderMappings(config) {
     );
     assignments.push(
       `            ${field.collectionName} = entity.${field.collectionName}
-                .Select(item => new LookupItemDto { Id = item.Id, DisplayName = item.${field.display} })
+                .Select(item => new LookupItemDto { Id = item.Id, DisplayName = item.${field.display} ?? string.Empty })
                 .ToList(),`,
     );
   }
@@ -382,7 +384,7 @@ export function renderSearchQuery(config) {
   }
 
   for (const field of groups.toMany) {
-    filters.push(`    public Guid? ${field.target}Id { get; init; }`);
+    filters.push(`    public Guid? ${toManyFilterName(groups, field)} { get; init; }`);
   }
 
   const filterBlock = filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
@@ -437,9 +439,10 @@ export function renderSearchHandler(config) {
   }
 
   for (const field of groups.toMany) {
-    filterBlocks.push(`        if (request.${field.target}Id.HasValue)
+    const filter = toManyFilterName(groups, field);
+    filterBlocks.push(`        if (request.${filter}.HasValue)
         {
-            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${field.target}Id.Value));
+            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${filter}.Value));
         }`);
   }
 
@@ -691,71 +694,92 @@ export function commandPropertyLines(groups) {
   return lines;
 }
 
+/**
+ * Load every referenced entity before writing. Missing references become a 404 instead of
+ * a foreign key violation, tracked targets fill the navigations used by the returned DTO,
+ * and referenced files are checked against the limits of the field that uses them.
+ *
+ * @param {object} config
+ * @param {ReturnType<typeof groupFields>} groups
+ * @param {string} dtoType
+ */
 export function fkValidationBlocks(config, groups, dtoType) {
   /** @type {string[]} */
   const blocks = [];
 
-  for (const field of groups.toOne) {
-    const targetPlural = pluralizePascal(field.target);
-    if (field.nullable) {
-      blocks.push(`        if (request.${field.foreignKeyName}.HasValue)
-        {
-            var ${toCamelCase(field.name)}Exists = await _dbContext.${targetPlural}
-                .AnyAsync(item => item.Id == request.${field.foreignKeyName}.Value, cancellationToken);
-            if (!${toCamelCase(field.name)}Exists)
-            {
-                return Result.Failure<${dtoType}>(
-                    Error.NotFound(
-                        "${field.target}.NotFound",
-                        $"${field.target} '{request.${field.foreignKeyName}}' was not found."));
-            }
-        }`);
-    } else {
-      blocks.push(`        var ${toCamelCase(field.name)}Exists = await _dbContext.${targetPlural}
-            .AnyAsync(item => item.Id == request.${field.foreignKeyName}, cancellationToken);
-        if (!${toCamelCase(field.name)}Exists)
-        {
-            return Result.Failure<${dtoType}>(
-                Error.NotFound(
-                    "${field.target}.NotFound",
-                    $"${field.target} '{request.${field.foreignKeyName}}' was not found."));
-        }`);
-    }
-  }
+  const references = [
+    ...groups.toOne.map((field) => ({
+      field,
+      varName: `${toCamelCase(field.name)}Reference`,
+      dbSet: resolveTarget(config, field).plural,
+      query: '',
+      code: `${field.target}.NotFound`,
+      label: field.target,
+      extra: '',
+    })),
+    ...groups.mediaSingle.map((field) => {
+      const varName = `${toCamelCase(field.name)}Reference`;
+      return {
+        field,
+        varName,
+        dbSet: 'StoredFiles',
+        query: '\n            .AsNoTracking()',
+        code: 'File.NotFound',
+        label: 'File',
+        extra: `
 
-  if (groups.mediaSingle.length > 0) {
-    for (const field of groups.mediaSingle) {
-      if (field.required && !field.nullable) {
-        blocks.push(`        var ${toCamelCase(field.name)}Exists = await _dbContext.StoredFiles
-            .AnyAsync(item => item.Id == request.${field.foreignKeyName}, cancellationToken);
-        if (!${toCamelCase(field.name)}Exists)
+        var ${toCamelCase(field.name)}Error = FileFieldRules.Validate("${fileFieldKey(config, field)}", ${varName});
+        if (${toCamelCase(field.name)}Error is not null)
+        {
+            return Result.Failure<${dtoType}>(${toCamelCase(field.name)}Error);
+        }`,
+      };
+    }),
+  ];
+
+  for (const { field, varName, dbSet, query, code, label, extra } of references) {
+    const optional = field.nullable;
+    const id = `request.${field.foreignKeyName}${optional ? '.Value' : ''}`;
+    const block = `        var ${varName} = await _dbContext.${dbSet}${query}
+            .FirstOrDefaultAsync(item => item.Id == ${id}, cancellationToken);
+        if (${varName} is null)
         {
             return Result.Failure<${dtoType}>(
                 Error.NotFound(
-                    "File.NotFound",
-                    $"File '{request.${field.foreignKeyName}}' was not found."));
-        }`);
-      } else {
-        blocks.push(`        if (request.${field.foreignKeyName}.HasValue)
+                    "${code}",
+                    $"${label} '{request.${field.foreignKeyName}}' was not found."));
+        }${extra}`;
+    blocks.push(
+      optional
+        ? `        if (request.${field.foreignKeyName}.HasValue)
         {
-            var ${toCamelCase(field.name)}Exists = await _dbContext.StoredFiles
-                .AnyAsync(item => item.Id == request.${field.foreignKeyName}.Value, cancellationToken);
-            if (!${toCamelCase(field.name)}Exists)
-            {
-                return Result.Failure<${dtoType}>(
-                    Error.NotFound(
-                        "File.NotFound",
-                        $"File '{request.${field.foreignKeyName}}' was not found."));
-            }
-        }`);
-      }
-    }
+${indentLines(block, 4)}
+        }`
+        : block,
+    );
   }
 
   return blocks;
 }
 
-export function collectionLoadBlocks(groups, dtoType) {
+/**
+ * @param {string} text
+ * @param {number} spaces
+ */
+function indentLines(text, spaces) {
+  const pad = ' '.repeat(spaces);
+  return text
+    .split('\n')
+    .map((line) => (line.trim() ? `${pad}${line}` : line))
+    .join('\n');
+}
+
+/**
+ * @param {object} config
+ * @param {ReturnType<typeof groupFields>} groups
+ * @param {string} dtoType
+ */
+export function collectionLoadBlocks(config, groups, dtoType) {
   /** @type {string[]} */
   const blocks = [];
   /** @type {{ field: object, varName: string, kind: string }[]} */
@@ -763,8 +787,7 @@ export function collectionLoadBlocks(groups, dtoType) {
 
   for (const field of groups.toMany) {
     const varName = `${toCamelCase(field.collectionName)}Items`;
-    const targetPlural = pluralizePascal(field.target);
-    blocks.push(`        var ${varName} = await _dbContext.${targetPlural}
+    blocks.push(`        var ${varName} = await _dbContext.${resolveTarget(config, field).plural}
             .Where(item => request.${field.commandIdsName}.Contains(item.Id))
             .ToListAsync(cancellationToken);
         if (${varName}.Count != request.${field.commandIdsName}.Distinct().Count())
@@ -788,11 +811,30 @@ export function collectionLoadBlocks(groups, dtoType) {
                 Error.NotFound(
                     "File.NotFound",
                     "One or more ${field.collectionName} files were not found."));
+        }
+
+        foreach (var file in ${varName})
+        {
+            var fileError = FileFieldRules.Validate("${fileFieldKey(config, field)}", file);
+            if (fileError is not null)
+            {
+                return Result.Failure<${dtoType}>(fileError);
+            }
         }`);
     vars.push({ field, varName, kind: 'media' });
   }
 
   return { blocks, vars };
+}
+
+/**
+ * Using directive for FileFieldRules, for handlers that reference stored files.
+ * @param {object} config
+ */
+export function storageUsing(config) {
+  return groupFields(config.fields).media.length > 0
+    ? `using ${config.projectName}.Application.Abstractions.Storage;\n`
+    : '';
 }
 
 /* ------------------------------------------------------------------ */
@@ -838,7 +880,7 @@ export function renderCreateHandler(config) {
   const dtoType = `${singularName}Dto`;
 
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
-  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(groups, dtoType);
+  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
   /** @type {string[]} */
   const initializerLines = [];
@@ -873,7 +915,7 @@ export function renderCreateHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
-using ${ns}.Application.Common.Results;
+${storageUsing(config)}using ${ns}.Application.Common.Results;
 using ${ns}.Application.Features.${singularName}.DTOs;
 using ${ns}.Application.Features.${singularName}.Mapping;
 using ${ns}.Domain.Entities;
@@ -958,7 +1000,7 @@ export function renderUpdateHandler(config) {
   const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
 
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
-  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(groups, dtoType);
+  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
   /** @type {string[]} */
   const scalarAssignments = [];
@@ -997,7 +1039,7 @@ export function renderUpdateHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
-using ${ns}.Application.Common.Results;
+${storageUsing(config)}using ${ns}.Application.Common.Results;
 using ${ns}.Application.Features.${singularName}.DTOs;
 using ${ns}.Application.Features.${singularName}.Mapping;
 
@@ -1028,8 +1070,10 @@ public sealed class Update${singularName}CommandHandler
                     $"${singularName} '{request.Id}' was not found."));
         }
 ${validationPreamble}
-        var incomingRowVersion = Convert.FromBase64String(request.RowVersion);
-        _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue = incomingRowVersion;
+        // Always write the row, so a change to related records alone is also version-checked.
+        entity.UpdatedAtUtc = DateTime.UtcNow;
+        _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue =
+            Convert.FromBase64String(request.RowVersion);
 
 ${assignmentSection}
 
@@ -1063,10 +1107,8 @@ export function validationRulesForField(field, requestParam = 'command') {
   const rules = [];
 
   if (field.kind === 'enum') {
-    if (field.required && !field.nullable) {
-      rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.name})
+    rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.name})
             .IsInEnum();`);
-    }
     return rules.join('\n\n');
   }
 
@@ -1174,6 +1216,17 @@ export function renderFieldValidators(config) {
 }
 
 /**
+ * RowVersion is decoded by the handler, so malformed input must fail validation first.
+ * @param {string} param
+ */
+export function rowVersionRule(param) {
+  return `        RuleFor(${param} => ${param}.RowVersion)
+            .NotEmpty()
+            .Must(value => Convert.TryFromBase64String(value ?? string.Empty, new byte[value?.Length ?? 0], out _))
+            .WithMessage("RowVersion must be the value returned by the last read.");`;
+}
+
+/**
  * @param {object} config
  */
 export function renderCreateValidator(config) {
@@ -1214,8 +1267,7 @@ public sealed class Update${singularName}CommandValidator : AbstractValidator<Up
         RuleFor(command => command.Id)
             .NotEmpty();
 
-        RuleFor(command => command.RowVersion)
-            .NotEmpty();${rulesBlock}
+${rowVersionRule('command')}${rulesBlock}
     }
 }
 `;
@@ -1321,6 +1373,8 @@ export function renderRestoreHandler(config) {
   }
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
+  const includes = buildIncludes(groupFields(config.fields));
+  const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
 
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -1346,7 +1400,7 @@ public sealed class Restore${singularName}CommandHandler
         CancellationToken cancellationToken)
     {
         var entity = await _dbContext.${pluralName}
-            .IgnoreQueryFilters()
+            .IgnoreQueryFilters()${includeBlock}
             .FirstOrDefaultAsync(
                 item => item.Id == request.Id && item.IsDeleted,
                 cancellationToken);

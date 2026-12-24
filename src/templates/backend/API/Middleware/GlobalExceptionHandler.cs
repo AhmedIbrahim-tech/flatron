@@ -61,6 +61,29 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             return true;
         }
 
+        if (exception is BadHttpRequestException badRequestException)
+        {
+            // Raised by the server for malformed or oversized request bodies.
+            _logger.LogWarning(
+                badRequestException,
+                "Rejected request while processing {Method} {Path}",
+                httpContext.Request.Method,
+                httpContext.Request.Path);
+
+            httpContext.Response.StatusCode = badRequestException.StatusCode;
+            await httpContext.Response.WriteAsJsonAsync(
+                new ProblemDetails
+                {
+                    Status = badRequestException.StatusCode,
+                    Title = badRequestException.StatusCode == StatusCodes.Status413PayloadTooLarge
+                        ? "The request body is too large"
+                        : "The request could not be read",
+                    Instance = httpContext.Request.Path
+                },
+                cancellationToken);
+            return true;
+        }
+
         _logger.LogError(
             exception,
             "Unhandled exception while processing {Method} {Path}",

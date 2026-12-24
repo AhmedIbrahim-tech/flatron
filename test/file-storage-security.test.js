@@ -62,7 +62,10 @@ test('EF Core media features use _dbContext.StoredFiles everywhere and never _db
 
     const combined = files.map((f) => f.contents).join('\n');
     assert.match(combined, /_dbContext\.StoredFiles\.Add\(entity\)/);
-    assert.match(combined, /_dbContext\.StoredFiles[\s\S]*AnyAsync/);
+    // The file is loaded, not only counted, so the limits of the field can be checked.
+    assert.match(combined, /coverImageReference = await _dbContext\.StoredFiles[\s\S]*?FirstOrDefaultAsync/);
+    assert.match(combined, /FileFieldRules\.Validate\("Product\.CoverImage", coverImageReference\)/);
+    assert.match(combined, /FileFieldRules\.Validate\("Product\.Gallery", file\)/);
     assert.match(combined, /_dbContext\.StoredFiles[\s\S]*Where\(/);
   }
 });
@@ -96,7 +99,7 @@ test('Minimal API emits FilesEndpoints.cs and wires MapFilesEndpoints without Fi
 
   const endpointFile = files.find((f) => f.relativePath.replaceAll('\\', '/').endsWith('FilesEndpoints.cs'));
   assert.match(endpointFile.contents, /\.RequireAuthorization\(\)/);
-  assert.match(endpointFile.contents, /FileUploadPolicy\.MaxUploadBytes/);
+  assert.match(endpointFile.contents, /FileUploadPolicy\.MaxRequestBytes/);
 
   const updates = planFileStorageRegistry(config);
   const progUpdate = updates.find((u) => u.relativePath.replaceAll('\\', '/').endsWith('Program.cs'));

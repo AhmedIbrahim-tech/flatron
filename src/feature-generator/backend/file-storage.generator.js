@@ -1,5 +1,5 @@
 import { getBackendFilePath } from '../../utils/project-paths.js';
-import { isDapperOnly, isMinimalApi, isServicesArchitecture } from './architecture.js';
+import { isControllers, isDapperOnly, isMinimalApi, isServicesArchitecture } from './architecture.js';
 import { upsertServiceRegistration } from './application-services.generator.js';
 import { upsertInfrastructureRegistration } from './dapper-persistence.generator.js';
 import {
@@ -9,41 +9,19 @@ import {
   planRouterUpdate,
 } from './clean-architecture.js';
 import { usesIdentityAuth } from '../feature-profile.js';
-import { groupFields } from '../fields/field-mappers.js';
+import {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  MAX_ALLOWED_UPLOAD_BYTES,
+  isImageOnlyMediaConfig,
+  planFilePolicyUpdates,
+  renderFileUploadPolicy,
+  resolveMaxUploadBytes,
+} from './file-policy.js';
+import { requireAuthorizationInSource } from './authorization.js';
+import { planEndpointMapping, planEndpointResults } from './minimal-api.generator.js';
+import { planWebFileFiles, planWebFileRegistryUpdates } from './web-files.generator.js';
 
-export const DEFAULT_MAX_UPLOAD_BYTES = 10485760; // 10 MB safe default
-export const MAX_ALLOWED_UPLOAD_BYTES = 52428800; // 50 MB hard ceiling
-
-/**
- * Determine the maximum upload size in bytes from the feature's declared media
- * fields, falling back to DEFAULT_MAX_UPLOAD_BYTES and clamping to a safe ceiling.
- *
- * @param {object} [config]
- * @returns {number}
- */
-export function resolveMaxUploadBytes(config = {}) {
-  const media = groupFields(config.fields).media;
-  const declared = media
-    .map((field) => Number(field.maxSize))
-    .filter((value) => Number.isFinite(value) && value > 0);
-
-  if (declared.length === 0) {
-    return DEFAULT_MAX_UPLOAD_BYTES;
-  }
-
-  return Math.min(Math.max(...declared), MAX_ALLOWED_UPLOAD_BYTES);
-}
-
-/**
- * Determine whether the generating feature only declares image media fields.
- *
- * @param {object} [config]
- * @returns {boolean}
- */
-export function isImageOnlyMediaConfig(config = {}) {
-  const media = groupFields(config.fields).media;
-  return media.length > 0 && media.every((field) => field.kind === 'image');
-}
+export { DEFAULT_MAX_UPLOAD_BYTES, MAX_ALLOWED_UPLOAD_BYTES, resolveMaxUploadBytes, isImageOnlyMediaConfig };
 
 /**
  * Plan the shared file-storage infrastructure. These files are only meant to be
@@ -60,7 +38,6 @@ export function planFileStorageInfrastructure(projectName, config = {}) {
   const dapperOnly = isDapperOnly(config.orm);
   const presentation = config.presentation ?? config.manifest?.backend?.presentation ?? 'controllers';
   const minimalApiMode = isMinimalApi(presentation);
-  const authEnabled = usesIdentityAuth(config);
   const maxUploadBytes = resolveMaxUploadBytes(config);
   const imageOnly = isImageOnlyMediaConfig(config);
 
@@ -101,38 +78,77 @@ export function planFileStorageInfrastructure(projectName, config = {}) {
   if (servicesMode) {
     files.push(
       infra('Application', ['Modules', 'Files', 'DTOs', 'StoredFileDto.cs'], renderStoredFileDto(dtoNamespace)),
+      infra('Application', ['Modules', 'Files', 'DTOs', 'FileDownload.cs'], renderFileDownload(dtoNamespace)),
       infra('Application', ['Modules', 'Files', 'Interfaces', 'IFilesService.cs'], renderFilesServiceInterface(ns)),
       infra('Application', ['Modules', 'Files', 'Services', 'FilesService.cs'], renderFilesService(ns, dapperOnly)),
     );
   } else {
     files.push(
       infra('Application', ['Features', 'Files', 'DTOs', 'StoredFileDto.cs'], renderStoredFileDto(dtoNamespace)),
+      infra('Application', ['Features', 'Files', 'DTOs', 'FileDownload.cs'], renderFileDownload(dtoNamespace)),
       infra('Application', ['Features', 'Files', 'Commands', 'Upload', 'UploadFileCommand.cs'], renderUploadCommand(ns)),
       infra('Application', ['Features', 'Files', 'Commands', 'Upload', 'UploadFileCommandHandler.cs'], renderUploadHandler(ns, dapperOnly)),
+      infra('Application', ['Features', 'Files', 'Queries', 'Download', 'DownloadFileQuery.cs'], renderDownloadQuery(ns)),
+      infra('Application', ['Features', 'Files', 'Queries', 'Download', 'DownloadFileQueryHandler.cs'], renderDownloadHandler(ns, dapperOnly)),
     );
   }
 
   if (minimalApiMode) {
-    files.push(
-      infra(
-        'API',
-        ['Endpoints', 'Files', 'FilesEndpoints.cs'],
-        renderFilesMinimalEndpoints(ns, { servicesMode, authEnabled }),
-      ),
-    );
-  } else if (presentation === 'controllers') {
-    files.push(
-      infra(
-        'API',
-        ['Controllers', 'FilesController.cs'],
-        servicesMode
-          ? renderFilesServiceController(ns, { authEnabled })
-          : renderFilesController(ns, { authEnabled }),
-      ),
-    );
+    files.push(planEndpointResults(config));
+  }
+  if (minimalApiMode || presentation === 'controllers') {
+    files.push({ ...planFileEndpointFile(ns, config), writeMode: 'ifMissing' });
+  } else {
+    files.push(...planWebFileFiles(ns, config).map((file) => ({ ...file, writeMode: 'ifMissing' })));
   }
 
   return files;
+}
+
+/**
+ * The API controller or Minimal API endpoint file that serves uploads and downloads.
+ * @param {string} ns
+ * @param {object} config
+ */
+function planFileEndpointFile(ns, config) {
+  const servicesMode = isServicesArchitecture(config.architecture);
+  const options = { servicesMode, authEnabled: usesIdentityAuth(config) };
+  return isMinimalApi(config.presentation)
+    ? {
+        relativePath: getBackendFilePath(config, 'API', 'Endpoints', 'Files', 'FilesEndpoints.cs'),
+        contents: renderFilesMinimalEndpoints(ns, options),
+      }
+    : {
+        relativePath: getBackendFilePath(config, 'API', 'Controllers', 'FilesController.cs'),
+        contents: renderFilesController(ns, options),
+      };
+}
+
+/**
+ * Updates required by every feature with media fields, including those added after the
+ * storage infrastructure exists: extend the upload limits, and close file endpoints that
+ * were generated before the project had authentication.
+ *
+ * @param {object} config
+ */
+export function planFileFeatureUpdates(config) {
+  const updates = planFilePolicyUpdates(config);
+  if (!usesIdentityAuth(config)) {
+    return updates;
+  }
+
+  const ns = config.projectName;
+  const isApi = isMinimalApi(config.presentation) || isControllers(config.presentation);
+  const endpoints = isApi
+    ? [planFileEndpointFile(ns, config)]
+    : planWebFileFiles(ns, config).filter((file) => file.isEndpoint);
+  for (const { relativePath, contents } of endpoints) {
+    updates.push({
+      relativePath,
+      update: (existing) => (existing?.trim() ? requireAuthorizationInSource(existing) : contents),
+    });
+  }
+  return updates;
 }
 
 /**
@@ -147,7 +163,10 @@ export function planFileStorageRegistry(config) {
   const updates = [];
 
   if (presentation === 'controllers' || minimalApiMode) {
-    updates.push(planRouterUpdate(config, ns, 'Files', 'Files', [{ name: 'Upload' }]));
+    updates.push(planRouterUpdate(config, ns, 'Files', 'Files', [
+      { name: 'Upload' },
+      { name: 'Download', suffix: '/{id:guid}' },
+    ]));
   }
 
   if (!isDapperOnly(config.orm)) {
@@ -188,25 +207,9 @@ export function planFileStorageRegistry(config) {
   }
 
   if (minimalApiMode) {
-    const programCsPath = getBackendFilePath(config, 'API', 'Program.cs');
-    updates.push({
-      relativePath: programCsPath,
-      update: (existing) => {
-        let content = existing;
-        const usingLine = `using ${ns}.API.Endpoints.Files;`;
-        if (!content.includes(usingLine)) {
-          content = `${usingLine}\n${content}`;
-        }
-        const mapLine = 'app.MapFilesEndpoints();';
-        if (!content.includes(mapLine)) {
-          const runAnchor = /app\.Run\(\);/;
-          if (runAnchor.test(content)) {
-            content = content.replace(runAnchor, `${mapLine}\napp.Run();`);
-          }
-        }
-        return content;
-      },
-    });
+    updates.push(planEndpointMapping(config, `${ns}.API.Endpoints.Files`, 'MapFilesEndpoints'));
+  } else if (presentation !== 'controllers') {
+    updates.push(...planWebFileRegistryUpdates(config));
   }
 
   return updates;
@@ -253,184 +256,6 @@ public interface IFileStorageService
 }
 
 public sealed record StoredFileResult(string StoragePath, long Size);
-`;
-}
-
-/**
- * @param {string} ns
- * @param {{ maxUploadBytes: number, imageOnly: boolean }} options
- */
-function renderFileUploadPolicy(ns, { maxUploadBytes, imageOnly }) {
-  const allowedEntries = imageOnly
-    ? [
-        '        [".jpg"] = "image/jpeg",',
-        '        [".jpeg"] = "image/jpeg",',
-        '        [".png"] = "image/png",',
-        '        [".gif"] = "image/gif",',
-        '        [".webp"] = "image/webp",',
-      ]
-    : [
-        '        [".jpg"] = "image/jpeg",',
-        '        [".jpeg"] = "image/jpeg",',
-        '        [".png"] = "image/png",',
-        '        [".gif"] = "image/gif",',
-        '        [".webp"] = "image/webp",',
-        '        [".pdf"] = "application/pdf",',
-        '        [".txt"] = "text/plain",',
-        '        [".csv"] = "text/csv",',
-        '        [".doc"] = "application/msword",',
-        '        [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",',
-        '        [".xls"] = "application/vnd.ms-excel",',
-        '        [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",',
-        '        [".zip"] = "application/zip",',
-      ];
-
-  return `using ${ns}.Application.Common.Results;
-
-namespace ${ns}.Application.Abstractions.Storage;
-
-public sealed record ValidatedUpload(
-    string SafeFileName,
-    string Extension,
-    string CanonicalContentType);
-
-public static class FileUploadPolicy
-{
-    public const long MaxUploadBytes = ${maxUploadBytes}L;
-
-    public static readonly IReadOnlyDictionary<string, string> AllowedExtensions =
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-${allowedEntries.join('\n')}
-        };
-
-    public static async Task<Result<ValidatedUpload>> ValidateAsync(
-        Stream content,
-        string? rawFileName,
-        string? claimedContentType,
-        long claimedLength,
-        CancellationToken cancellationToken)
-    {
-        if (content is null)
-        {
-            return Result.Failure<ValidatedUpload>(
-                Error.Validation("Files.Empty", "A non-empty file is required."));
-        }
-
-        if (claimedLength <= 0)
-        {
-            return Result.Failure<ValidatedUpload>(
-                Error.Validation("Files.Empty", "A non-empty file is required."));
-        }
-
-        if (claimedLength > MaxUploadBytes)
-        {
-            return Result.Failure<ValidatedUpload>(
-                Error.Validation(
-                    "Files.TooLarge",
-                    $"File exceeds the maximum allowed size of {MaxUploadBytes} bytes."));
-        }
-
-        var safeFileName = SanitizeFileName(rawFileName);
-        var extension = Path.GetExtension(safeFileName).ToLowerInvariant();
-        if (string.IsNullOrEmpty(extension) || !AllowedExtensions.TryGetValue(extension, out var canonicalContentType))
-        {
-            return Result.Failure<ValidatedUpload>(
-                Error.Validation(
-                    "Files.UnsupportedType",
-                    $"File extension '{extension}' is not allowed."));
-        }
-
-        var normalizedClaimedType = NormalizeContentType(claimedContentType);
-        if (!string.IsNullOrEmpty(normalizedClaimedType) &&
-            !string.Equals(normalizedClaimedType, canonicalContentType, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(normalizedClaimedType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
-        {
-            return Result.Failure<ValidatedUpload>(
-                Error.Validation(
-                    "Files.ContentTypeMismatch",
-                    $"Content type '{normalizedClaimedType}' does not match file extension '{extension}'."));
-        }
-
-        if (content.CanSeek)
-        {
-            var originalPosition = content.Position;
-            var header = new byte[16];
-            var bytesRead = await content.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
-            content.Position = originalPosition;
-
-            if (bytesRead == 0)
-            {
-                return Result.Failure<ValidatedUpload>(
-                    Error.Validation("Files.Empty", "A non-empty file is required."));
-            }
-
-            if (!MatchesSignature(extension, header.AsSpan(0, bytesRead)))
-            {
-                return Result.Failure<ValidatedUpload>(
-                    Error.Validation(
-                        "Files.InvalidSignature",
-                        $"File content does not match the expected signature for '{extension}'."));
-            }
-        }
-
-        return Result.Success(new ValidatedUpload(safeFileName, extension, canonicalContentType));
-    }
-
-    public static string SanitizeFileName(string? rawFileName)
-    {
-        var baseName = Path.GetFileName(rawFileName ?? string.Empty).Trim();
-        var cleaned = new string(baseName
-            .Where(ch => !char.IsControl(ch) && ch != '/' && ch != '\\\\' && ch != '\\0')
-            .ToArray());
-
-        if (string.IsNullOrWhiteSpace(cleaned))
-        {
-            return "file";
-        }
-
-        return cleaned.Length > 260 ? cleaned[..260] : cleaned;
-    }
-
-    private static string NormalizeContentType(string? contentType)
-    {
-        if (string.IsNullOrWhiteSpace(contentType))
-        {
-            return string.Empty;
-        }
-
-        var semi = contentType.IndexOf(';');
-        return (semi >= 0 ? contentType[..semi] : contentType).Trim();
-    }
-
-    private static bool MatchesSignature(string extension, ReadOnlySpan<byte> header)
-    {
-        return extension switch
-        {
-            ".png" => header.Length >= 8 &&
-                      header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47 &&
-                      header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A,
-            ".jpg" or ".jpeg" => header.Length >= 3 &&
-                                 header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
-            ".gif" => header.Length >= 6 &&
-                      header[0] == 0x47 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x38 &&
-                      (header[4] == 0x37 || header[4] == 0x39) && header[5] == 0x61,
-            ".webp" => header.Length >= 12 &&
-                       header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46 &&
-                       header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
-            ".pdf" => header.Length >= 5 &&
-                      header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46 && header[4] == 0x2D,
-            ".zip" or ".docx" or ".xlsx" => header.Length >= 4 &&
-                                            header[0] == 0x50 && header[1] == 0x4B &&
-                                            (header[2] == 0x03 || header[2] == 0x05 || header[2] == 0x07),
-            ".doc" or ".xls" => header.Length >= 8 &&
-                                header[0] == 0xD0 && header[1] == 0xCF && header[2] == 0x11 && header[3] == 0xE0 &&
-                                header[4] == 0xA1 && header[5] == 0xB1 && header[6] == 0x1A && header[7] == 0xE1,
-            ".txt" or ".csv" => !header.Contains((byte)0x00),
-            _ => false,
-        };
-    }
-}
 `;
 }
 
@@ -553,6 +378,91 @@ ${persistCall}
         };
 
         return Result.Success(dto);
+    }
+}
+`;
+}
+
+/**
+ * @param {string} dtoNamespace
+ */
+function renderFileDownload(dtoNamespace) {
+  return `namespace ${dtoNamespace};
+
+public sealed record FileDownload(Stream Content, string FileName, string ContentType);
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderDownloadQuery(ns) {
+  return `using MediatR;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Features.Files.DTOs;
+
+namespace ${ns}.Application.Features.Files.Queries.Download;
+
+public sealed record DownloadFileQuery(Guid Id) : IRequest<Result<FileDownload>>;
+`;
+}
+
+/**
+ * @param {boolean} dapperOnly
+ * @param {string} id
+ */
+function renderDownloadBody(dapperOnly, id) {
+  const load = dapperOnly
+    ? `await _files.GetByIdAsync(${id}, cancellationToken)`
+    : `await _dbContext.StoredFiles
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == ${id}, cancellationToken)`;
+  return `        var file = ${load};
+        var content = file is null
+            ? null
+            : await _storage.OpenReadAsync(file.StoragePath, cancellationToken);
+        if (file is null || content is null)
+        {
+            return Result.Failure<FileDownload>(
+                Error.NotFound("File.NotFound", $"File '{${id}}' was not found."));
+        }
+
+        return Result.Success(new FileDownload(content, file.FileName, file.ContentType));`;
+}
+
+/**
+ * @param {string} ns
+ * @param {boolean} dapperOnly
+ */
+function renderDownloadHandler(ns, dapperOnly) {
+  const type = dapperOnly ? 'IFilesRepository' : 'IApplicationDbContext';
+  const name = dapperOnly ? 'files' : 'dbContext';
+
+  return `using MediatR;
+${dapperOnly ? '' : 'using Microsoft.EntityFrameworkCore;\n'}using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Application.Abstractions.Storage;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Features.Files.DTOs;
+
+namespace ${ns}.Application.Features.Files.Queries.Download;
+
+public sealed class DownloadFileQueryHandler
+    : IRequestHandler<DownloadFileQuery, Result<FileDownload>>
+{
+    private readonly ${type} _${name};
+    private readonly IFileStorageService _storage;
+
+    public DownloadFileQueryHandler(${type} ${name}, IFileStorageService storage)
+    {
+        _${name} = ${name};
+        _storage = storage;
+    }
+
+    public async Task<Result<FileDownload>> Handle(
+        DownloadFileQuery request,
+        CancellationToken cancellationToken)
+    {
+${renderDownloadBody(dapperOnly, 'request.Id')}
     }
 }
 `;
@@ -765,57 +675,96 @@ public sealed class StoredFileConfiguration : IEntityTypeConfiguration<StoredFil
 }
 
 /**
- * @param {string} ns
- * @param {{ authEnabled?: boolean }} [options]
+ * Response hardening for stored files. Uploaded bytes are untrusted: only raster images are
+ * shown inline, everything else downloads, and nothing may be sniffed or run as a document.
+ *
+ * @param {string} target C# expression of the header dictionary
+ * @param {string} indent
  */
-function renderFilesController(ns, { authEnabled = false } = {}) {
-  const authUsing = authEnabled ? 'using Microsoft.AspNetCore.Authorization;\n' : '';
-  const authAttr = authEnabled ? '[Authorize]\n' : '';
+export function renderFileResponseHeaders(target, indent) {
+  return [
+    ['X-Content-Type-Options', 'nosniff'],
+    ['Content-Security-Policy', "default-src 'none'; sandbox"],
+    ['Cache-Control', 'private, max-age=3600'],
+  ]
+    .map(([name, value]) => `${indent}${target}["${name}"] = "${value}";`)
+    .join('\n');
+}
 
-  return `using MediatR;
-${authUsing}using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
-using ${ns}.API.Contracts;
-using ${ns}.Application.Abstractions.Storage;
-using ${ns}.Application.Features.Files.Commands.Upload;
+/**
+ * @param {string} ns
+ * @param {{ servicesMode?: boolean, authEnabled?: boolean }} [options]
+ */
+function renderFilesController(ns, { servicesMode = false, authEnabled = false } = {}) {
+  const usings = [
+    'using Microsoft.AspNetCore.Http;',
+    'using Microsoft.AspNetCore.Mvc;',
+    `using ${ns}.API.Contracts;`,
+    `using ${ns}.Application.Abstractions.Storage;`,
+    ...(authEnabled ? ['using Microsoft.AspNetCore.Authorization;'] : []),
+    ...(servicesMode
+      ? [`using ${ns}.Application.Modules.Files.Interfaces;`]
+      : [
+          'using MediatR;',
+          `using ${ns}.Application.Features.Files.Commands.Upload;`,
+          `using ${ns}.Application.Features.Files.Queries.Download;`,
+        ]),
+  ];
+  const type = servicesMode ? 'IFilesService' : 'ISender';
+  const name = servicesMode ? 'service' : 'sender';
+  const upload = servicesMode
+    ? `_service.UploadAsync(
+            stream,
+            file.FileName,
+            file.ContentType,
+            file.Length,
+            cancellationToken)`
+    : `_sender.Send(
+            new UploadFileCommand(stream, file.FileName, file.ContentType, file.Length),
+            cancellationToken)`;
+  const download = servicesMode
+    ? '_service.DownloadAsync(id, cancellationToken)'
+    : '_sender.Send(new DownloadFileQuery(id), cancellationToken)';
+
+  return `${usings.join('\n')}
 
 namespace ${ns}.API.Controllers;
 
-${authAttr}[ApiController]
+${authEnabled ? '[Authorize]\n' : ''}[ApiController]
 public sealed class FilesController : ApiControllerBase
 {
-    private readonly ISender _sender;
+    private readonly ${type} _${name};
 
-    public FilesController(ISender sender)
+    public FilesController(${type} ${name})
     {
-        _sender = sender;
+        _${name} = ${name};
     }
 
     [HttpPost(Router.Files.Upload)]
-    [RequestSizeLimit(FileUploadPolicy.MaxUploadBytes)]
+    [RequestSizeLimit(FileUploadPolicy.MaxRequestBytes)]
     public async Task<IActionResult> Upload(
         IFormFile file,
         CancellationToken cancellationToken)
     {
-        if (file is null || file.Length == 0)
-        {
-            return BadRequest("A non-empty file is required.");
-        }
-
-        if (file.Length > FileUploadPolicy.MaxUploadBytes)
-        {
-            return BadRequest($"File exceeds the maximum allowed size of {FileUploadPolicy.MaxUploadBytes} bytes.");
-        }
-
         await using var stream = file.OpenReadStream();
-        var command = new UploadFileCommand(
-            stream,
-            file.FileName,
-            file.ContentType,
-            file.Length);
-
-        var result = await _sender.Send(command, cancellationToken);
+        var result = await ${upload};
         return ToActionResult(result);
+    }
+
+    [HttpGet(Router.Files.Download)]
+    public async Task<IActionResult> Download(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await ${download};
+        if (result.IsFailure)
+        {
+            return ToActionResult(result);
+        }
+
+        var file = result.Value;
+${renderFileResponseHeaders('Response.Headers', '        ')}
+        return file.ContentType.StartsWith("image/", StringComparison.Ordinal)
+            ? File(file.Content, file.ContentType, enableRangeProcessing: true)
+            : File(file.Content, file.ContentType, file.FileName, enableRangeProcessing: true);
     }
 }
 `;
@@ -838,6 +787,8 @@ public interface IFilesService
         string contentType,
         long length,
         CancellationToken cancellationToken);
+
+    Task<Result<FileDownload>> DownloadAsync(Guid id, CancellationToken cancellationToken);
 }
 `;
 }
@@ -860,7 +811,7 @@ function renderFilesService(ns, dapperOnly = false) {
     ? '        await _files.InsertAsync(entity, cancellationToken);'
     : '        _dbContext.StoredFiles.Add(entity);\n        await _dbContext.SaveChangesAsync(cancellationToken);';
 
-  return `using ${ns}.Application.Abstractions.Persistence;
+  return `${dapperOnly ? '' : 'using Microsoft.EntityFrameworkCore;\n'}using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Abstractions.Storage;
 using ${ns}.Application.Common.Results;
 using ${ns}.Application.Modules.Files.DTOs;
@@ -925,60 +876,10 @@ ${persistCall}
 
         return Result.Success(dto);
     }
-}
-`;
-}
 
-/**
- * @param {string} ns
- * @param {{ authEnabled?: boolean }} [options]
- */
-function renderFilesServiceController(ns, { authEnabled = false } = {}) {
-  const authUsing = authEnabled ? 'using Microsoft.AspNetCore.Authorization;\n' : '';
-  const authAttr = authEnabled ? '[Authorize]\n' : '';
-
-  return `${authUsing}using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
-using ${ns}.API.Contracts;
-using ${ns}.Application.Abstractions.Storage;
-using ${ns}.Application.Modules.Files.Interfaces;
-
-namespace ${ns}.API.Controllers;
-
-${authAttr}[ApiController]
-public sealed class FilesController : ApiControllerBase
-{
-    private readonly IFilesService _service;
-
-    public FilesController(IFilesService service)
+    public async Task<Result<FileDownload>> DownloadAsync(Guid id, CancellationToken cancellationToken)
     {
-        _service = service;
-    }
-
-    [HttpPost(Router.Files.Upload)]
-    [RequestSizeLimit(FileUploadPolicy.MaxUploadBytes)]
-    public async Task<IActionResult> Upload(
-        IFormFile file,
-        CancellationToken cancellationToken)
-    {
-        if (file is null || file.Length == 0)
-        {
-            return BadRequest("A non-empty file is required.");
-        }
-
-        if (file.Length > FileUploadPolicy.MaxUploadBytes)
-        {
-            return BadRequest($"File exceeds the maximum allowed size of {FileUploadPolicy.MaxUploadBytes} bytes.");
-        }
-
-        await using var stream = file.OpenReadStream();
-        var result = await _service.UploadAsync(
-            stream,
-            file.FileName,
-            file.ContentType,
-            file.Length,
-            cancellationToken);
-        return ToActionResult(result);
+${renderDownloadBody(dapperOnly, 'id')}
     }
 }
 `;
@@ -996,30 +897,29 @@ function renderFilesMinimalEndpoints(ns, { servicesMode = false, authEnabled = f
     'using Microsoft.AspNetCore.Routing;',
     `using ${ns}.API.Contracts;`,
     `using ${ns}.Application.Abstractions.Storage;`,
+    ...(servicesMode
+      ? [`using ${ns}.Application.Modules.Files.Interfaces;`]
+      : [
+          'using MediatR;',
+          `using ${ns}.Application.Features.Files.Commands.Upload;`,
+          `using ${ns}.Application.Features.Files.Queries.Download;`,
+        ]),
   ];
 
-  if (servicesMode) {
-    usings.push(`using ${ns}.Application.Modules.Files.Interfaces;`);
-  } else {
-    usings.push('using MediatR;');
-    usings.push(`using ${ns}.Application.Features.Files.Commands.Upload;`);
-  }
-
-  const handlerParam = servicesMode ? 'IFilesService service' : 'ISender sender';
-  const invokeBlock = servicesMode
-    ? `            var result = await service.UploadAsync(
+  const handler = servicesMode ? 'IFilesService service' : 'ISender sender';
+  const upload = servicesMode
+    ? `service.UploadAsync(
                 stream,
                 file.FileName,
                 file.ContentType,
                 file.Length,
-                cancellationToken);`
-    : `            var command = new UploadFileCommand(
-                stream,
-                file.FileName,
-                file.ContentType,
-                file.Length);
-            var result = await sender.Send(command, cancellationToken);`;
-
+                cancellationToken)`
+    : `sender.Send(
+                new UploadFileCommand(stream, file.FileName, file.ContentType, file.Length),
+                cancellationToken)`;
+  const download = servicesMode
+    ? 'service.DownloadAsync(id, cancellationToken)'
+    : 'sender.Send(new DownloadFileQuery(id), cancellationToken)';
   const authChain = authEnabled ? '\n            .RequireAuthorization()' : '';
 
   return `${usings.join('\n')}
@@ -1032,27 +932,44 @@ public static class FilesEndpoints
     {
         app.MapPost(Router.Files.Upload, async (
             IFormFile file,
-            ${handlerParam},
+            ${handler},
             CancellationToken cancellationToken) =>
         {
-            if (file is null || file.Length == 0)
-            {
-                return Results.BadRequest("A non-empty file is required.");
-            }
-
-            if (file.Length > FileUploadPolicy.MaxUploadBytes)
-            {
-                return Results.BadRequest($"File exceeds the maximum allowed size of {FileUploadPolicy.MaxUploadBytes} bytes.");
-            }
-
             await using var stream = file.OpenReadStream();
-${invokeBlock}
-            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+            var result = await ${upload};
+            return result.IsSuccess
+                ? Results.Ok(result.Value)
+                : EndpointResults.Problem(result.Error);
         })
+            // Called by API clients with a bearer token or a SameSite cookie, not by HTML forms.
             .DisableAntiforgery()
-            .WithMetadata(new RequestSizeLimitAttribute(FileUploadPolicy.MaxUploadBytes))${authChain}
+            .WithMetadata(new RequestSizeLimitAttribute(FileUploadPolicy.MaxRequestBytes))${authChain}
             .WithTags("Files")
             .WithName("UploadFile");
+
+        app.MapGet(Router.Files.Download, async (
+            Guid id,
+            HttpResponse response,
+            ${handler},
+            CancellationToken cancellationToken) =>
+        {
+            var result = await ${download};
+            if (result.IsFailure)
+            {
+                return EndpointResults.Problem(result.Error);
+            }
+
+            var file = result.Value;
+${renderFileResponseHeaders('response.Headers', '            ')}
+            var isImage = file.ContentType.StartsWith("image/", StringComparison.Ordinal);
+            return Results.File(
+                file.Content,
+                file.ContentType,
+                isImage ? null : file.FileName,
+                enableRangeProcessing: true);
+        })${authChain}
+            .WithTags("Files")
+            .WithName("DownloadFile");
 
         return app;
     }
@@ -1071,6 +988,8 @@ namespace ${ns}.Application.Abstractions.Persistence;
 public interface IFilesRepository
 {
     Task InsertAsync(StoredFile entity, CancellationToken cancellationToken);
+
+    Task<StoredFile?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 }
 `;
 }
@@ -1082,6 +1001,7 @@ public interface IFilesRepository
 function renderFilesRepository(ns, database = 'sqlserver') {
   const table = database === 'sqlserver' ? '[Files]' : '\\"Files\\"';
   const q = (name) => (database === 'sqlserver' ? `[${name}]` : `\\"${name}\\"`);
+  const columns = ['Id', 'CreatedAtUtc', 'IsDeleted', 'RowVersion', 'FileName', 'ContentType', 'Size', 'StoragePath'];
 
   return `using Dapper;
 using ${ns}.Application.Abstractions.Persistence;
@@ -1100,13 +1020,23 @@ public sealed class FilesRepository : IFilesRepository
 
     public async Task InsertAsync(StoredFile entity, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         entity.CreatedAtUtc = DateTime.UtcNow;
         entity.IsDeleted = false;
+        entity.RowVersion = Guid.NewGuid().ToByteArray();
         using var connection = _connections.CreateConnection();
-        await connection.ExecuteAsync(
-            $"INSERT INTO ${table} (${q('Id')}, ${q('CreatedAtUtc')}, ${q('IsDeleted')}, ${q('FileName')}, ${q('ContentType')}, ${q('Size')}, ${q('StoragePath')}) VALUES (@Id, @CreatedAtUtc, @IsDeleted, @FileName, @ContentType, @Size, @StoragePath)",
-            entity);
+        await connection.ExecuteAsync(new CommandDefinition(
+            "INSERT INTO ${table} (${columns.map(q).join(', ')}) VALUES (${columns.map((name) => `@${name}`).join(', ')})",
+            entity,
+            cancellationToken: cancellationToken));
+    }
+
+    public async Task<StoredFile?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var connection = _connections.CreateConnection();
+        return await connection.QuerySingleOrDefaultAsync<StoredFile>(new CommandDefinition(
+            "SELECT ${columns.map(q).join(', ')} FROM ${table} WHERE ${q('Id')} = @Id AND ${q('IsDeleted')} = ${database === 'postgresql' ? 'FALSE' : '0'}",
+            new { Id = id },
+            cancellationToken: cancellationToken));
     }
 }
 `;

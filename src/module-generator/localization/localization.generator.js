@@ -1,3 +1,4 @@
+import { insertBeforeRun, prependUsing } from '../../feature-generator/backend/source-text.js';
 import {
   finalizePlan,
   paths,
@@ -132,10 +133,28 @@ public static class LanguageSeeder
             IsActive = true,
             SortOrder = 0,
         });
+        db.Set<Language>().Add(new Language
+        {
+            Code = "ar",
+            Name = "Arabic",
+            NativeName = "العربية",
+            IsDefault = false,
+            IsActive = true,
+            SortOrder = 1,
+        });
         await db.SaveChangesAsync(ct);
     }
 }
 `,
+  });
+
+  registryUpdates.push({
+    relativePath: paths.api('Program.cs'),
+    update: (existing) =>
+      insertBeforeRun(
+        prependUsing(existing, `using ${ns}.Infrastructure.Localization;`),
+        'await LanguageSeeder.SeedAsync(app.Services);',
+      ),
   });
 
   if (isMinimalApi(config)) {
