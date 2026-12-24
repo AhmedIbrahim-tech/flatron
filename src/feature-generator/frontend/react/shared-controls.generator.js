@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { templatesRoot } from '../../../utils/filesystem.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
+import { usesFetchClient } from '../../feature-profile.js';
 import { frontendSourceName } from '../emit-language.js';
+import { SAVE_FILE } from '../save-file-source.js';
 
 /**
  * Plan the shared, reusable React form controls used by generated feature
@@ -27,6 +29,8 @@ export function planSharedReactControls(config = {}) {
     [typesBase('stored-file.types.ts'), STORED_FILE_TYPES],
     [typesBase('lookup.types.ts'), LOOKUP_TYPES],
     [componentsBase('StoredImage.tsx'), STORED_IMAGE],
+    [componentsBase('StoredFileLink.tsx'), renderStoredFileLink(usesFetchClient(config))],
+    [getFrontendFilePath(config, 'src', 'shared', 'utils', 'save-file.ts'), SAVE_FILE],
     [hooksBase('use-confirm-dialog.tsx'), readConfirmDialogHook()],
     [hooksBase('use-lookup-options.ts'), USE_LOOKUP_OPTIONS],
     [hooksBase('use-file-upload.ts'), USE_FILE_UPLOAD],
@@ -124,6 +128,62 @@ export function StoredImage({ fileId, alt = "", className }: StoredImageProps) {
   return <img src={image.url} alt={alt} className={className} />;
 }
 `;
+
+/**
+ * @param {boolean} usesFetch
+ */
+function renderStoredFileLink(usesFetch) {
+  const disposition = usesFetch
+    ? 'response.headers.get("content-disposition")'
+    : 'String(response.headers["content-disposition"] ?? "")';
+  return `"use client";
+
+import { useState } from "react";
+import { apiClient } from "@/lib/api/api-client";
+import { fileNameFrom, saveFile } from "@/shared/utils/save-file";
+
+type StoredFileLinkProps = {
+  fileId: string;
+  label?: string;
+};
+
+/**
+ * Downloads an uploaded file. The files endpoint requires the signed-in user,
+ * which a plain link cannot provide, so the file is fetched through the API client.
+ */
+export function StoredFileLink({ fileId, label = "Download" }: StoredFileLinkProps) {
+  const [isLoading, setIsLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const download = async () => {
+    setIsLoading(true);
+    setFailed(false);
+    try {
+      const response = await apiClient.get<Blob>("/api/v1/Files/" + fileId, {
+        responseType: "blob",
+      });
+      const fileName = fileNameFrom(${disposition});
+      saveFile(response.data, fileName ?? "file-" + fileId.slice(0, 8));
+    } catch {
+      setFailed(true);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      className="text-sm text-zinc-900 underline disabled:opacity-60"
+      disabled={isLoading}
+      onClick={() => void download()}
+    >
+      {failed ? "Download failed, try again" : label}
+    </button>
+  );
+}
+`;
+}
 
 const LOOKUP_TYPES = `export type LookupOption = {
   id: string;
@@ -489,7 +549,7 @@ function renderUploadField(name) {
               key={id}
               className="flex items-center justify-between rounded-md border border-zinc-200 px-3 py-1.5 text-sm text-zinc-800"
             >
-              <span className="truncate">{file?.fileName ?? "Saved file"}</span>
+              <StoredFileLink fileId={id} label={file?.fileName ?? "Saved file"} />
               <button
                 type="button"
                 className="text-xs text-red-600 underline"
@@ -503,7 +563,12 @@ function renderUploadField(name) {
 
   return `"use client";
 
-${isImage ? 'import { StoredImage } from "@/shared/components/StoredImage";\n' : ''}import { useFileUpload } from "@/shared/hooks/use-file-upload";
+${
+    isImage
+      ? 'import { StoredImage } from "@/shared/components/StoredImage";'
+      : 'import { StoredFileLink } from "@/shared/components/StoredFileLink";'
+  }
+import { useFileUpload } from "@/shared/hooks/use-file-upload";
 
 type BaseUploadProps = {
   accept?: string;

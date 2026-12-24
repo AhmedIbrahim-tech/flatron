@@ -335,7 +335,7 @@ function baseDescriptor(base) {
     enumDecl: /** @type {string | null} */ (null),
     optionsConst: /** @type {string | null} */ (null),
     needsLookupType: false,
-    showsStoredImage: false,
+    storedMedia: null,
     controls: {
       controller: false,
       lookupSelect: false,
@@ -578,7 +578,7 @@ function mediaDescriptor(descriptor, field) {
   const isImage = field.kind === 'image';
   const { nullable, label } = descriptor;
 
-  descriptor.showsStoredImage = isImage;
+  descriptor.storedMedia = isImage ? 'StoredImage' : 'StoredFileLink';
   descriptor.controls.controller = true;
   if (isImage) {
     descriptor.controls.imageUpload = true;
@@ -629,7 +629,13 @@ function mediaDescriptor(descriptor, field) {
 
     descriptor.tableCell = isImage
       ? `{item.${idsCamel}[0] ? <StoredImage fileId={item.${idsCamel}[0]} className="h-8 w-8 rounded object-cover" /> : "—"}`
-      : `{item.${idsCamel}.length ? \`\${item.${idsCamel}.length} file(s)\` : "—"}`;
+      : `{item.${idsCamel}.length
+                  ? item.${idsCamel}.map((id, index) => (
+                      <span key={id} className="mr-2">
+                        <StoredFileLink fileId={id} label={\`File \${index + 1}\`} />
+                      </span>
+                    ))
+                  : "—"}`;
     descriptor.publicValue = descriptor.tableCell;
     return descriptor;
   }
@@ -656,17 +662,18 @@ function mediaDescriptor(descriptor, field) {
 
   descriptor.tableCell = isImage
     ? `{item.${idCamel} ? <StoredImage fileId={item.${idCamel}} className="h-8 w-8 rounded object-cover" /> : "—"}`
-    : `{item.${idCamel} ? "Attached" : "—"}`;
+    : `{item.${idCamel} ? <StoredFileLink fileId={item.${idCamel}} /> : "—"}`;
   descriptor.publicValue = descriptor.tableCell;
   return descriptor;
 }
 
 /**
- * Import needed by the cells of the given fields when they show stored images.
+ * Imports needed by the cells of the given fields to show stored images and files.
  * @param {ReturnType<typeof baseDescriptor>[]} fields
  */
-export function storedImageImport(fields) {
-  return fields.some((field) => field.showsStoredImage)
-    ? 'import { StoredImage } from "@/shared/components/StoredImage";\n'
-    : '';
+export function storedMediaImports(fields) {
+  return ['StoredFileLink', 'StoredImage']
+    .filter((name) => fields.some((field) => field.storedMedia === name))
+    .map((name) => `import { ${name} } from "@/shared/components/${name}";\n`)
+    .join('');
 }

@@ -1,4 +1,4 @@
-import { describeField, storedImageImport } from './field-view.js';
+import { describeField, storedMediaImports } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
@@ -197,7 +197,7 @@ function renderPublicListPage(config) {
 
   return `import Link from "next/link";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedImageImport(fields)}${enumOptionImport}${typeImport}
+${storedMediaImports(fields)}${enumOptionImport}${typeImport}
 export default async function ${Plural}PublicPage() {
 ${loadCall}
 
@@ -281,7 +281,7 @@ function renderPublicDetailPage(config) {
   return `import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedImageImport(fields)}${enumOptionImport}
+${storedMediaImports(fields)}${enumOptionImport}
 type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };

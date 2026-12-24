@@ -69,15 +69,17 @@ export function planAngularFeatureFiles(config) {
     ),
     contents: renderTableComponent(ctx),
   });
-  files.push({
-    relativePath: path.join(
-      base,
-      'components',
-      `${ctx.kebab}-filters`,
-      `${ctx.kebab}-filters.component.ts`,
-    ),
-    contents: renderFiltersComponent(ctx),
-  });
+  if (ctx.ops.search) {
+    files.push({
+      relativePath: path.join(
+        base,
+        'components',
+        `${ctx.kebab}-filters`,
+        `${ctx.kebab}-filters.component.ts`,
+      ),
+      contents: renderFiltersComponent(ctx),
+    });
+  }
 
   files.push({
     relativePath: path.join(
@@ -1253,8 +1255,12 @@ function tableCellExpression(field) {
   }
   if (field.kind === 'file') {
     return field.multiple
-      ? `{{ item.${field.control}.length }}`
-      : `{{ item.${field.control} ? "Attached" : "—" }}`;
+      ? `@for (fileId of item.${field.control}; track fileId) {
+                  <app-stored-file-link class="mr-2" [fileId]="fileId" [label]="'File ' + ($index + 1)" />
+                } @empty { — }`
+      : `@if (item.${field.control}; as fileId) {
+                  <app-stored-file-link [fileId]="fileId" />
+                } @else { — }`;
   }
   // Angular warns about a fallback on values that can never be null.
   return field.readType.includes('null')
@@ -1343,15 +1349,21 @@ ${actionButtons.join('\n')}
         .map((field) => `${field.enumName}Options`),
     ),
   );
-  const showsImages = columns.some((field) => field.kind === 'image');
+  const storedMedia = [
+    { kind: 'file', component: 'StoredFileLinkComponent', file: 'stored-file-link' },
+    { kind: 'image', component: 'StoredImageComponent', file: 'stored-image' },
+  ].filter(({ kind }) => columns.some((field) => field.kind === kind));
+  const mediaImports = storedMedia
+    .map(({ component, file }) => `import { ${component} } from "../../../../shared/components/${file}.component";\n`)
+    .join('');
 
   return `import { Component, input, output } from "@angular/core";
-${showsImages ? 'import { StoredImageComponent } from "../../../../shared/components/stored-image.component";\n' : ''}${enumOptions.length ? `import { ${enumOptions.join(', ')} } from "../../models/${ctx.kebab}.model";\n` : ''}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
+${mediaImports}${enumOptions.length ? `import { ${enumOptions.join(', ')} } from "../../models/${ctx.kebab}.model";\n` : ''}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
 
 @Component({
   selector: "app-${ctx.kebab}-table",
   standalone: true,
-${showsImages ? '  imports: [StoredImageComponent],\n' : ''}  template: \`
+${storedMedia.length ? `  imports: [${storedMedia.map(({ component }) => component).join(', ')}],\n` : ''}  template: \`
     @if (items().length === 0) {
       <p class="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
         No ${ctx.enPlural.toLowerCase()} found.
@@ -1464,17 +1476,20 @@ function renderListPage(ctx) {
       ${ctx.Singular}Actions.load${ctx.Plural}({
         query: {
           page: this.page,
-          pageSize: this.pageSize,
-          search: this.search ?? undefined,
+          pageSize: this.pageSize,${
+            ctx.ops.search ? '\n          search: this.search ?? undefined,' : ''
+          }
         },
       }),
     );
   }`);
-  methods.push(`  onSearch(term: string): void {
+  if (ctx.ops.search) {
+    methods.push(`  onSearch(term: string): void {
     this.search = term || null;
     this.page = 1;
     this.load();
   }`);
+  }
   methods.push(`  previous(): void {
     if (this.page > 1) {
       this.page -= 1;
@@ -1514,8 +1529,11 @@ function renderListPage(ctx) {
 
   return `import { Component, OnInit, inject } from "@angular/core";
 ${routerImport}import { Store } from "@ngrx/store";
-import { ${ctx.Singular}FiltersComponent } from "../../components/${ctx.kebab}-filters/${ctx.kebab}-filters.component";
-import { ${ctx.Singular}TableComponent } from "../../components/${ctx.kebab}-table/${ctx.kebab}-table.component";
+${
+    ctx.ops.search
+      ? `import { ${ctx.Singular}FiltersComponent } from "../../components/${ctx.kebab}-filters/${ctx.kebab}-filters.component";\n`
+      : ''
+  }import { ${ctx.Singular}TableComponent } from "../../components/${ctx.kebab}-table/${ctx.kebab}-table.component";
 import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
 import {
   select${ctx.Singular}Error,
@@ -1526,7 +1544,7 @@ import {
 @Component({
   selector: "app-${ctx.kebabPlural}-page",
   standalone: true,
-  imports: [${ctx.Singular}FiltersComponent, ${ctx.Singular}TableComponent],
+  imports: [${ctx.ops.search ? `${ctx.Singular}FiltersComponent, ` : ''}${ctx.Singular}TableComponent],
   template: \`
     <main class="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-10">
       <header class="flex flex-wrap items-center justify-between gap-4">
@@ -1539,9 +1557,7 @@ import {
 ${createButton}
       </header>
 
-      <app-${ctx.kebab}-filters (search)="onSearch($event)" />
-
-      @if (error(); as message) {
+${ctx.ops.search ? `      <app-${ctx.kebab}-filters (search)="onSearch($event)" />\n\n` : ''}      @if (error(); as message) {
         <p class="text-sm text-red-600" role="alert">{{ message }}</p>
       }
 
@@ -1586,8 +1602,7 @@ ${routerField}
 
   private page = 1;
   private readonly pageSize = 10;
-  private search: string | null = null;
-
+${ctx.ops.search ? '  private search: string | null = null;\n' : ''}
   ngOnInit(): void {
     this.load();
   }
