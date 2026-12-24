@@ -49,7 +49,7 @@ async function replaceStagingName(clientDir, name) {
   }
 }
 
-export async function setClientPackageName(clientDir, packageName) {
+async function setClientPackageName(clientDir, packageName) {
   const packageJsonPath = path.join(clientDir, 'package.json');
   if (!(await pathExists(packageJsonPath))) {
     return;

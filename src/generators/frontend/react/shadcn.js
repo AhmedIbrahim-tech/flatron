@@ -51,7 +51,7 @@ const THEME_TOKENS = [
   ['sidebar-ring', 'oklch(0.705 0.015 286.067)', 'oklch(0.552 0.016 285.938)'],
 ];
 
-export function renderShadcnStylesheet() {
+function renderShadcnStylesheet() {
   const lines = (format) => THEME_TOKENS.map(format).join('\n');
   return `@import "tailwindcss";
 @import "tw-animate-css";

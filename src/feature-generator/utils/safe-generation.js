@@ -1,4 +1,4 @@
-export const RESERVED_FEATURE_NAMES = new Set([
+const RESERVED_FEATURE_NAMES = new Set([
   'API',
   'Application',
   'Domain',

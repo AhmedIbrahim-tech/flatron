@@ -126,7 +126,7 @@ function foreignKey(sql, table, column, target, onDelete = 'NO ACTION') {
   return `CONSTRAINT ${sql.id(`FK_${table}_${column}`)} FOREIGN KEY (${sql.id(column)}) REFERENCES ${sql.id(target)} (${sql.id('Id')}) ON DELETE ${onDelete}`;
 }
 
-export function renderFeatureSchema(config) {
+function renderFeatureSchema(config) {
   const sql = dialect(config.database);
   const groups = groupFields(config.fields);
   const table = config.feature.pluralName;
@@ -177,7 +177,7 @@ export function renderFeatureSchema(config) {
   return `-- ${table}: tables used by the generated Dapper repository. Safe to run more than once.\n\n${statements.join('\n\n')}\n`;
 }
 
-export function renderFilesSchema(database) {
+function renderFilesSchema(database) {
   const sql = dialect(database);
   const text = (name, maxLength) => `${sql.id(name)} ${sql.type({ type: 'string', maxLength })} NOT NULL`;
   return `-- Metadata of uploaded images and files. Safe to run more than once.\n\n${createTable(sql, FILES_TABLE, [

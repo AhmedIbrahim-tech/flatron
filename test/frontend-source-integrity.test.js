@@ -644,7 +644,7 @@ test('Bootstrap projects contain no utility classes of the other styling option'
   };
   const stylesheet =
     BOOTSTRAP_STYLESHEET +
-    fs.readFileSync(path.join(templatesRoot(), 'frontend/angular/src/styles/app-shell.css'), 'utf8');
+    fs.readFileSync(path.join(templatesRoot(), 'frontend/shared/src/styles/app-shell.css'), 'utf8');
 
   for (const library of ['react', 'angular']) {
     const manifest = manifestFor(library);

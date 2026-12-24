@@ -7,7 +7,7 @@ const GUID_SCHEMA = 'z.guid()';
 const NUMERIC_TYPES = new Set(['int', 'long', 'decimal', 'double']);
 const DATE_TYPES = new Set(['DateTime', 'DateTimeOffset']);
 
-export function classifyField(field) {
+function classifyField(field) {
   const kind = field.kind;
   if (kind === 'enum') {
     return 'enum';

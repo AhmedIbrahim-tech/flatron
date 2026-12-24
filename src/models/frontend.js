@@ -1,4 +1,4 @@
-export function isReactFramework(value) {
+function isReactFramework(value) {
   return value === 'next' || value === 'vite';
 }
 

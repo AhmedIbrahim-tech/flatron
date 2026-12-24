@@ -26,7 +26,7 @@ import { describeMigrationCommand, presentationProject } from '../src/utils/ef-m
 import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
 import { readManifest } from '../src/feature-generator/utils/manifest.js';
-import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit.generator.js';
+import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit-backend.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 
@@ -313,4 +313,26 @@ test('the contract exposes every module and option', () => {
   assert.deepEqual(Object.keys(contract.modules), Object.keys(MODULES));
   assert.ok(contract.options.orm.supported.includes('dapper'));
   assert.doesNotThrow(() => JSON.stringify(contract));
+});
+
+test('a relationship to a feature that does not exist fails before any file is written', (t) => {
+  const cwd = tempProject(t);
+  const manifest = {
+    projectName: 'Demo',
+    mode: 'backend-only',
+    backend: api({ authentication: 'none' }),
+    frontend: { enabled: false },
+    paths: { backend: '.', frontend: null },
+    modules: {},
+    features: {},
+  };
+  fs.writeFileSync(path.join(cwd, '.fullstack-app.json'), JSON.stringify(manifest));
+  const result = spawnSync(
+    process.execPath,
+    [cli, 'create', 'feature', 'Product', '--field', 'Brand:relationship:target=Brand:type=many-to-one', '--yes'],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr + result.stdout, /Relationship target "Brand" was not found in project features/);
+  assert.deepEqual(fs.readdirSync(cwd), ['.fullstack-app.json']);
 });

@@ -49,15 +49,3 @@ export function saveUserPreferences(preferences) {
     return false;
   }
 }
-
-export function clearUserPreferences() {
-  try {
-    const filePath = getUserPreferencesPath();
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}

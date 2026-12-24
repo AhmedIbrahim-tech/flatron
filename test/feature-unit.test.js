@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { deriveFeatureNames, pluralizeWord, pluralizePascal } from '../src/feature-generator/utils/feature-naming.js';
 import { parseFieldFlag } from '../src/feature-generator/fields/field-parser.js';
 import { normalizeField, toCSharpType, toTypeScriptType } from '../src/feature-generator/fields/field-types.js';
-import { validateDeleteBehavior, buildForeignKeyName, validateTargetExists } from '../src/feature-generator/fields/relationship.js';
+import { validateDeleteBehavior } from '../src/feature-generator/fields/relationship.js';
 import { resolveFrontendStrategy } from '../src/feature-generator/utils/manifest.js';
 import { validateFeatureName } from '../src/feature-generator/utils/safe-generation.js';
 
@@ -63,20 +63,6 @@ test('reject dangerous field tokens', () => {
 test('delete behavior validation', () => {
   assert.equal(validateDeleteBehavior('restrict'), 'Restrict');
   assert.throws(() => validateDeleteBehavior('explode'));
-});
-
-test('FK naming', () => {
-  assert.equal(buildForeignKeyName('Category'), 'CategoryId');
-});
-
-test('target exists in manifest', () => {
-  const manifest = {
-    features: {
-      categories: { entity: 'Category', plural: 'Categories' },
-    },
-  };
-  assert.equal(validateTargetExists(manifest, 'Category').ok, true);
-  assert.equal(validateTargetExists(manifest, 'Brand').ok, false);
 });
 
 test('type mapping', () => {

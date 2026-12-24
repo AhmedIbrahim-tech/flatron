@@ -68,7 +68,7 @@ export function planAuthAngularModule(config) {
   return { files, registryUpdates };
 }
 
-export function buildAngularAppConfigUpdate(existing) {
+function buildAngularAppConfigUpdate(existing) {
   if (!existing || !existing.includes('withInterceptors(')) {
     return existing;
   }
@@ -105,7 +105,7 @@ export function buildAngularAppConfigUpdate(existing) {
   return content;
 }
 
-export function buildAngularRoutesGuardUpdate(existing) {
+function buildAngularRoutesGuardUpdate(existing) {
   if (!existing || existing.includes('authGuard')) {
     return existing;
   }
@@ -126,7 +126,7 @@ export function buildAngularRoutesGuardUpdate(existing) {
   return content;
 }
 
-export function buildAngularAccountMenuUpdate(existing) {
+function buildAngularAccountMenuUpdate(existing) {
   const link = /<a routerLink="\/login" class="ui-btn ui-btn-ghost">[^<]*<\/a>/;
   if (!existing || existing.includes('AccountMenuComponent') || !link.test(existing)) {
     return existing;

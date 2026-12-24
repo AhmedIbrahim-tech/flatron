@@ -9,8 +9,8 @@ import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import {
   resolveReactOverlayProfile,
-  renderApiClientSource,
 } from '../src/generators/frontend/react/react-common.generator.js';
+import { renderApiClient } from '../src/generators/frontend/react/react-variants.js';
 import { planAuthFrontend } from '../src/module-generator/auth/auth-frontend.generator.js';
 
 function productConfig(architecture) {
@@ -73,7 +73,7 @@ test('CQRS mode still generates MediatR handlers', () => {
 });
 
 test('Fetch frontend api-client does not import axios', () => {
-  const source = renderApiClientSource({ httpClient: 'fetch' });
+  const source = renderApiClient('fetch');
   assert.doesNotMatch(source, /axios/);
   assert.match(source, /fetch\(/);
   const profile = resolveReactOverlayProfile({ httpClient: 'fetch' });

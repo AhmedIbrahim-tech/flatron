@@ -21,7 +21,7 @@ const IGNORED_DIRECTORIES = new Set([
 
 const MAX_TRACKED_FILE_BYTES = 10 * 1024 * 1024;
 
-export const GENERATED_FILES_INDEX = path.join('.flatron', 'generated-files.json');
+const GENERATED_FILES_INDEX = path.join('.flatron', 'generated-files.json');
 
 export function toPortablePath(relativePath) {
   return relativePath.replaceAll('\\', '/');
@@ -32,7 +32,7 @@ export function hashContents(contents) {
   return createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex');
 }
 
-export async function snapshotProject(root) {
+async function snapshotProject(root) {
   const files = new Map();
 
   async function visit(directory) {
@@ -59,7 +59,7 @@ export async function snapshotProject(root) {
   return files;
 }
 
-export function diffSnapshots(before, after) {
+function diffSnapshots(before, after) {
   const added = [];
   const modified = [];
   const deleted = [];
@@ -94,7 +94,7 @@ async function removeEmptyParents(root, relativeDirectory) {
   }
 }
 
-export async function restoreSnapshot(root, before) {
+async function restoreSnapshot(root, before) {
   const changes = diffSnapshots(before, await snapshotProject(root));
 
   for (const file of [...changes.modified, ...changes.deleted]) {

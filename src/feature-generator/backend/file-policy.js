@@ -110,7 +110,7 @@ export function extendFileUploadPolicy(source, { maxUploadBytes, imageOnly }) {
     });
 }
 
-export function upsertFileFieldRules(source, config) {
+function upsertFileFieldRules(source, config) {
   const text = source.replaceAll('\r\n', '\n');
   const table = FILE_FIELD_RULES_TABLE.exec(text);
   if (!table) {
@@ -139,7 +139,7 @@ function renderExtensionEntries(entries) {
     .join('\n');
 }
 
-export function renderFileFieldRules(ns) {
+function renderFileFieldRules(ns) {
   return `using ${ns}.Application.Common.Results;
 using ${ns}.Domain.Entities;
 

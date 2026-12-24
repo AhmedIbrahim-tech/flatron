@@ -79,11 +79,9 @@ export async function generateAngularFrontend(options) {
 
   logger.success('Frontend dependencies installed');
 
-  await copyTemplate(
-    path.join(templatesRoot(), 'frontend', 'angular'),
-    clientDir,
-    options.replacements,
-  );
+  for (const source of ['shared', 'angular']) {
+    await copyTemplate(path.join(templatesRoot(), 'frontend', source), clientDir, options.replacements);
+  }
 
   const postcssRc = path.join(clientDir, '.postcssrc.json');
   const postcssConfig = path.join(clientDir, 'postcss.config.json');

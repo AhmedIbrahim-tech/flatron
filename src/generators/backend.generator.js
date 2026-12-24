@@ -720,7 +720,7 @@ async function writePresentationDi(targetDir, pascalName, config, presentationFo
   }
 }
 
-export async function writeGlobalUsings(backendDir, pascalName, config, presentationFolder) {
+async function writeGlobalUsings(backendDir, pascalName, config, presentationFolder) {
   const domainUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -1146,7 +1146,7 @@ internal static class PostgreSqlTypeHandlers
 `;
 }
 
-export function renderSqliteTypeHandlers(ns) {
+function renderSqliteTypeHandlers(ns) {
   return `using System.Data;
 using System.Globalization;
 using Dapper;

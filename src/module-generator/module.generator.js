@@ -32,16 +32,15 @@ import {
   planAuthRegistryUpdates,
   getAuthAppsettingsPatch,
   AUTH_BACKEND_ORCHESTRATION_NOTES,
-  authBackendConflictPaths,
   resolveEffectiveAuthMode,
-  isCookieAuthMode,
 } from './auth/auth-backend.generator.js';
-import { assertBackendCompatibility } from '../models/backend.js';
+import { assertBackendCompatibility, isCookieAuthMode } from '../models/backend.js';
 import { planAuthFrontend } from './auth/auth-frontend.generator.js';
 import { patchProgramForAuth } from './auth/auth-program-patch.js';
 import { planUsersModule } from './users/users.generator.js';
 import { planPermissionsModule } from './permissions/permissions.generator.js';
-import { planAuditModule, planProtectedAuditEndpoints } from './audit/audit.generator.js';
+import { planAuditModule } from './audit/audit.generator.js';
+import { planProtectedAuditEndpoints } from './audit/audit-backend.generator.js';
 import { planNotificationsModule } from './notifications/notifications.generator.js';
 import { planLocalizationModule } from './localization/localization.generator.js';
 import { planRichTextModule } from './rich-text/rich-text.generator.js';
@@ -899,5 +898,3 @@ function pascal(value) {
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join('');
 }
-
-export { findProjectRoot, authBackendConflictPaths };

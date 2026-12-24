@@ -161,7 +161,7 @@ export function commonUsings(config) {
   return usings;
 }
 
-export function fieldProperty(field) {
+function fieldProperty(field) {
   const type = toCSharpType(field);
   const init = csharpDefaultInitializer(field);
   return `    public ${type} ${field.name} { get; init; }${init}`;
@@ -988,7 +988,7 @@ ${assignmentSection}
 `;
 }
 
-export function validationRulesForField(field, requestParam = 'command') {
+function validationRulesForField(field, requestParam = 'command') {
   const rules = [];
 
   if (field.kind === 'enum') {
@@ -1141,7 +1141,7 @@ ${rowVersionRule('command')}${rulesBlock}
 `;
 }
 
-export function renderDeleteCommand(config) {
+function renderDeleteCommand(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
 
@@ -1154,7 +1154,7 @@ public sealed record Delete${singularName}Command(Guid Id) : IRequest<Result>;
 `;
 }
 
-export function renderDeleteHandler(config) {
+function renderDeleteHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperDeleteHandler(config);
   }
@@ -1204,7 +1204,7 @@ public sealed class Delete${singularName}CommandHandler
 `;
 }
 
-export function renderRestoreCommand(config) {
+function renderRestoreCommand(config) {
   const { singularName } = config.feature;
   const ns = config.projectName;
 
@@ -1219,7 +1219,7 @@ public sealed record Restore${singularName}Command(Guid Id) : IRequest<Result<${
 `;
 }
 
-export function renderRestoreHandler(config) {
+function renderRestoreHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperRestoreHandler(config);
   }

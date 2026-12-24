@@ -217,7 +217,7 @@ function componentClasses(tokens, tag) {
   return has('text-left') ? ['btn', 'text-start', 'p-0', ...layout] : null;
 }
 
-export function toBootstrapClassList(classes, tag = '') {
+function toBootstrapClassList(classes, tag = '') {
   const tokens = classes.split(/\s+/).filter(Boolean);
   if (tokens.length === 0 || tokens.every((token) => token.startsWith('ui-'))) {
     return classes;

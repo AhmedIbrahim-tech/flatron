@@ -130,7 +130,7 @@ export function planApplicationServiceRegistry(config) {
   };
 }
 
-export function renderServiceCreateDto(config) {
+function renderServiceCreateDto(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
@@ -148,7 +148,7 @@ ${props}
 `;
 }
 
-export function renderServiceUpdateDto(config) {
+function renderServiceUpdateDto(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
@@ -170,7 +170,7 @@ ${props}
 `;
 }
 
-export function renderServiceSearchDto(config) {
+function renderServiceSearchDto(config) {
   const { pluralName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
@@ -187,7 +187,7 @@ public sealed class Search${pluralName}Dto : SearchRequest
 `;
 }
 
-export function renderServiceCreateValidator(config) {
+function renderServiceCreateValidator(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const rules = renderFieldValidators(config);
@@ -206,7 +206,7 @@ public sealed class Create${singularName}Validator : AbstractValidator<Create${s
 `;
 }
 
-export function renderServiceUpdateValidator(config) {
+function renderServiceUpdateValidator(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const rules = renderFieldValidators(config);
@@ -230,7 +230,7 @@ ${rowVersionRule('dto')}${rulesBlock}
 `;
 }
 
-export function renderServiceSearchValidator(config) {
+function renderServiceSearchValidator(config) {
   const { pluralName } = config.feature;
   const ns = config.projectName;
 
@@ -254,7 +254,7 @@ public sealed class Search${pluralName}Validator : AbstractValidator<Search${plu
 `;
 }
 
-export function renderServiceInterface(config) {
+function renderServiceInterface(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
@@ -315,7 +315,7 @@ ${methods.join('\n')}
 `;
 }
 
-export function renderServiceImplementation(config) {
+function renderServiceImplementation(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;

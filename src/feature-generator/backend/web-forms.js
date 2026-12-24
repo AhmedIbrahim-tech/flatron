@@ -175,7 +175,7 @@ export function fieldLabel(name) {
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
 }
 
-export function formRequestLimit(config) {
+function formRequestLimit(config) {
   const files = groupFields(config.fields).media.map(
     (field) =>
       fieldMaxUploadBytes(field)

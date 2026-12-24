@@ -56,7 +56,7 @@ export function entityClrName(config) {
   return `${config.projectName}.Domain.Entities.${config.feature.singularName}`;
 }
 
-export function routerFilePath(configOrManifest) {
+function routerFilePath(configOrManifest) {
   return getBackendFilePath(configOrManifest, 'API', 'Contracts', 'Router.cs');
 }
 
@@ -78,7 +78,7 @@ export function infrastructureDiPath(configOrManifest) {
   );
 }
 
-export function renderCentralRouter(ns) {
+function renderCentralRouter(ns) {
   return `namespace ${ns}.API.Contracts;
 
 public static class Router
@@ -90,7 +90,7 @@ public static class Router
 `;
 }
 
-export function renderRouterNestedClassBody(resourcePath, routes) {
+function renderRouterNestedClassBody(resourcePath, routes) {
   const lines = [`        private const string Prefix = Rule + "${resourcePath}";`];
   for (const route of routes) {
     if (!route.suffix) {
@@ -262,7 +262,7 @@ ${hook}}
 `;
 }
 
-export function renderInfrastructureServiceExtensions(ns, config = {}) {
+function renderInfrastructureServiceExtensions(ns, config = {}) {
   const includeGeneratedHook = config.includeGeneratedHook !== false;
   const lines = [
     'using Microsoft.Extensions.Configuration;',

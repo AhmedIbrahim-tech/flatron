@@ -35,7 +35,7 @@ export function hasFrontend(config) {
   return Boolean(config.frontendStrategy?.library || manifest?.frontend?.library);
 }
 
-export function getBackendArchitecture(config) {
+function getBackendArchitecture(config) {
   const manifest = config.manifest;
   return manifest?.backend?.architecture === 'services' ? 'services' : 'cqrs-mediatr';
 }
@@ -44,7 +44,7 @@ export function isServicesArchitecture(config) {
   return getBackendArchitecture(config) === 'services';
 }
 
-export function getBackendPresentation(config) {
+function getBackendPresentation(config) {
   const manifest = config.manifest;
   return manifest?.backend?.presentation ?? 'controllers';
 }
@@ -163,15 +163,25 @@ export function routerUpdate(config, className, resourcePath, routes) {
 }
 
 export function currentUserAbstraction(config) {
-  const ns = config.projectName;
   const paths = modulePaths(config.manifest);
-  const targetFolder = isWebPresentation(config) ? 'Web' : 'API';
-  const targetFn = isWebPresentation(config) ? paths.web : paths.api;
+  const project = isWebPresentation(config) ? 'Web' : 'API';
+  const projectPath = isWebPresentation(config) ? paths.web : paths.api;
   return [
     {
       writeMode: 'ifMissing',
       relativePath: paths.application('Abstractions', 'Identity', 'ICurrentUser.cs'),
-      contents: `namespace ${ns}.Application.Abstractions.Identity;
+      contents: currentUserSource(config.projectName),
+    },
+    {
+      writeMode: 'ifMissing',
+      relativePath: projectPath('Services', 'CurrentUserService.cs'),
+      contents: currentUserServiceSource(config.projectName, project),
+    },
+  ];
+}
+
+export function currentUserSource(ns) {
+  return `namespace ${ns}.Application.Abstractions.Identity;
 
 public interface ICurrentUser
 {
@@ -185,16 +195,16 @@ public interface ICurrentUser
 
     IReadOnlyList<string> Permissions { get; }
 }
-`,
-    },
-    {
-      writeMode: 'ifMissing',
-      relativePath: targetFn('Services', 'CurrentUserService.cs'),
-      contents: `using System.Security.Claims;
+`;
+}
+
+export function currentUserServiceSource(ns, project, hasAppPermissions = false) {
+  const claimType = hasAppPermissions ? 'AppPermissions.ClaimType' : '"permission"';
+  return `using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using ${ns}.Application.Abstractions.Identity;
-
-namespace ${ns}.${targetFolder}.Services;
+${hasAppPermissions ? `using ${ns}.Application.Common.Authorization;\n` : ''}
+namespace ${ns}.${project}.Services;
 
 public sealed class CurrentUserService : ICurrentUser
 {
@@ -228,12 +238,10 @@ public sealed class CurrentUserService : ICurrentUser
         ?? new List<string>();
 
     public IReadOnlyList<string> Permissions =>
-        Principal?.FindAll("permission").Select(claim => claim.Value).ToList()
+        Principal?.FindAll(${claimType}).Select(claim => claim.Value).ToList()
         ?? new List<string>();
 }
-`,
-    },
-  ];
+`;
 }
 
 export function moduleRegistrationFile(options) {
@@ -296,3 +304,10 @@ export function finalizePlan(plan) {
   };
 }
 
+export function isRealtime(config) {
+  return config.manifest?.backend?.realtime === 'signalr';
+}
+
+export function isRealtimeClient(config) {
+  return isRealtime(config) && config.manifest?.frontend?.realtime === 'signalr';
+}

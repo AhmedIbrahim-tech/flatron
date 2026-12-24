@@ -105,21 +105,13 @@ export function resolveReactOverlayProfile(frontend = {}) {
   };
 }
 
-export function renderApiClientSource(frontend = {}) {
-  const profile = resolveReactOverlayProfile(frontend);
-  const source = renderApiClient(profile.httpClient);
-  return profile.language === 'javascript' ? convertTypeScriptToJavaScript(source) : source;
-}
-
 export async function overlayReactCommon(options) {
   const frontend = options.frontend ?? {};
   const profile = resolveReactOverlayProfile(frontend);
 
-  await copyTemplate(
-    path.join(templatesRoot(), 'frontend', 'react', 'common'),
-    options.clientDir,
-    options.replacements,
-  );
+  for (const source of ['shared', path.join('react', 'common')]) {
+    await copyTemplate(path.join(templatesRoot(), 'frontend', source), options.clientDir, options.replacements);
+  }
 
   await removeSkipPaths(options.clientDir, profile.skipPaths);
 

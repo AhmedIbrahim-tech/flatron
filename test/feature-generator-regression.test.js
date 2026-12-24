@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import { planFrontendFeature } from '../src/feature-generator/frontend/frontend-feature.generator.js';
-import { renderApiClientSource } from '../src/generators/frontend/react/react-common.generator.js';
+import { renderApiClient } from '../src/generators/frontend/react/react-variants.js';
 
 function backendConfig(overrides = {}) {
   const backend = {
@@ -225,7 +225,7 @@ test('Website surface does not register create/edit Vite routes', async () => {
 });
 
 test('Fetch api client supports generics, FormData, and interceptors', () => {
-  const source = renderApiClientSource({ httpClient: 'fetch' });
+  const source = renderApiClient('fetch');
   assert.doesNotMatch(source, /axios/);
   assert.match(source, /instanceof FormData/);
   assert.match(source, /send<T>/);

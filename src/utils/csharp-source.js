@@ -5,7 +5,7 @@ export function ensureTrailingNewline(source) {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
 
-export function findMatchingBrace(source, openIndex) {
+function findMatchingBrace(source, openIndex) {
   if (openIndex < 0 || source[openIndex] !== '{') {
     return -1;
   }
@@ -26,7 +26,7 @@ export function findMatchingBrace(source, openIndex) {
   return -1;
 }
 
-export function findTypeSpan(source, typeName) {
+function findTypeSpan(source, typeName) {
   const pattern = new RegExp(
     `(?:public|internal|file)(?:\\s+(?:static|abstract|sealed|partial))*\\s+(?:class|interface|struct|record)\\s+${typeName}\\b`,
   );

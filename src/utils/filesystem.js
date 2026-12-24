@@ -46,7 +46,7 @@ function applyName(name, replacements) {
   return result;
 }
 
-export function applyReplacements(contents, replacements) {
+function applyReplacements(contents, replacements) {
   let result = contents;
   for (const [token, value] of Object.entries(replacements)) {
     result = result.split(token).join(value);
@@ -73,7 +73,7 @@ export async function copyTemplate(from, to, replacements = {}) {
   await writeFile(to, applyReplacements(raw, replacements));
 }
 
-export function resolveFromSrc(relativeFromSrc) {
+function resolveFromSrc(relativeFromSrc) {
   const srcDir = path.dirname(fileURLToPath(new URL('../index.js', import.meta.url)));
   return path.join(srcDir, relativeFromSrc);
 }

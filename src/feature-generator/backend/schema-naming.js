@@ -5,7 +5,7 @@ import { isMediaMultiple } from '../fields/field-types.js';
 import { isDapperOnly } from './architecture.js';
 
 export const FILES_TABLE = 'Files';
-export const FILE_LINK_COLUMN = 'StoredFileId';
+const FILE_LINK_COLUMN = 'StoredFileId';
 
 export function projectFeatures(config) {
   if (config.projectFeatures) {

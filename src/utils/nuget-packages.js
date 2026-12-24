@@ -37,7 +37,7 @@ export const NET10_NUGET_PACKAGE_VERSIONS = Object.freeze({
   'Newtonsoft.Json': '13.0.4',
 });
 
-export const NUGET_PACKAGE_VERSIONS = Object.freeze({
+const NUGET_PACKAGE_VERSIONS = Object.freeze({
   'net10.0': NET10_NUGET_PACKAGE_VERSIONS,
 });
 

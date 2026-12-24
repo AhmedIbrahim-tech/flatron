@@ -16,7 +16,7 @@ import {
 import {
   loadUserPreferences,
   saveUserPreferences,
-  clearUserPreferences,
+  getUserPreferencesPath,
 } from '../src/utils/user-preferences.js';
 import { resolveReactPackages } from '../src/generators/frontend/react/react-common.generator.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
@@ -210,7 +210,7 @@ test('user preferences save and load in global path', () => {
   if (original) {
     saveUserPreferences(original);
   } else {
-    clearUserPreferences();
+    fs.rmSync(getUserPreferencesPath(), { force: true });
   }
 });
 

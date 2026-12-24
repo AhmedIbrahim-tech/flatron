@@ -98,7 +98,7 @@ export function toCamelCase(pascalName) {
   return pascalName.charAt(0).toLowerCase() + pascalName.slice(1);
 }
 
-export function toKebabCase(pascalName) {
+function toKebabCase(pascalName) {
   return pascalName
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')

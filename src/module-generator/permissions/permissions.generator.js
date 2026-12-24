@@ -6,6 +6,11 @@ import {
   moduleRegistrationFile,
   finalizePlan,
 } from '../modules-orchestrator-helpers.js';
+import {
+  renderHasPermissionAttribute,
+  renderPermissionPolicyProvider,
+  renderPermissionRequirement,
+} from '../auth/auth-presentation.generator.js';
 
 function permissionsRegistryPath(config) {
   const paths = modulePaths(config.manifest);
@@ -79,7 +84,7 @@ export function planPermissionsModule(config) {
         'Authorization',
         'PermissionPolicyProvider.cs',
       ),
-      contents: renderPolicyProvider(ns, presentationNs),
+      contents: renderPermissionPolicyProvider(ns, presentationNs),
     },
     {
       writeMode: 'ifMissing',
@@ -294,23 +299,6 @@ public interface IPermissionService
 `;
 }
 
-function renderPermissionRequirement(ns, presentationNs = 'API') {
-  return `using Microsoft.AspNetCore.Authorization;
-
-namespace ${ns}.${presentationNs}.Authorization;
-
-public sealed class PermissionRequirement : IAuthorizationRequirement
-{
-    public PermissionRequirement(string permission)
-    {
-        Permission = permission;
-    }
-
-    public string Permission { get; }
-}
-`;
-}
-
 function renderPermissionHandler(ns, presentationNs = 'API') {
   return `using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
@@ -363,58 +351,6 @@ public sealed class PermissionAuthorizationHandler
         {
             context.Succeed(requirement);
         }
-    }
-}
-`;
-}
-
-function renderPolicyProvider(ns, presentationNs = 'API') {
-  return `using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Options;
-
-namespace ${ns}.${presentationNs}.Authorization;
-
-public sealed class PermissionPolicyProvider : DefaultAuthorizationPolicyProvider
-{
-    public const string PolicyPrefix = "perm:";
-
-    public PermissionPolicyProvider(IOptions<AuthorizationOptions> options)
-        : base(options)
-    {
-    }
-
-    public override async Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
-    {
-        var existing = await base.GetPolicyAsync(policyName);
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        var permission = policyName.StartsWith(PolicyPrefix, StringComparison.OrdinalIgnoreCase)
-            ? policyName[PolicyPrefix.Length..]
-            : policyName;
-
-        return new AuthorizationPolicyBuilder()
-            .RequireAuthenticatedUser()
-            .AddRequirements(new PermissionRequirement(permission))
-            .Build();
-    }
-}
-`;
-}
-
-function renderHasPermissionAttribute(ns, presentationNs = 'API') {
-  return `using Microsoft.AspNetCore.Authorization;
-using ${ns}.${presentationNs}.Authorization;
-
-namespace ${ns}.${presentationNs}.Attributes;
-
-public sealed class HasPermissionAttribute : AuthorizeAttribute
-{
-    public HasPermissionAttribute(string permission)
-        : base(PermissionPolicyProvider.PolicyPrefix + permission)
-    {
     }
 }
 `;

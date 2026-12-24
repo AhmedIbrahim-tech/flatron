@@ -16,7 +16,7 @@ import { FIELD_KINDS, FIELD_TYPES, MEDIA_KINDS } from './feature-generator/field
 import { RELATIONSHIP_TYPES } from './feature-generator/fields/relationship.js';
 import { MODULE_GENERATOR_VERSION, MODULES } from './module-generator/module.registry.js';
 
-export const CONTRACT_VERSION = 1;
+const CONTRACT_VERSION = 1;
 
 export function buildCliContract() {
   const meta = readPackageMeta();

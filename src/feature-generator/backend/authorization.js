@@ -107,7 +107,7 @@ export function requireAuthorizationInSource(source) {
   );
 }
 
-export function allowPublicReadInSource(source) {
+function allowPublicReadInSource(source) {
   if (/\.WithTags\(/.test(source)) {
     return /Router\.\w+\.(?:Search|ById)\b/.test(source)
       ? source.replaceAll('.RequireAuthorization()', '.AllowAnonymous()')

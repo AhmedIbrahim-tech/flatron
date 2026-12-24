@@ -52,7 +52,7 @@ export function resolveSpawnTarget(command) {
   return { file, prefix: [], display: command };
 }
 
-export function formatCommand(command, args) {
+function formatCommand(command, args) {
   return [command, ...args].join(' ');
 }
 

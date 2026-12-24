@@ -5,7 +5,7 @@ import { applicationFeatureBase } from './clean-architecture.js';
 import { renderDapperLookupHandler } from './dapper-application.generator.js';
 
 export const LOOKUP_DEFAULT_TAKE = 50;
-export const LOOKUP_MAX_TAKE = 100;
+const LOOKUP_MAX_TAKE = 100;
 
 export const WEB_LOOKUP_MAX_TAKE = 1000;
 
@@ -63,7 +63,7 @@ export function planLookupFiles(config) {
   ];
 }
 
-export function renderLookupQuery(config) {
+function renderLookupQuery(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
 
@@ -78,7 +78,7 @@ public sealed record Lookup${pluralName}Query(string? Search = null, int Take = 
 `;
 }
 
-export function renderLookupHandler(config, display) {
+function renderLookupHandler(config, display) {
   if (usesDapper(config.orm)) {
     return renderDapperLookupHandler(config, display);
   }
