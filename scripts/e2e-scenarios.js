@@ -157,7 +157,7 @@ export const SCENARIOS = [
 
   // Angular
   { id: 'angular-ngrx', group: 'angular', args: [...angular({}), '--signalr'], modules: ALL_MODULES, features: PUBLIC_FEATURES },
-  { id: 'angular-none', group: 'angular', args: angular({ state: 'none', auth: 'none', styling: 'bootstrap' }), features: FEATURES },
+  { id: 'angular-none', group: 'angular', args: angular({ state: 'none', auth: 'none', styling: 'bootstrap' }), features: PUBLIC_FEATURES },
 ];
 
 /**

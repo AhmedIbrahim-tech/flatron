@@ -349,3 +349,18 @@ test('A Category feature replaces the untouched sample page in Next.js, but not 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Angular features use NgRx only when the project does', async () => {
+  const plan = async (state) =>
+    (await planFrontendFeature(frontendConfig({ library: 'angular', framework: null, state }, 'both'))).files;
+
+  const plain = await plan('none');
+  assert.doesNotMatch(joined(plain), /@ngrx|store\/product\.(state|actions|reducer|effects|selectors)/);
+  assert.deepEqual(paths(plain).filter((item) => item.includes('/store/')).map((item) => item.split('/').pop()), [
+    'product.store.ts',
+  ]);
+
+  const ngrx = await plan('ngrx');
+  assert.match(joined(ngrx), /from "@ngrx\/store"/);
+  assert.ok(!paths(ngrx).some((item) => item.endsWith('product.store.ts')));
+});

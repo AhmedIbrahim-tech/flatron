@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from "@angular/common/http";
+import { HttpClient } from "@angular/common/http";
 import { Injectable } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
@@ -16,15 +16,11 @@ export class CategoryService {
   constructor(private readonly http: HttpClient) {}
 
   search(query: CategoryQuery): Observable<PaginationResult<Category>> {
-    let params = new HttpParams()
-      .set("page", String(query.page))
-      .set("pageSize", String(query.pageSize));
-
-    if (query.search) {
-      params = params.set("search", query.search);
-    }
-
-    return this.http.get<PaginationResult<Category>>(basePath, { params });
+    return this.http.post<PaginationResult<Category>>(`${basePath}/Search`, {
+      page: query.page,
+      pageSize: query.pageSize,
+      searchTerm: query.search ?? null,
+    });
   }
 
   getById(id: string): Observable<Category> {

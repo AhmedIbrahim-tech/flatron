@@ -2,6 +2,7 @@ import path from 'node:path';
 import { toTypeScriptType } from '../../fields/field-types.js';
 import { pluralizePascal, toCamelCase } from '../../utils/feature-naming.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
+import { renderSignalStore } from './signal-store.js';
 
 /**
  * Plan every Angular file for a generated feature.
@@ -30,26 +31,22 @@ export function planAngularFeatureFiles(config) {
     relativePath: path.join(base, 'services', `${ctx.kebab}.service.ts`),
     contents: renderService(ctx),
   });
-  files.push({
-    relativePath: path.join(base, 'store', `${ctx.kebab}.state.ts`),
-    contents: renderState(ctx),
-  });
-  files.push({
-    relativePath: path.join(base, 'store', `${ctx.kebab}.actions.ts`),
-    contents: renderActions(ctx),
-  });
-  files.push({
-    relativePath: path.join(base, 'store', `${ctx.kebab}.reducer.ts`),
-    contents: renderReducer(ctx),
-  });
-  files.push({
-    relativePath: path.join(base, 'store', `${ctx.kebab}.effects.ts`),
-    contents: renderEffects(ctx),
-  });
-  files.push({
-    relativePath: path.join(base, 'store', `${ctx.kebab}.selectors.ts`),
-    contents: renderSelectors(ctx),
-  });
+  /** @type {[string, (context: typeof ctx) => string][]} */
+  const storeFiles = ctx.usesNgRx
+    ? [
+        ['state', renderState],
+        ['actions', renderActions],
+        ['reducer', renderReducer],
+        ['effects', renderEffects],
+        ['selectors', renderSelectors],
+      ]
+    : [['store', renderSignalStore]];
+  for (const [name, render] of storeFiles) {
+    files.push({
+      relativePath: path.join(base, 'store', `${ctx.kebab}.${name}.ts`),
+      contents: render(ctx),
+    });
+  }
 
   files.push({
     relativePath: path.join(
@@ -170,7 +167,51 @@ function buildContext(config) {
     enPlural: config.labels?.enPlural ?? Plural,
     listUrl: surface.dashboard ? `/dashboard/${kebabPlural}` : `/${kebabPlural}`,
     featureKey: camel,
+    usesNgRx: config.frontend?.state !== 'none',
   };
+}
+
+/**
+ * The store imports of a page: NgRx pieces, or the feature's signal store.
+ *
+ * @param {ReturnType<typeof buildContext>} ctx
+ * @param {string[]} selectors
+ * @param {{ actions$?: boolean }} [options]
+ */
+function renderStoreImports(ctx, selectors, options = {}) {
+  if (!ctx.usesNgRx) {
+    return { framework: '', local: `import { ${ctx.Singular}Store } from "../../store/${ctx.kebab}.store";` };
+  }
+  return {
+    framework: `${options.actions$ ? 'import { Actions, ofType } from "@ngrx/effects";\n' : ''}import { Store } from "@ngrx/store";\n`,
+    local: `import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
+import {
+${selectors.map((selector) => `  ${selector},`).join('\n')}
+} from "../../store/${ctx.kebab}.selectors";`,
+  };
+}
+
+/**
+ * @param {ReturnType<typeof buildContext>} ctx
+ * @param {string} member Signal store member
+ * @param {string} selector NgRx selector
+ */
+function readStore(ctx, member, selector) {
+  return ctx.usesNgRx ? `this.store.selectSignal(${selector})` : `this.store.${member}`;
+}
+
+/**
+ * Leaves the page once a create or update started here has succeeded.
+ *
+ * @param {ReturnType<typeof buildContext>} ctx
+ * @param {'create' | 'update'} operation
+ */
+function renderLeaveAfterSave(ctx, operation) {
+  return ctx.usesNgRx
+    ? `    inject(Actions)
+      .pipe(ofType(${ctx.Singular}Actions.${operation}${ctx.Singular}Success), takeUntilDestroyed())
+      .subscribe(() => this.cancel());`
+    : '    this.store.saved$.pipe(takeUntilDestroyed()).subscribe(() => this.cancel());';
 }
 
 /**
@@ -1472,7 +1513,9 @@ function renderListPage(ctx) {
   /** @type {string[]} */
   const methods = [];
   methods.push(`  private load(): void {
-    this.store.dispatch(
+    ${
+      ctx.usesNgRx
+        ? `this.store.dispatch(
       ${ctx.Singular}Actions.load${ctx.Plural}({
         query: {
           page: this.page,
@@ -1481,7 +1524,12 @@ function renderListPage(ctx) {
           }
         },
       }),
-    );
+    );`
+        : `this.store.load({
+      page: this.page,
+      pageSize: this.pageSize,${ctx.ops.search ? '\n      search: this.search ?? undefined,' : ''}
+    });`
+    }
   }`);
   if (ctx.ops.search) {
     methods.push(`  onSearch(term: string): void {
@@ -1512,12 +1560,12 @@ function renderListPage(ctx) {
   }
   if (ctx.ops.delete) {
     methods.push(`  remove(id: string): void {
-    this.store.dispatch(${ctx.Singular}Actions.delete${ctx.Singular}({ id }));
+    ${ctx.usesNgRx ? `this.store.dispatch(${ctx.Singular}Actions.delete${ctx.Singular}({ id }));` : 'this.store.delete(id);'}
   }`);
   }
   if (ctx.ops.restore) {
     methods.push(`  restore(id: string): void {
-    this.store.dispatch(${ctx.Singular}Actions.restore${ctx.Singular}({ id }));
+    ${ctx.usesNgRx ? `this.store.dispatch(${ctx.Singular}Actions.restore${ctx.Singular}({ id }));` : 'this.store.restore(id);'}
   }`);
   }
 
@@ -1527,19 +1575,19 @@ function renderListPage(ctx) {
     needsRouter ? '  private readonly router = inject(Router);\n' : ''
   }`;
 
+  const storeImports = renderStoreImports(ctx, [
+    `select${ctx.Singular}Error`,
+    `select${ctx.Singular}Items`,
+    `select${ctx.Singular}Pagination`,
+  ]);
+
   return `import { Component, OnInit, inject } from "@angular/core";
-${routerImport}import { Store } from "@ngrx/store";
-${
+${routerImport}${storeImports.framework}${
     ctx.ops.search
       ? `import { ${ctx.Singular}FiltersComponent } from "../../components/${ctx.kebab}-filters/${ctx.kebab}-filters.component";\n`
       : ''
   }import { ${ctx.Singular}TableComponent } from "../../components/${ctx.kebab}-table/${ctx.kebab}-table.component";
-import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
-import {
-  select${ctx.Singular}Error,
-  select${ctx.Singular}Items,
-  select${ctx.Singular}Pagination,
-} from "../../store/${ctx.kebab}.selectors";
+${storeImports.local}
 
 @Component({
   selector: "app-${ctx.kebabPlural}-page",
@@ -1594,11 +1642,11 @@ ${ctx.ops.search ? `      <app-${ctx.kebab}-filters (search)="onSearch($event)" 
   \`,
 })
 export class ${ctx.Plural}PageComponent implements OnInit {
-  private readonly store = inject(Store);
+  private readonly store = inject(${ctx.usesNgRx ? 'Store' : `${ctx.Singular}Store`});
 ${routerField}
-  readonly items = this.store.selectSignal(select${ctx.Singular}Items);
-  readonly pagination = this.store.selectSignal(select${ctx.Singular}Pagination);
-  readonly error = this.store.selectSignal(select${ctx.Singular}Error);
+  readonly items = ${readStore(ctx, 'items', `select${ctx.Singular}Items`)};
+  readonly pagination = ${readStore(ctx, 'pagination', `select${ctx.Singular}Pagination`)};
+  readonly error = ${readStore(ctx, 'error', `select${ctx.Singular}Error`)};
 
   private page = 1;
   private readonly pageSize = 10;
@@ -1616,17 +1664,17 @@ ${methods.join('\n\n')}
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderCreatePage(ctx) {
+  const storeImports = renderStoreImports(
+    ctx,
+    [`select${ctx.Singular}Error`, `select${ctx.Singular}Status`],
+    { actions$: true },
+  );
+
   return `import { Component, computed, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
-import { Actions, ofType } from "@ngrx/effects";
-import { Store } from "@ngrx/store";
-import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
-import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
-import {
-  select${ctx.Singular}Error,
-  select${ctx.Singular}Status,
-} from "../../store/${ctx.kebab}.selectors";
+${storeImports.framework}import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
+${storeImports.local}
 import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model";
 
 @Component({
@@ -1656,22 +1704,20 @@ import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model
   \`,
 })
 export class Create${ctx.Singular}PageComponent {
-  private readonly store = inject(Store);
+  private readonly store = inject(${ctx.usesNgRx ? 'Store' : `${ctx.Singular}Store`});
   private readonly router = inject(Router);
 
-  private readonly status = this.store.selectSignal(select${ctx.Singular}Status);
+  private readonly status = ${readStore(ctx, 'status', `select${ctx.Singular}Status`)};
   readonly submitting = computed(() => this.status() === "loading");
-  readonly error = this.store.selectSignal(select${ctx.Singular}Error);
+  readonly error = ${readStore(ctx, 'error', `select${ctx.Singular}Error`)};
 
   constructor() {
-    this.store.dispatch(${ctx.Singular}Actions.clearError());
-    inject(Actions)
-      .pipe(ofType(${ctx.Singular}Actions.create${ctx.Singular}Success), takeUntilDestroyed())
-      .subscribe(() => this.cancel());
+    ${ctx.usesNgRx ? `this.store.dispatch(${ctx.Singular}Actions.clearError());` : 'this.store.clearError();'}
+${renderLeaveAfterSave(ctx, 'create')}
   }
 
   save(input: Create${ctx.Singular}Input): void {
-    this.store.dispatch(${ctx.Singular}Actions.create${ctx.Singular}({ input }));
+    ${ctx.usesNgRx ? `this.store.dispatch(${ctx.Singular}Actions.create${ctx.Singular}({ input }));` : 'this.store.create(input);'}
   }
 
   cancel(): void {
@@ -1685,18 +1731,17 @@ export class Create${ctx.Singular}PageComponent {
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderEditPage(ctx) {
+  const storeImports = renderStoreImports(
+    ctx,
+    [`select${ctx.Singular}Error`, `select${ctx.Singular}Status`, `selectSelected${ctx.Singular}`],
+    { actions$: true },
+  );
+
   return `import { Component, OnInit, computed, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, Router } from "@angular/router";
-import { Actions, ofType } from "@ngrx/effects";
-import { Store } from "@ngrx/store";
-import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
-import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
-import {
-  select${ctx.Singular}Error,
-  select${ctx.Singular}Status,
-  selectSelected${ctx.Singular},
-} from "../../store/${ctx.kebab}.selectors";
+${storeImports.framework}import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
+${storeImports.local}
 import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model";
 
 @Component({
@@ -1731,14 +1776,14 @@ import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model
   \`,
 })
 export class Edit${ctx.Singular}PageComponent implements OnInit {
-  private readonly store = inject(Store);
+  private readonly store = inject(${ctx.usesNgRx ? 'Store' : `${ctx.Singular}Store`});
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
   private readonly id = this.route.snapshot.paramMap.get("id") ?? "";
-  private readonly status = this.store.selectSignal(select${ctx.Singular}Status);
+  private readonly status = ${readStore(ctx, 'status', `select${ctx.Singular}Status`)};
 
-  private readonly stored = this.store.selectSignal(selectSelected${ctx.Singular});
+  private readonly stored = ${readStore(ctx, 'selected', `selectSelected${ctx.Singular}`)};
 
   /** The store may still hold the previously opened record while this one loads. */
   readonly selected = computed(() => {
@@ -1746,17 +1791,19 @@ export class Edit${ctx.Singular}PageComponent implements OnInit {
     return current?.id === this.id ? current : null;
   });
   readonly submitting = computed(() => this.status() === "loading");
-  readonly error = this.store.selectSignal(select${ctx.Singular}Error);
+  readonly error = ${readStore(ctx, 'error', `select${ctx.Singular}Error`)};
 
   constructor() {
-    inject(Actions)
-      .pipe(ofType(${ctx.Singular}Actions.update${ctx.Singular}Success), takeUntilDestroyed())
-      .subscribe(() => this.cancel());
+${renderLeaveAfterSave(ctx, 'update')}
   }
 
   ngOnInit(): void {
     if (this.id) {
-      this.store.dispatch(${ctx.Singular}Actions.load${ctx.Singular}ById({ id: this.id }));
+      ${
+        ctx.usesNgRx
+          ? `this.store.dispatch(${ctx.Singular}Actions.load${ctx.Singular}ById({ id: this.id }));`
+          : 'this.store.loadById(this.id);'
+      }
     }
   }
 
@@ -1766,11 +1813,15 @@ export class Edit${ctx.Singular}PageComponent implements OnInit {
       return;
     }
 
-    this.store.dispatch(
+    ${
+      ctx.usesNgRx
+        ? `this.store.dispatch(
       ${ctx.Singular}Actions.update${ctx.Singular}({
         input: { ...input, id: current.id, rowVersion: current.rowVersion },
       }),
-    );
+    );`
+        : 'this.store.update({ ...input, id: current.id, rowVersion: current.rowVersion });'
+    }
   }
 
   cancel(): void {
@@ -1790,8 +1841,9 @@ function renderRoutes(ctx, options = {}) {
   /** @type {string[]} */
   const imports = [
     `import { Routes } from "@angular/router";`,
-    `import { provideEffects } from "@ngrx/effects";`,
-    `import { provideState } from "@ngrx/store";`,
+    ...(ctx.usesNgRx
+      ? [`import { provideEffects } from "@ngrx/effects";`, `import { provideState } from "@ngrx/store";`]
+      : []),
     `import { ${ctx.Plural}PageComponent } from "./pages/${ctx.kebabPlural}-page/${ctx.kebabPlural}-page.component";`,
   ];
   if (!publicOnly && ctx.ops.create) {
@@ -1805,14 +1857,17 @@ function renderRoutes(ctx, options = {}) {
     );
   }
   imports.push(
-    `import { ${ctx.Singular}Effects } from "./store/${ctx.kebab}.effects";`,
+    ...(ctx.usesNgRx
+      ? [
+          `import { ${ctx.Singular}Effects } from "./store/${ctx.kebab}.effects";`,
+          `import { ${ctx.featureKey}Reducer } from "./store/${ctx.kebab}.reducer";`,
+          `import { ${ctx.featureKey}FeatureKey } from "./store/${ctx.kebab}.state";`,
+        ]
+      : [`import { ${ctx.Singular}Store } from "./store/${ctx.kebab}.store";`]),
   );
-  imports.push(
-    `import { ${ctx.featureKey}Reducer } from "./store/${ctx.kebab}.reducer";`,
-  );
-  imports.push(
-    `import { ${ctx.featureKey}FeatureKey } from "./store/${ctx.kebab}.state";`,
-  );
+  const providers = ctx.usesNgRx
+    ? [`provideState(${ctx.featureKey}FeatureKey, ${ctx.featureKey}Reducer)`, `provideEffects(${ctx.Singular}Effects)`]
+    : [`${ctx.Singular}Store`];
 
   /** @type {string[]} */
   const children = [
@@ -1837,8 +1892,7 @@ export const ${exportName}: Routes = [
   {
     path: "",
     providers: [
-      provideState(${ctx.featureKey}FeatureKey, ${ctx.featureKey}Reducer),
-      provideEffects(${ctx.Singular}Effects),
+${providers.map((provider) => `      ${provider},`).join('\n')}
     ],
     children: [
 ${children.join('\n')}
