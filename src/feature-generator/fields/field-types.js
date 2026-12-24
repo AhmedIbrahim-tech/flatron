@@ -44,6 +44,9 @@ export const RELATIONSHIP_TYPES = Object.freeze([
 
 export const MEDIA_KINDS = Object.freeze(['file', 'image']);
 
+/** Hard ceiling for the max-size option of image and file fields. */
+export const MAX_ALLOWED_UPLOAD_BYTES = 52428800; // 50 MB
+
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9]*$/;
 
 /**
@@ -315,6 +318,11 @@ function normalizeMedia(input, kind) {
 
   if (input.maxSize != null) {
     field.maxSize = Number(input.maxSize);
+    if (!Number.isInteger(field.maxSize) || field.maxSize <= 0 || field.maxSize > MAX_ALLOWED_UPLOAD_BYTES) {
+      throw new Error(
+        `Invalid max-size "${input.maxSize}" for "${input.name}". Use a number of bytes between 1 and ${MAX_ALLOWED_UPLOAD_BYTES} (50 MB).`,
+      );
+    }
   }
 
   if (cardinality === 'single') {
@@ -326,6 +334,11 @@ function normalizeMedia(input, kind) {
     field.joinName = `${input.name}Files`;
     if (input.maxFiles != null) {
       field.maxFiles = Number(input.maxFiles);
+      if (!Number.isInteger(field.maxFiles) || field.maxFiles <= 0) {
+        throw new Error(
+          `Invalid max-files "${input.maxFiles}" for "${input.name}". Use a positive whole number.`,
+        );
+      }
     }
   }
 
