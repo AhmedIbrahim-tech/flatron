@@ -166,7 +166,7 @@ function selectInput(name, items, hasEmptyOption) {
       ? `<select asp-for="${name}" asp-items="${items}" class="form-select">
         <option value=""></option>
     </select>`
-      : `<select asp-for="${name}" asp-items="${items}" class="form-select"></select>`,
+      : `<select asp-for="${name}" asp-items="${items}" data-val="false" class="form-select"></select>`,
   );
 }
 
@@ -219,7 +219,7 @@ function multipleFileInput(field) {
             ${preview(field, 'fileId')}
         </div>
     }
-    <input asp-for="${name}Uploads" class="form-control" accept="${acceptedExtensions(field)}" />
+    <input asp-for="${name}Uploads" data-val="false" class="form-control" accept="${acceptedExtensions(field)}" />
     <span asp-validation-for="${name}Uploads" class="text-danger"></span>
     <span asp-validation-for="${field.commandIdsName}" class="text-danger"></span>
 </div>`;

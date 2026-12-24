@@ -87,10 +87,10 @@ test('MVC and Razor Pages forms bind every field kind and only use existing appl
       const partial = find(web, 'Products/_ProductForm.cshtml');
       assert.match(partial, /<select asp-for="Status" asp-items="Html\.GetEnumSelectList<ProductStatus>\(\)"/);
       assert.match(partial, /<select asp-for="CategoryId" asp-items="Model\.CategoryOptions"/);
-      assert.match(partial, /<select asp-for="TagIds" asp-items="Model\.TagsOptions"/);
+      assert.match(partial, /<select asp-for="TagIds" asp-items="Model\.TagsOptions" data-val="false"/);
       assert.match(partial, /<textarea asp-for="Body"/);
       assert.match(partial, /<input asp-for="CoverUpload"/);
-      assert.match(partial, /<input asp-for="PhotosUploads"/);
+      assert.match(partial, /<input asp-for="PhotosUploads" data-val="false"/);
 
       const form = find(web, 'Web/Forms/ProductForm.cs');
       assert.match(form, /_uploader\.UploadAsync\("Product\.Cover"/);
