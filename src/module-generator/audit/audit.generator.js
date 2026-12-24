@@ -47,6 +47,36 @@ import {
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
 /**
+ * @param {string} ns
+ * @param {{ servicesArch: boolean, minimalApi: boolean, hasAuth: boolean }} options
+ */
+function planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }) {
+  return minimalApi
+    ? {
+        relativePath: paths.api('Endpoints', 'AuditLogs', 'AuditLogEndpoints.cs'),
+        contents: renderAuditMinimalApiEndpoints(ns, servicesArch, hasAuth),
+      }
+    : {
+        relativePath: paths.api('Controllers', 'AuditLogsController.cs'),
+        contents: renderAuditController(ns, servicesArch, hasAuth),
+      };
+}
+
+/**
+ * The audit endpoints of a project that is about to get authentication. Without this,
+ * an audit trail installed earlier would stay readable by anonymous callers.
+ *
+ * @param {object} config
+ */
+export function planProtectedAuditEndpoints(config) {
+  return planAuditEndpoints(config.projectName, {
+    servicesArch: isServicesArchitecture(config),
+    minimalApi: isMinimalApi(config),
+    hasAuth: true,
+  });
+}
+
+/**
  * @param {object} config
  */
 export async function planAuditModule(config) {
@@ -654,17 +684,7 @@ function planAuditApplication(ns, { servicesArch = false, minimalApi = false, ha
     );
   }
 
-  if (minimalApi) {
-    files.push({
-      relativePath: paths.api('Endpoints', 'AuditLogs', 'AuditLogEndpoints.cs'),
-      contents: renderAuditMinimalApiEndpoints(ns, servicesArch, hasAuth),
-    });
-  } else {
-    files.push({
-      relativePath: paths.api('Controllers', 'AuditLogsController.cs'),
-      contents: renderAuditController(ns, servicesArch, hasAuth),
-    });
-  }
+  files.push(planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }));
 
   return files;
 }

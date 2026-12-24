@@ -158,7 +158,9 @@ export async function resolveOptions(parsed) {
 
   // Package manager selection if frontend is enabled
   const packageManager = frontend.enabled
-    ? await resolvePackageManager(parsed, savedPreferences?.packageManager)
+    ? preferencesAction === 'use-saved' && savedPreferences?.packageManager && !parsed.packageManager
+      ? savedPreferences.packageManager
+      : await resolvePackageManager(parsed, savedPreferences?.packageManager)
     : (parsed.packageManager ?? DEFAULT_OPTIONS.packageManager);
 
   // V4 module options compatibility
@@ -691,7 +693,7 @@ async function resolvePackageManager(parsed, defaultPm) {
   }
 
   if (parsed.yes) {
-    return defaultPm ?? DEFAULT_OPTIONS.packageManager;
+    return DEFAULT_OPTIONS.packageManager;
   }
 
   return select({

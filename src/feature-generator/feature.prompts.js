@@ -153,21 +153,14 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
       ((await input({ message: 'Arabic plural label (optional):', default: '' })) || null),
   };
 
-  // 9. Module integrations (Permissions / Localization)
+  // 9. Module integrations (Permissions)
   let generatePermissions = parsed.generatePermissions === undefined ? false : resolvePermissions(parsed, project);
-  let localizeContent = Boolean(parsed.localizeContent);
 
   if (!parsed.yes && project.modules) {
     if (project.modules.permissions && parsed.generatePermissions === undefined) {
       generatePermissions = await confirm({
         message: 'Generate authorization permissions for this feature?',
         default: true,
-      });
-    }
-    if (project.modules.localization && parsed.localizeContent === undefined) {
-      localizeContent = await confirm({
-        message: 'Localize entity content fields?',
-        default: false,
       });
     }
   }
@@ -207,7 +200,6 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
     migration: Boolean(parsed.migration),
     force: Boolean(parsed.force),
     generatePermissions,
-    localizeContent,
   };
 }
 
@@ -255,7 +247,6 @@ function buildFromFlags(parsed, project) {
     migration: Boolean(parsed.migration),
     force: Boolean(parsed.force),
     generatePermissions: resolvePermissions(parsed, project),
-    localizeContent: Boolean(parsed.localizeContent),
   };
 }
 

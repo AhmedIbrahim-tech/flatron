@@ -27,6 +27,7 @@ import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
 import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { readManifest } from '../src/feature-generator/utils/manifest.js';
+import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit.generator.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'flatron.js');
@@ -284,6 +285,17 @@ test('a manifest saved with a byte order mark is readable', async (t) => {
   const root = tempProject(t);
   fs.writeFileSync(path.join(root, '.fullstack-app.json'), '\uFEFF{"projectName":"Demo"}');
   assert.equal((await readManifest(root)).projectName, 'Demo');
+});
+
+test('audit endpoints get a permission check when authentication is added later', () => {
+  for (const presentation of ['controllers', 'minimal-api']) {
+    for (const architecture of ['cqrs-mediatr', 'services']) {
+      const manifest = { backend: { enabled: true, presentation, architecture, authentication: 'none' } };
+      setModuleManifestContext(manifest);
+      const { contents } = planProtectedAuditEndpoints({ projectName: 'Demo', manifest });
+      assert.equal(contents.match(/PermissionConstants\.AuditView/g).length, 2);
+    }
+  }
 });
 
 test('the contract exposes every module and option', () => {

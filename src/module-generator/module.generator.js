@@ -41,7 +41,7 @@ import { planAuthFrontend } from './auth/auth-frontend.generator.js';
 import { patchProgramForAuth } from './auth/auth-program-patch.js';
 import { planUsersModule } from './users/users.generator.js';
 import { planPermissionsModule } from './permissions/permissions.generator.js';
-import { planAuditModule } from './audit/audit.generator.js';
+import { planAuditModule, planProtectedAuditEndpoints } from './audit/audit.generator.js';
 import { planNotificationsModule } from './notifications/notifications.generator.js';
 import { planLocalizationModule } from './localization/localization.generator.js';
 import { planRichTextModule } from './rich-text/rich-text.generator.js';
@@ -167,6 +167,9 @@ export async function generateModule(options) {
       force: options.force,
       packageManager: manifest.packageManager ?? 'npm',
     });
+    if (id === 'auth' && isModuleEnabled(manifest, 'audit')) {
+      plan.files.push(planProtectedAuditEndpoints({ projectName, manifest }));
+    }
     plans.push(applyFrontendLanguage(plan, manifest));
   }
 

@@ -158,7 +158,6 @@ export function buildFeatureConfig(input) {
     migration: Boolean(input.migration),
     force: Boolean(input.force),
     generatePermissions: Boolean(input.generatePermissions),
-    localizeContent: Boolean(input.localizeContent),
     projectRoot: input.projectRoot,
     projectName,
     packageManager: input.packageManager ?? manifest.packageManager ?? 'npm',

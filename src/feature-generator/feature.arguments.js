@@ -2,6 +2,7 @@ import { FIELD_TYPES } from './fields/field-types.js';
 import { parseFieldFlag } from './fields/field-parser.js';
 import { deriveFeatureNames } from './utils/feature-naming.js';
 import { readPackageMeta } from '../cli/arguments.js';
+import { logger } from '../utils/logger.js';
 
 /**
  * Feature generator schema version. Bumped to 4.0.0 for V4 module integration
@@ -40,7 +41,6 @@ export function parseFeatureArguments(argv) {
     version: false,
     yes: false,
     generatePermissions: undefined,
-    localizeContent: false,
   };
 
   for (let index = 0; index < args.length; index += 1) {
@@ -92,7 +92,9 @@ export function parseFeatureArguments(argv) {
     }
 
     if (arg === '--localize') {
-      options.localizeContent = true;
+      logger.warn(
+        '--localize has no effect: Flatron does not generate translation tables for feature content.',
+      );
       continue;
     }
 
@@ -281,7 +283,6 @@ Options:
   --field <definition>       Add a field (can be repeated)
   --add-relationship <def>   Add a relationship field (shorthand)
   --permissions              Register feature permissions when permissions module is enabled
-  --localize                 Generate domain translation scaffolding when localization module is enabled
 
 Field syntax:
   Scalar:
