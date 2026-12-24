@@ -1,5 +1,5 @@
 import { groupFields } from '../fields/field-mappers.js';
-import { dapperReadRepositoryName, usesDapper } from './architecture.js';
+import { dapperReadRepositoryName } from './architecture.js';
 import { applicationFeatureNamespace, entityClrName } from './clean-architecture.js';
 import {
   mappingCtorAssign,
@@ -394,8 +394,4 @@ public sealed class Lookup${pluralName}QueryHandler
     }
 }
 `;
-}
-
-export function usesDapperHandlers(config) {
-  return usesDapper(config.orm);
 }

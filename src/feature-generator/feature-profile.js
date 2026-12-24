@@ -111,13 +111,6 @@ export function isTypeScript(config) {
 /**
  * @param {object} config
  */
-export function sourceExt(config) {
-  return isTypeScript(config) ? 'ts' : 'js';
-}
-
-/**
- * @param {object} config
- */
 export function jsxExt(config) {
   return isTypeScript(config) ? 'tsx' : 'jsx';
 }

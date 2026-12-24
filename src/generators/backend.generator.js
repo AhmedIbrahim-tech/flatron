@@ -960,6 +960,31 @@ async function writePresentationProgramCs(targetDir, pascalName, config, present
 }
 
 /**
+ * Serilog host setup and request logging for Program.cs. Both are empty when the
+ * project uses the built-in logger.
+ *
+ * @param {object} config
+ */
+function serilogProgramParts(config) {
+  if (config.logging !== 'serilog') {
+    return { serilogBuilder: '', serilogMiddleware: '' };
+  }
+  return {
+    serilogBuilder: `
+builder.Host.UseSerilog((context, services, configuration) =>
+{
+    configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext()
+        .WriteTo.Console();
+});
+`,
+    serilogMiddleware: 'app.UseSerilogRequestLogging();\n',
+  };
+}
+
+/**
  * @param {string} targetDir
  * @param {string} pascalName
  * @param {object} config
@@ -974,22 +999,7 @@ async function writeApiProgramCs(targetDir, pascalName, config) {
   if (config.logging === 'serilog') {
     usings.push('using Serilog;');
   }
-
-  let serilogBuilder = '';
-  let serilogMiddleware = '';
-  if (config.logging === 'serilog') {
-    serilogBuilder = `
-builder.Host.UseSerilog((context, services, configuration) =>
-{
-    configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .WriteTo.Console();
-});
-`;
-    serilogMiddleware = 'app.UseSerilogRequestLogging();\n';
-  }
+  const { serilogBuilder, serilogMiddleware } = serilogProgramParts(config);
 
   let signalrEndpoint = '';
   if (config.realtime === 'signalr') {
@@ -1052,22 +1062,7 @@ async function writeWebProgramCs(targetDir, pascalName, config) {
   if (config.logging === 'serilog') {
     usings.push('using Serilog;');
   }
-
-  let serilogBuilder = '';
-  let serilogMiddleware = '';
-  if (config.logging === 'serilog') {
-    serilogBuilder = `
-builder.Host.UseSerilog((context, services, configuration) =>
-{
-    configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .WriteTo.Console();
-});
-`;
-    serilogMiddleware = 'app.UseSerilogRequestLogging();\n';
-  }
+  const { serilogBuilder, serilogMiddleware } = serilogProgramParts(config);
 
   let hangfireEndpoint = '';
   if (config.backgroundJobs === 'hangfire') {

@@ -20,7 +20,6 @@ import {
 } from './architecture.js';
 import { isAutoMapper } from '../feature-profile.js';
 import { groupFields } from '../fields/field-mappers.js';
-import { toManyFilterName } from './schema-naming.js';
 import {
   dapperCreateBody,
   dapperRestoreBody,
@@ -36,12 +35,14 @@ import {
   collectionLoadBlocks,
   commandPropertyLines,
   commonUsings,
+  efSearchQuery,
   fkValidationBlocks,
   joinSections,
   renderDto,
   renderFieldValidators,
   renderMappings,
   rowVersionRule,
+  searchFilterProperties,
   storageUsing,
   usesEnums,
   usesLookupModels,
@@ -194,22 +195,7 @@ export function renderServiceSearchDto(config) {
   const ns = config.projectName;
   const groups = groupFields(config.fields);
 
-  /** @type {string[]} */
-  const filters = [];
-
-  for (const field of groups.toOne) {
-    filters.push(`    public Guid? ${field.foreignKeyName} { get; init; }`);
-  }
-
-  for (const field of groups.enums) {
-    filters.push(`    public ${field.enumName}? ${field.name} { get; init; }`);
-  }
-
-  for (const field of groups.toMany) {
-    filters.push(`    public Guid? ${toManyFilterName(groups, field)} { get; init; }`);
-  }
-
-  const filterBlock = filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
+  const filterBlock = searchFilterProperties(groups);
   const usings = usesEnums(config) ? `using ${ns}.Domain.Enums;\n` : '';
 
   return `${usings}using ${ns}.Application.Common.Models;
@@ -438,54 +424,7 @@ export function renderServiceImplementation(config) {
   ]);
 
   // Search helpers
-  const filterBlocks = [];
-  for (const field of groups.toOne) {
-    filterBlocks.push(`        if (request.${field.foreignKeyName}.HasValue)
-        {
-            query = query.Where(entity => entity.${field.foreignKeyName} == request.${field.foreignKeyName}.Value);
-        }`);
-  }
-  for (const field of groups.enums) {
-    filterBlocks.push(`        if (request.${field.name}.HasValue)
-        {
-            query = query.Where(entity => entity.${field.name} == request.${field.name}.Value);
-        }`);
-  }
-  for (const field of groups.toMany) {
-    const filter = toManyFilterName(groups, field);
-    filterBlocks.push(`        if (request.${filter}.HasValue)
-        {
-            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${filter}.Value));
-        }`);
-  }
-
-  const searchable = groups.scalar.filter((field) => field.type === 'string' && field.searchable);
-  let searchBlock = '';
-  if (searchable.length > 0) {
-    const predicates = searchable
-      .map((field) => `                EF.Functions.Like(entity.${field.name}, pattern)`)
-      .join(' ||\n');
-    searchBlock = `
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var pattern = $"%{request.SearchTerm.Trim()}%";
-            query = query.Where(entity =>
-${predicates});
-        }
-`;
-  }
-
-  const sortableFields = [...groups.scalar, ...groups.enums];
-  const sortCases = sortableFields
-    .map((field) => {
-      const key = String(field.name).toLowerCase();
-      return `            "${key}" => descending
-                ? query.OrderByDescending(entity => entity.${field.name})
-                : query.OrderBy(entity => entity.${field.name}),`;
-    })
-    .join('\n');
-
-  const filterSection = filterBlocks.length > 0 ? `\n${filterBlocks.join('\n\n')}\n` : '';
+  const { filterSection, searchBlock, sortCases } = efSearchQuery(groups);
 
   /** @type {string[]} */
   const methods = [];

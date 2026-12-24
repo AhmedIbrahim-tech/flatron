@@ -1,6 +1,4 @@
 import { describeFrontend } from '../models/frontend.js';
-import { describeBackend } from '../models/backend.js';
-import { logger } from '../utils/logger.js';
 import { CURRENT_DOTNET_VERSION } from '../utils/dotnet.js';
 import { isCookieAuthMode, shouldGenerateIdentityArtifacts } from '../models/backend.js';
 
@@ -159,16 +157,4 @@ export function printRecommendedDefaultsSummary(mode, frontend) {
   lines.push('───────────────────────────────────────────────────────────', '');
 
   process.stdout.write(`${lines.join('\n')}\n`);
-}
-
-/**
- * @param {object} options
- */
-export function logSelection(options) {
-  if (options.backend?.enabled) {
-    logger.info(`Backend: ${describeBackend(options.backend)}`);
-  }
-  if (options.frontend?.enabled) {
-    logger.info(`Frontend: ${describeFrontend(options.frontend)}`);
-  }
 }

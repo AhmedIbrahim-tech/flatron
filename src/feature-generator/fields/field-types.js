@@ -57,14 +57,6 @@ export function isScalarType(type) {
 }
 
 /**
- * Backwards-compatible name kept for existing callers.
- * @param {string} type
- */
-export function isSupportedFieldType(type) {
-  return isScalarType(type);
-}
-
-/**
  * @param {string} kind
  */
 export function isMediaKind(kind) {

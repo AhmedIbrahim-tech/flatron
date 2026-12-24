@@ -364,13 +364,12 @@ ${assignments.join('\n')}
 /* ------------------------------------------------------------------ */
 
 /**
- * @param {object} config
+ * The filter properties of a search request, one per to-one relationship, enum
+ * and to-many relationship.
+ *
+ * @param {ReturnType<typeof groupFields>} groups
  */
-export function renderSearchQuery(config) {
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const groups = groupFields(config.fields);
-
+export function searchFilterProperties(groups) {
   /** @type {string[]} */
   const filters = [];
 
@@ -386,40 +385,16 @@ export function renderSearchQuery(config) {
     filters.push(`    public Guid? ${toManyFilterName(groups, field)} { get; init; }`);
   }
 
-  const filterBlock = filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
-
-  const usings = usesEnums(config) ? `using ${ns}.Domain.Enums;\n` : '';
-
-  return `using MediatR;
-${usings}using ${ns}.Application.Common.Models;
-using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
-
-namespace ${ns}.Application.Features.${singularName}.Queries.Search;
-
-public sealed class Search${pluralName}Query : SearchRequest, IRequest<Result<PaginationResult<${singularName}Dto>>>
-{${filterBlock}}
-`;
+  return filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
 }
 
 /**
- * @param {object} config
+ * The C# pieces of an EF Core search: relationship/enum filters, the free-text
+ * predicate and the sort cases.
+ *
+ * @param {ReturnType<typeof groupFields>} groups
  */
-export function renderSearchHandler(config) {
-  if (usesDapper(config.orm)) {
-    return renderDapperSearchHandler(config);
-  }
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const groups = groupFields(config.fields);
-
-  const includes = buildIncludes(groups);
-  const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
-  // With Include(...) the inferred type is IIncludableQueryable, which cannot
-  // hold the IQueryable returned by later Where(...) calls. Pin the type.
-  const queryDecl = includes.length > 0 ? `IQueryable<${entityClrName(config)}>` : 'var';
-
+export function efSearchQuery(groups) {
   /** @type {string[]} */
   const filterBlocks = [];
 
@@ -477,6 +452,53 @@ ${predicates});
 
   const filterSection =
     filterBlocks.length > 0 ? `\n${filterBlocks.join('\n\n')}\n` : '';
+
+  return { filterSection, searchBlock, sortCases };
+}
+
+/**
+ * @param {object} config
+ */
+export function renderSearchQuery(config) {
+  const { singularName, pluralName } = config.feature;
+  const ns = config.projectName;
+  const groups = groupFields(config.fields);
+
+  const filterBlock = searchFilterProperties(groups);
+
+  const usings = usesEnums(config) ? `using ${ns}.Domain.Enums;\n` : '';
+
+  return `using MediatR;
+${usings}using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Features.${singularName}.DTOs;
+using ${ns}.Application.Features.${singularName}.Mapping;
+
+namespace ${ns}.Application.Features.${singularName}.Queries.Search;
+
+public sealed class Search${pluralName}Query : SearchRequest, IRequest<Result<PaginationResult<${singularName}Dto>>>
+{${filterBlock}}
+`;
+}
+
+/**
+ * @param {object} config
+ */
+export function renderSearchHandler(config) {
+  if (usesDapper(config.orm)) {
+    return renderDapperSearchHandler(config);
+  }
+  const { singularName, pluralName } = config.feature;
+  const ns = config.projectName;
+  const groups = groupFields(config.fields);
+
+  const includes = buildIncludes(groups);
+  const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
+  // With Include(...) the inferred type is IIncludableQueryable, which cannot
+  // hold the IQueryable returned by later Where(...) calls. Pin the type.
+  const queryDecl = includes.length > 0 ? `IQueryable<${entityClrName(config)}>` : 'var';
+
+  const { filterSection, searchBlock, sortCases } = efSearchQuery(groups);
 
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;

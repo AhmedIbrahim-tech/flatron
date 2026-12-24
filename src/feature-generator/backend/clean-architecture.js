@@ -86,15 +86,6 @@ export function infrastructureDiPath(configOrManifest) {
   );
 }
 
-export function apiDiPath(configOrManifest) {
-  return getBackendFilePath(
-    configOrManifest,
-    'API',
-    'DependencyInjection',
-    'ApiServiceExtensions.cs',
-  );
-}
-
 export function renderCentralRouter(ns) {
   return `namespace ${ns}.API.Contracts;
 
@@ -491,72 +482,6 @@ public static class WebServiceExtensions
 ${methodRegistration}${authRegistration}
 ${config.extraRegistrations ?? ''}
         return services;
-    }
-}
-`;
-}
-
-export function renderDomainException(ns) {
-  return `namespace ${ns}.Domain.Exceptions;
-
-public abstract class DomainException : Exception
-{
-    protected DomainException(string message)
-        : base(message)
-    {
-    }
-
-    protected DomainException(string message, Exception innerException)
-        : base(message, innerException)
-    {
-    }
-}
-`;
-}
-
-export function renderDomainEvent(ns) {
-  return `namespace ${ns}.Domain.DomainEvents;
-
-public interface IDomainEvent
-{
-    DateTime OccurredOnUtc { get; }
-}
-`;
-}
-
-export function renderSpecification(ns) {
-  return `namespace ${ns}.Domain.Specifications;
-
-public interface ISpecification<in T>
-{
-    bool IsSatisfiedBy(T candidate);
-}
-`;
-}
-
-export function renderValueObject(ns) {
-  return `namespace ${ns}.Domain.ValueObjects;
-
-public abstract class ValueObject : IEquatable<ValueObject>
-{
-    protected abstract IEnumerable<object?> GetAtomicValues();
-
-    public override bool Equals(object? obj) => obj is ValueObject other && Equals(other);
-
-    public bool Equals(ValueObject? other)
-    {
-        if (other is null || other.GetType() != GetType())
-        {
-            return false;
-        }
-
-        return GetAtomicValues().SequenceEqual(other.GetAtomicValues());
-    }
-
-    public override int GetHashCode()
-    {
-        return GetAtomicValues()
-            .Aggregate(0, (hash, value) => HashCode.Combine(hash, value));
     }
 }
 `;

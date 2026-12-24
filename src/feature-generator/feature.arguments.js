@@ -3,6 +3,7 @@ import { parseFieldFlag } from './fields/field-parser.js';
 import { deriveFeatureNames } from './utils/feature-naming.js';
 import { readPackageMeta } from '../cli/arguments.js';
 import { logger } from '../utils/logger.js';
+import { requireValue } from '../utils/flag-value.js';
 
 /**
  * Feature generator schema version. Bumped to 4.0.0 for V4 module integration
@@ -240,19 +241,6 @@ function ensureRelationshipDefinition(value) {
 
   const [name, ...rest] = parts;
   return [name, 'relationship', ...rest].join(':');
-}
-
-/**
- * @param {string[]} args
- * @param {number} index
- * @param {string} flag
- */
-function requireValue(args, index, flag) {
-  const value = args[index + 1];
-  if (!value || value.startsWith('-')) {
-    throw new Error(`Missing value for ${flag}.`);
-  }
-  return value;
 }
 
 export function printFeatureHelp() {

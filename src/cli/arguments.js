@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireValue } from '../utils/flag-value.js';
 import { validatePackageManager } from '../utils/validation.js';
 import { validateAndNormalizeOption, validateBooleanConflicts } from './validate-options.js';
 
@@ -426,19 +427,6 @@ export function parseArguments(argv) {
   }
 
   return options;
-}
-
-/**
- * @param {string[]} args
- * @param {number} index
- * @param {string} flag
- */
-function requireValue(args, index, flag) {
-  const value = args[index + 1];
-  if (!value || value.startsWith('-')) {
-    throw new Error(`Missing value for ${flag}.`);
-  }
-  return value;
 }
 
 export function printHelp() {
