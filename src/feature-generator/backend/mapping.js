@@ -69,7 +69,7 @@ export function renderAutoMapperProfile(config) {
   for (const field of groups.toOne) {
     const fallback = field.nullable ? 'null' : 'string.Empty';
     members.push(
-      `            .ForMember(dto => dto.${field.displayName}, opt => opt.MapFrom(entity => entity.${field.name} != null ? entity.${field.name}.${field.display} : ${fallback}))`,
+      `            .ForMember(dto => dto.${field.displayName}, opt => opt.MapFrom(entity => entity.${field.name} != null ? entity.${field.name}.${field.display} ?? string.Empty : ${fallback}))`,
     );
   }
 
@@ -78,7 +78,7 @@ export function renderAutoMapperProfile(config) {
       `            .ForMember(dto => dto.${field.commandIdsName}, opt => opt.MapFrom(entity => entity.${field.collectionName}.Select(item => item.Id).ToList()))`,
     );
     members.push(
-      `            .ForMember(dto => dto.${field.collectionName}, opt => opt.MapFrom(entity => entity.${field.collectionName}.Select(item => new LookupItemDto { Id = item.Id, DisplayName = item.${field.display} }).ToList()))`,
+      `            .ForMember(dto => dto.${field.collectionName}, opt => opt.MapFrom(entity => entity.${field.collectionName}.Select(item => new LookupItemDto { Id = item.Id, DisplayName = item.${field.display} ?? string.Empty }).ToList()))`,
     );
   }
 

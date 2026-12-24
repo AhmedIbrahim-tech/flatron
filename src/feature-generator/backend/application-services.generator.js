@@ -4,7 +4,13 @@ import {
   entityClrName,
   upsertApplicationServiceRegistration,
 } from './clean-architecture.js';
-import { canBeLookupTarget, lookupDisplayMember, renderLookupItemDto } from './lookup.generator.js';
+import {
+  canBeLookupTarget,
+  LOOKUP_DEFAULT_TAKE,
+  lookupDisplayMember,
+  lookupMaxTake,
+  renderLookupItemDto,
+} from './lookup.generator.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import {
   dapperReadRepositoryName,
@@ -14,12 +20,13 @@ import {
 } from './architecture.js';
 import { isAutoMapper } from '../feature-profile.js';
 import { groupFields } from '../fields/field-mappers.js';
-import { pluralizePascal, toCamelCase } from '../utils/feature-naming.js';
+import { toManyFilterName } from './schema-naming.js';
 import {
-  mappingCtorAssign,
-  mappingCtorParam,
-  mappingFields,
-  mappingUsing,
+  dapperCreateBody,
+  dapperRestoreBody,
+  dapperUpdateBody,
+} from './dapper-application.generator.js';
+import {
   renderAutoMapperProfile,
   toDtoCall,
   toDtoListCall,
@@ -34,6 +41,8 @@ import {
   renderDto,
   renderFieldValidators,
   renderMappings,
+  rowVersionRule,
+  storageUsing,
   usesEnums,
   usesLookupModels,
 } from './application.generator.js';
@@ -101,7 +110,7 @@ export function planServiceApplicationFiles(config) {
     );
   }
 
-  if (canBeLookupTarget(config) || usesLookupModels(config.fields)) {
+  if (canBeLookupTarget(config) || usesLookupModels(config)) {
     files.push({
       relativePath: getBackendFilePath(
         config,
@@ -197,7 +206,7 @@ export function renderServiceSearchDto(config) {
   }
 
   for (const field of groups.toMany) {
-    filters.push(`    public Guid? ${field.target}Id { get; init; }`);
+    filters.push(`    public Guid? ${toManyFilterName(groups, field)} { get; init; }`);
   }
 
   const filterBlock = filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
@@ -255,8 +264,7 @@ public sealed class Update${singularName}Validator : AbstractValidator<Update${s
         RuleFor(dto => dto.Id)
             .NotEmpty();
 
-        RuleFor(dto => dto.RowVersion)
-            .NotEmpty();${rulesBlock}
+${rowVersionRule('dto')}${rulesBlock}
     }
 }
 `;
@@ -370,7 +378,7 @@ export function renderServiceImplementation(config) {
   const queryDecl = includes.length > 0 ? `IQueryable<${entityClrName(config)}>` : 'var';
 
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
-  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(groups, dtoType);
+  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
   const initializerLines = [];
   for (const field of [...groups.scalar, ...groups.enums]) {
@@ -443,9 +451,10 @@ export function renderServiceImplementation(config) {
         }`);
   }
   for (const field of groups.toMany) {
-    filterBlocks.push(`        if (request.${field.target}Id.HasValue)
+    const filter = toManyFilterName(groups, field);
+    filterBlocks.push(`        if (request.${filter}.HasValue)
         {
-            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${field.target}Id.Value));
+            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${filter}.Value));
         }`);
   }
 
@@ -569,7 +578,7 @@ ${sortCases}
             query = query.Where(item => EF.Functions.Like(item.${display}, pattern));
         }
 
-        var limit = take <= 0 ? 50 : Math.Min(take, 100);
+        var limit = take <= 0 ? ${LOOKUP_DEFAULT_TAKE} : Math.Min(take, ${lookupMaxTake(config)});
         var items = await query
             .OrderBy(item => item.${display})
             .Take(limit)
@@ -631,13 +640,8 @@ ${sortCases}
         CancellationToken cancellationToken = default)
     {
         await ValidateAsync(request, cancellationToken);
-        var entity = new ${entityClrName(config)}
-        {
-${initializerLines.join('\n')}
-        };
 
-        await _repository.InsertAsync(entity, cancellationToken);
-        return Result.Success(${toDtoCall(config, 'entity')});
+${dapperCreateBody(config)}
     }`);
     } else {
       methods.push(`    public async Task<Result<${singularName}Dto>> CreateAsync(
@@ -668,19 +672,7 @@ ${initializerLines.join('\n')}
         request = request with { Id = id };
         await ValidateAsync(request, cancellationToken);
 
-        var entity = await _repository.GetByIdAsync(id, cancellationToken);
-        if (entity is null)
-        {
-            return Result.Failure<${singularName}Dto>(
-                Error.NotFound(
-                    "${singularName}.NotFound",
-                    $"${singularName} '{id}' was not found."));
-        }
-
-${updateAssignmentSection}
-
-        await _repository.UpdateAsync(entity, cancellationToken);
-        return Result.Success(${toDtoCall(config, 'entity')});
+${dapperUpdateBody(config, 'id')}
     }`);
     } else {
       methods.push(`    public async Task<Result<${singularName}Dto>> UpdateAsync(
@@ -702,15 +694,24 @@ ${updateAssignmentSection}
                     $"${singularName} '{id}' was not found."));
         }
 ${updateValidationBlock}
-        if (!string.IsNullOrEmpty(request.RowVersion))
-        {
-            var incomingRowVersion = Convert.FromBase64String(request.RowVersion);
-            _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue = incomingRowVersion;
-        }
+        // Always write the row, so a change to related records alone is also version-checked.
+        entity.UpdatedAtUtc = DateTime.UtcNow;
+        _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue =
+            Convert.FromBase64String(request.RowVersion);
 
 ${updateAssignmentSection}
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result.Failure<${singularName}Dto>(
+                Error.Conflict(
+                    "${singularName}.ConcurrencyConflict",
+                    $"${singularName} '{id}' was modified by another user."));
+        }
 
         return Result.Success(${toDtoCall(config, 'entity')});
     }`);
@@ -723,8 +724,7 @@ ${updateAssignmentSection}
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        var entity = await _repository.GetByIdAsync(id, cancellationToken);
-        if (entity is null)
+        if (!await _repository.SoftDeleteAsync(id, cancellationToken))
         {
             return Result.Failure(
                 Error.NotFound(
@@ -732,7 +732,6 @@ ${updateAssignmentSection}
                     $"${singularName} '{id}' was not found."));
         }
 
-        await _repository.SoftDeleteAsync(id, cancellationToken);
         return Result.Success();
     }`);
     } else {
@@ -751,7 +750,8 @@ ${updateAssignmentSection}
                     $"${singularName} '{id}' was not found."));
         }
 
-        _dbContext.${pluralName}.Remove(entity);
+        entity.IsDeleted = true;
+        entity.DeletedAtUtc = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return Result.Success();
@@ -765,17 +765,7 @@ ${updateAssignmentSection}
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        var entity = await _repository.GetDeletedByIdAsync(id, cancellationToken);
-        if (entity is null)
-        {
-            return Result.Failure<${singularName}Dto>(
-                Error.NotFound(
-                    "${singularName}.NotFound",
-                    $"${singularName} '{id}' was not found."));
-        }
-
-        await _repository.RestoreAsync(id, cancellationToken);
-        return Result.Success(${toDtoCall(config, 'entity')});
+${dapperRestoreBody(config, 'id')}
     }`);
     } else {
       methods.push(`    public async Task<Result<${singularName}Dto>> RestoreAsync(
@@ -783,15 +773,15 @@ ${updateAssignmentSection}
         CancellationToken cancellationToken = default)
     {
         var entity = await _dbContext.${pluralName}
-            .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+            .IgnoreQueryFilters()${includeBlock}
+            .FirstOrDefaultAsync(item => item.Id == id && item.IsDeleted, cancellationToken);
 
         if (entity is null)
         {
             return Result.Failure<${singularName}Dto>(
                 Error.NotFound(
                     "${singularName}.NotFound",
-                    $"${singularName} '{id}' was not found."));
+                    $"Deleted ${singularName} '{id}' was not found."));
         }
 
         entity.IsDeleted = false;
@@ -837,6 +827,9 @@ ${updateAssignmentSection}
   ];
   if (usesEfCore(config.orm) || !usesDapper(config.orm)) {
     usings.push('using Microsoft.EntityFrameworkCore;');
+  }
+  if (!isDapper && storageUsing(config)) {
+    usings.push(storageUsing(config).trim());
   }
   if (isAutoMapper(config)) {
     usings.push('using AutoMapper;');

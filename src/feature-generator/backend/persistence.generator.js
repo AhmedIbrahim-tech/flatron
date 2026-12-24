@@ -3,6 +3,11 @@ import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isDapperOnly, usesDapper } from './architecture.js';
 import { planDapperPersistenceFiles } from './dapper-persistence.generator.js';
 import { planDbSetUpdates } from './clean-architecture.js';
+import {
+  collectionStorage,
+  mediaDeleteBehavior,
+  relationshipDeleteBehavior,
+} from './schema-naming.js';
 
 /**
  * @param {object} config
@@ -88,14 +93,14 @@ function renderConfiguration(config) {
   }
 
   const toOneBlock = groups.toOne
-    .map((field) => toOneConfig(field))
+    .map((field) => toOneConfig(config, field))
     .join('\n\n');
   if (toOneBlock) {
     blocks.push(toOneBlock);
   }
 
   const toManyBlock = groups.toMany
-    .map((field) => toManyConfig(singularName, field))
+    .map((field) => toManyConfig(config, field))
     .join('\n\n');
   if (toManyBlock) {
     blocks.push(toManyBlock);
@@ -103,14 +108,14 @@ function renderConfiguration(config) {
 
   if (hasStorage) {
     const singleMediaBlock = groups.mediaSingle
-      .map((field) => mediaSingleConfig(field))
+      .map((field) => mediaSingleConfig(config, field))
       .join('\n\n');
     if (singleMediaBlock) {
       blocks.push(singleMediaBlock);
     }
 
     const multiMediaBlock = groups.mediaMultiple
-      .map((field) => mediaMultipleConfig(singularName, field))
+      .map((field) => joinTableConfig(config, field, 'StoredFile'))
       .join('\n\n');
     if (multiMediaBlock) {
       blocks.push(multiMediaBlock);
@@ -169,9 +174,10 @@ function enumConfig(field) {
 }
 
 /**
+ * @param {object} config
  * @param {object} field
  */
-function toOneConfig(field) {
+function toOneConfig(config, field) {
   const requiredCall = field.required && !field.nullable
     ? '\n            .IsRequired()'
     : '';
@@ -179,51 +185,70 @@ function toOneConfig(field) {
   return `        builder.HasOne(entity => entity.${field.name})
             .WithMany()
             .HasForeignKey(entity => entity.${field.foreignKeyName})
-            .OnDelete(DeleteBehavior.${field.deleteBehavior})${requiredCall};
+            .OnDelete(DeleteBehavior.${relationshipDeleteBehavior(config, field)})${requiredCall};
 
         builder.HasIndex(entity => entity.${field.foreignKeyName});`;
 }
 
 /**
- * @param {string} singularName
+ * @param {object} config
  * @param {object} field
  */
-function toManyConfig(singularName, field) {
-  if (field.relationshipType === 'one-to-many') {
-    return `        builder.HasMany(entity => entity.${field.collectionName})
-            .WithOne()
-            .OnDelete(DeleteBehavior.${field.deleteBehavior});`;
+function toManyConfig(config, field) {
+  if (field.relationshipType !== 'one-to-many') {
+    return joinTableConfig(config, field, field.target);
   }
 
-  const joinTable = `${singularName}${field.collectionName}`;
   return `        builder.HasMany(entity => entity.${field.collectionName})
-            .WithMany()
-            .UsingEntity(join => join.ToTable("${joinTable}"));`;
+            .WithOne()
+            .HasForeignKey("${collectionStorage(config, field).ownerColumn}")
+            .OnDelete(DeleteBehavior.${relationshipDeleteBehavior(config, field)});`;
 }
 
 /**
+ * Join tables use explicit names so several collections may point at the same entity and
+ * Dapper queries can rely on them. Only the owner side cascades: a second cascading path
+ * from the item side is rejected by SQL Server.
+ *
+ * @param {object} config
+ * @param {object} field
+ * @param {string} itemEntity
+ */
+function joinTableConfig(config, field, itemEntity) {
+  const { singularName } = config.feature;
+  const { table, ownerColumn, itemColumn } = collectionStorage(config, field);
+
+  return `        builder.HasMany(entity => entity.${field.collectionName})
+            .WithMany()
+            .UsingEntity<Dictionary<string, object>>(
+                "${table}",
+                item => item.HasOne<${itemEntity}>()
+                    .WithMany()
+                    .HasForeignKey("${itemColumn}")
+                    .OnDelete(DeleteBehavior.Restrict),
+                owner => owner.HasOne<${singularName}>()
+                    .WithMany()
+                    .HasForeignKey("${ownerColumn}")
+                    .OnDelete(DeleteBehavior.Cascade),
+                link =>
+                {
+                    link.ToTable("${table}");
+                    link.HasKey("${ownerColumn}", "${itemColumn}");
+                });`;
+}
+
+/**
+ * @param {object} config
  * @param {object} field
  */
-function mediaSingleConfig(field) {
+function mediaSingleConfig(config, field) {
   const isRequired = field.required && !field.nullable;
-  const deleteBehavior = isRequired ? 'DeleteBehavior.Restrict' : 'DeleteBehavior.SetNull';
   const requiredCall = isRequired ? '\n            .IsRequired()' : '';
 
   return `        builder.HasOne(entity => entity.${field.name})
             .WithMany()
             .HasForeignKey(entity => entity.${field.foreignKeyName})
-            .OnDelete(${deleteBehavior})${requiredCall};
+            .OnDelete(DeleteBehavior.${mediaDeleteBehavior(config, field)})${requiredCall};
 
         builder.HasIndex(entity => entity.${field.foreignKeyName});`;
-}
-
-/**
- * @param {string} singularName
- * @param {object} field
- */
-function mediaMultipleConfig(singularName, field) {
-  const joinTable = `${singularName}${field.collectionName}`;
-  return `        builder.HasMany(entity => entity.${field.collectionName})
-            .WithMany()
-            .UsingEntity(join => join.ToTable("${joinTable}"));`;
 }
