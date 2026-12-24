@@ -24,34 +24,37 @@
   --ui-ease: 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+/* Element defaults sit in a layer so utility classes on a page can override them. */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 
-html {
-  scroll-behavior: smooth;
-}
+  html {
+    scroll-behavior: smooth;
+  }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  font-family: var(--ui-font);
-  color: var(--ui-ink);
-  background: var(--ui-bg);
-  text-rendering: optimizeLegibility;
-}
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: var(--ui-font);
+    color: var(--ui-ink);
+    background: var(--ui-bg);
+    text-rendering: optimizeLegibility;
+  }
 
-a {
-  color: inherit;
-}
+  a {
+    color: inherit;
+  }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
 }
 
 .ui-page {
@@ -653,6 +656,16 @@ button.ui-side-link {
 
 .ui-relative {
   position: relative;
+}
+
+.ui-account {
+  display: grid;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.ui-account .ui-btn {
+  margin-top: 0.4rem;
 }
 
 .ui-backdrop {

@@ -6,6 +6,7 @@ import { copyTemplate, pathExists, templatesRoot, writeFile } from '../../../../
 import { logger } from '../../../../utils/logger.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../../client-setup.js';
 import { installReactCommonPackages, overlayReactCommon, writeReactProviders, finalizeReactLanguage } from '../react-common.generator.js';
+import { BOOTSTRAP_STYLESHEET } from '../../bootstrap-classes.js';
 import { setupShadcn } from '../shadcn.js';
 
 /**
@@ -183,8 +184,7 @@ async function ensureTailwindCss(clientDir) {
 }
 
 async function ensureBootstrapCss(clientDir) {
-  const cssPath = path.join(clientDir, 'src', 'index.css');
-  await writeFile(cssPath, '@import "bootstrap/dist/css/bootstrap.min.css";\n\nbody { margin: 0; padding: 0; }\n');
+  await writeFile(path.join(clientDir, 'src', 'index.css'), BOOTSTRAP_STYLESHEET);
 }
 
 /** Teach editors and tooling about the `@/` alias in JavaScript projects. */

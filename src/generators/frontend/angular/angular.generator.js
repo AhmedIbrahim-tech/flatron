@@ -5,6 +5,7 @@ import { add, addDev } from '../../../utils/package-manager.js';
 import { copyTemplate, pathExists, templatesRoot, writeFile } from '../../../utils/filesystem.js';
 import { logger } from '../../../utils/logger.js';
 import { ANGULAR_ACCESS_TOKEN_PROVIDER, ANGULAR_SIGNALR_SERVICE } from './signalr.js';
+import { BOOTSTRAP_STYLESHEET, toBootstrapSource } from '../bootstrap-classes.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../client-setup.js';
 
 /**
@@ -100,6 +101,9 @@ export async function generateAngularFrontend(options) {
 
   await writeAngularAppConfig(clientDir, isNgRx);
   await ensureAngularStyles(clientDir, isTailwind);
+  if (!isTailwind) {
+    await convertToBootstrap(path.join(clientDir, 'src', 'app'));
+  }
   await removeAngularCliBoilerplate(clientDir);
 
   if (!isNgRx) {
@@ -484,11 +488,27 @@ export class EditCategoryPageComponent implements OnInit {
   );
 }
 
+/**
+ * Translate the class lists of the copied starter templates.
+ * @param {string} directory
+ */
+async function convertToBootstrap(directory) {
+  const sources = await fs.readdir(directory, { recursive: true });
+  for (const relativePath of sources.filter((name) => name.endsWith('.ts'))) {
+    const fullPath = path.join(directory, relativePath);
+    const source = await fs.readFile(fullPath, 'utf8');
+    const translated = toBootstrapSource(source);
+    if (translated !== source) {
+      await fs.writeFile(fullPath, translated, 'utf8');
+    }
+  }
+}
+
 async function ensureAngularStyles(clientDir, isTailwind = true) {
   const cssPath = path.join(clientDir, 'src', 'styles.css');
   const importStatement = isTailwind
     ? '@import "tailwindcss";\n@import "./styles/app-shell.css";\n'
-    : '@import "bootstrap/dist/css/bootstrap.min.css";\n@import "./styles/app-shell.css";\n';
+    : `@import "./styles/app-shell.css";\n${BOOTSTRAP_STYLESHEET}`;
   await writeFile(cssPath, importStatement);
 
   const angularJsonPath = path.join(clientDir, 'angular.json');
