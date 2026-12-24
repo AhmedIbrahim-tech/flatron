@@ -418,10 +418,9 @@ public static class ApiServiceExtensions
     {
 ${controllerRegistration}        services.AddExceptionHandler<GlobalExceptionHandler>();
         services.AddProblemDetails();
-        services.AddEndpointsApiExplorer();
+${config.swagger === false ? '' : `        services.AddEndpointsApiExplorer();
         services.AddSwaggerGen();
-        services.AddHealthChecks();
-${authRegistration}${config.extraRegistrations ?? ''}
+`}${config.healthChecks === false ? '' : '        services.AddHealthChecks();\n'}${authRegistration}${config.extraRegistrations ?? ''}
         var allowedOrigins = configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
             ?? ["http://localhost:3000", "http://localhost:5173", "http://localhost:4200"];
         services.AddCors(options =>

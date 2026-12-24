@@ -60,6 +60,8 @@ export async function generateBackend(options) {
     backgroundJobs,
     realtime,
     authMode,
+    swagger: options.backend?.swagger,
+    healthChecks: options.backend?.healthChecks,
   };
 
   assertBackendCompatibility({ orm, authentication: authMode, presentation });
@@ -252,7 +254,9 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
   const presentationPackages = [];
 
   if (presentationFolder === 'API') {
-    presentationPackages.push('Swashbuckle.AspNetCore');
+    if (config.swagger !== false) {
+      presentationPackages.push('Swashbuckle.AspNetCore');
+    }
     if (isJwtAuthMode(config.authMode)) {
       presentationPackages.push('Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt');
     }
@@ -484,6 +488,16 @@ async function overlayBackendTemplates(options, config, backendDir) {
   }
 
   await enableUserSecrets(backendDir, pascalName, presentationFolder);
+
+  if (config.swagger === false && !isWebProject) {
+    const launchSettingsPath = path.join(backendDir, 'API', 'Properties', 'launchSettings.json');
+    const launchSettings = JSON.parse(await fs.readFile(launchSettingsPath, 'utf8'));
+    for (const profile of Object.values(launchSettings.profiles)) {
+      delete profile.launchUrl;
+      profile.launchBrowser = false;
+    }
+    await writeFile(launchSettingsPath, `${JSON.stringify(launchSettings, null, 2)}\n`);
+  }
 
   // Write tailored appsettings.json
   await writeAppSettings(backendDir, pascalName, connectionString, config, presentationFolder);
@@ -752,6 +766,8 @@ async function writePresentationDi(targetDir, pascalName, config, presentationFo
       renderApiServiceExtensions(pascalName, {
         minimalApi: config.presentation === 'minimal-api',
         extraRegistrations: extra,
+        swagger: config.swagger,
+        healthChecks: config.healthChecks,
         hasAuth,
         isJwt,
       }),
@@ -961,20 +977,19 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 ${serilogMiddleware}
-if (app.Environment.IsDevelopment())
+${config.swagger === false ? '' : `if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-if (!app.Environment.IsDevelopment())
+`}if (!app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
 }
 
 app.UseCors("Client");
-app.MapHealthChecks("/health");
-${hangfireEndpoint}${signalrEndpoint}${controllerMapping}app.Run();
+${config.healthChecks === false ? '' : 'app.MapHealthChecks("/health");\n'}${hangfireEndpoint}${signalrEndpoint}${controllerMapping}app.Run();
 `;
 
   await writeFile(path.join(targetDir, 'API', 'Program.cs'), content);
@@ -1036,7 +1051,7 @@ ${serilogBuilder}
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddWebServices(builder.Configuration);
-
+${config.healthChecks === false ? '' : 'builder.Services.AddHealthChecks();\n'}
 var app = builder.Build();
 
 ${serilogMiddleware}
@@ -1053,7 +1068,7 @@ app.UseRouting();
 
 app.UseAuthorization();
 ${hangfireEndpoint}
-${routingEndpoint}app.Run();
+${config.healthChecks === false ? '' : 'app.MapHealthChecks("/health");\n'}${routingEndpoint}app.Run();
 `;
 
   await writeFile(path.join(targetDir, 'Web', 'Program.cs'), content);

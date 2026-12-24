@@ -87,6 +87,12 @@ export function validateCompatibility(config) {
       );
     }
 
+    if ((presentation === 'mvc' || presentation === 'razor-pages') && backend.realtime === 'signalr') {
+      throw new Error(
+        'SignalR hubs are generated for Web API projects only. Use --backend-type controllers or minimal-api, or remove --signalr.',
+      );
+    }
+
     if ((presentation === 'mvc' || presentation === 'razor-pages') && isJwtAuthMode(authentication)) {
       throw new Error(
         'MVC and Razor Pages support cookie authentication (Identity + Cookies), not JWT-only.',

@@ -430,7 +430,8 @@ async function resolveCustomBackend(parsed, mode = 'backend-only', savedPreferen
     ],
   }));
 
-  const realtime = norm.realtime ?? (await select({
+  const isWebApp = presentation === 'mvc' || presentation === 'razor-pages';
+  const realtime = norm.realtime ?? (isWebApp ? 'none' : await select({
     message: 'Real Time Communication:',
     choices: [
       { name: 'None', value: 'none' },

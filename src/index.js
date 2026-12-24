@@ -4,7 +4,7 @@ import { generateProject } from "./generators/project.generator.js";
 import { GenerationError } from "./utils/errors.js";
 import { logger } from "./utils/logger.js";
 import { handleCliCancellation } from "./utils/cli-cancellation.js";
-import { setVerbose } from "./utils/command.js";
+import { isVerbose, setVerbose } from "./utils/command.js";
 import { runModuleCli } from "./module-index.js";
 import { runFeatureCli } from "./feature-index.js";
 
@@ -113,9 +113,13 @@ Examples:
       return;
     }
 
-    const message =
-      error instanceof Error ? (error.stack ?? error.message) : String(error);
-    logger.error(message);
+    // Plain errors are user-facing messages. A stack trace is only useful for a defect.
+    const isDefect = error instanceof Error && error.constructor !== Error;
+    logger.error(
+      error instanceof Error
+        ? (isDefect || isVerbose() ? (error.stack ?? error.message) : error.message)
+        : String(error),
+    );
     process.exitCode = 1;
   }
 }

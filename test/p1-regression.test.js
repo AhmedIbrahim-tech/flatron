@@ -164,7 +164,7 @@ test('Hangfire storage is valid for Dapper-only SQL Server, PostgreSQL, and SQLi
     backgroundJobs: 'hangfire',
   });
   assert.match(postgres, /var connectionString = configuration\.GetConnectionString/);
-  assert.match(postgres, /UsePostgreSqlStorage\(connectionString\)/);
+  assert.match(postgres, /UsePostgreSqlStorage\(storage => storage\.UseNpgsqlConnection\(connectionString\)\)/);
 
   const sqlite = renderInfrastructureDi('TestApp', {
     orm: 'dapper',
@@ -173,7 +173,7 @@ test('Hangfire storage is valid for Dapper-only SQL Server, PostgreSQL, and SQLi
   });
   assert.match(sqlite, /UseMemoryStorage\(\)/);
   assert.doesNotMatch(sqlite, /UseSqlServerStorage\(connectionString\)/);
-  assert.doesNotMatch(sqlite, /UsePostgreSqlStorage\(connectionString\)/);
+  assert.doesNotMatch(sqlite, /UsePostgreSqlStorage\(storage => storage\.UseNpgsqlConnection\(connectionString\)\)/);
 });
 
 test('Identity seeders are not planned when authentication is none', () => {
