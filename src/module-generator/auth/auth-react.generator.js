@@ -1,6 +1,11 @@
 import path from 'node:path';
+import { isCookieAuthMode } from '../../models/backend.js';
 import { paths } from '../modules-orchestrator-helpers.js';
-import { convertTypeScriptToJavaScript } from '../../generators/frontend/react/javascript.js';
+import {
+  convertTypeScriptToJavaScript,
+  toJavaScriptFileName,
+} from '../../generators/frontend/react/javascript.js';
+import { ACCESS_TOKEN_MODULE } from '../../generators/frontend/react/react-variants.js';
 
 /**
  * @param {object} config
@@ -12,6 +17,8 @@ function resolveAuthFrontendProfile(config) {
       frontend.state === 'zustand' ? 'zustand' : frontend.state === 'none' ? 'none' : 'redux',
     httpClient: frontend.httpClient === 'fetch' ? 'fetch' : 'axios',
     language: frontend.language === 'javascript' ? 'javascript' : 'typescript',
+    forms: frontend.forms === 'none' ? 'none' : 'rhf',
+    cookies: isCookieAuthMode(config?.manifest?.backend?.authentication),
   };
 }
 
@@ -48,16 +55,18 @@ export function planAuthReactModule(config) {
 
   files.push({
     relativePath: path.join(moduleBase, 'types', 'auth.types.ts'),
-    contents: renderTypes(),
+    contents: renderTypes(profile),
   });
-  files.push({
-    relativePath: path.join(moduleBase, 'schemas', 'auth.schema.ts'),
-    contents: renderSchema(),
-  });
+  if (profile.forms === 'rhf') {
+    files.push({
+      relativePath: path.join(moduleBase, 'schemas', 'auth.schema.ts'),
+      contents: renderSchema(),
+    });
+  }
 
   files.push({
     relativePath: path.join(moduleBase, 'services', 'auth.routes.ts'),
-    contents: renderRoutes(),
+    contents: renderRoutes(profile),
   });
   files.push({
     relativePath: path.join(moduleBase, 'services', 'refresh-client.ts'),
@@ -65,7 +74,7 @@ export function planAuthReactModule(config) {
   });
   files.push({
     relativePath: path.join(moduleBase, 'services', 'auth.service.ts'),
-    contents: renderService(),
+    contents: renderService(profile),
   });
 
   if (profile.state === 'redux') {
@@ -132,11 +141,11 @@ export function planAuthReactModule(config) {
   });
   files.push({
     relativePath: path.join(moduleBase, 'components', 'LoginForm.tsx'),
-    contents: renderLoginForm(ctx),
+    contents: ctx.forms === 'none' ? renderPlainLoginForm(ctx) : renderLoginForm(ctx),
   });
   files.push({
     relativePath: path.join(moduleBase, 'components', 'RegisterForm.tsx'),
-    contents: renderRegisterForm(ctx),
+    contents: ctx.forms === 'none' ? renderPlainRegisterForm(ctx) : renderRegisterForm(ctx),
   });
 
   files.push({
@@ -155,7 +164,12 @@ export function planAuthReactModule(config) {
 
   files.push({
     relativePath: path.join(libApiBase, 'api-client.auth.ts'),
-    contents: renderApiClientAuth(),
+    contents: renderApiClientAuth(profile),
+  });
+  files.push({
+    relativePath: path.join(libApiBase, 'access-token.ts'),
+    contents: ACCESS_TOKEN_MODULE,
+    writeMode: 'ifMissing',
   });
 
   if (framework === 'next') {
@@ -169,7 +183,12 @@ export function planAuthReactModule(config) {
     profile.state === 'redux'
       ? [
           {
-            relativePath: paths.client('store', 'generated-reducers.ts'),
+            relativePath: paths.client(
+              'store',
+              profile.language === 'javascript'
+                ? toJavaScriptFileName('generated-reducers.ts')
+                : 'generated-reducers.ts',
+            ),
             update: (existing) => buildAuthReducerRegistry(existing),
           },
         ]
@@ -192,7 +211,7 @@ function applyAuthLanguage(files, language) {
 
   return files.map((file) => ({
     ...file,
-    relativePath: file.relativePath.replace(/\.tsx$/, '.jsx').replace(/\.ts$/, '.js'),
+    relativePath: toJavaScriptFileName(file.relativePath),
     contents: convertTypeScriptToJavaScript(file.contents),
   }));
 }
@@ -357,7 +376,7 @@ export function DashboardLayout() {
 // File renderers
 // ===========================================================================
 
-function renderTypes() {
+function renderTypes({ cookies }) {
   return `export type AuthUser = {
   id: string;
   email: string;
@@ -377,12 +396,18 @@ export type RegisterRequest = {
   password: string;
 };
 
-/**
+${
+  cookies
+    ? `/** The API signs in with an HttpOnly cookie, so there is never an access token. */
+export type AuthResponse = {
+  accessToken: null;`
+    : `/**
  * Login/refresh responses carry the access token in the body (kept in memory
  * only). The refresh token is set separately as an HttpOnly cookie by the API.
  */
 export type AuthResponse = {
-  accessToken: string;
+  accessToken: string;`
+}
   user: AuthUser;
 };
 
@@ -422,12 +447,11 @@ export type RegisterFormValues = z.infer<typeof registerSchema>;
 `;
 }
 
-function renderRoutes() {
+function renderRoutes({ cookies }) {
   return `export const authApiRoutes = {
   login: "/api/v1/Auth/Login",
   register: "/api/v1/Auth/Register",
-  refresh: "/api/v1/Auth/Refresh",
-  logout: "/api/v1/Auth/Logout",
+${cookies ? '' : '  refresh: "/api/v1/Auth/Refresh",\n'}  logout: "/api/v1/Auth/Logout",
   me: "/api/v1/Auth/Me",
 } as const;
 
@@ -441,36 +465,18 @@ export const authAppRoutes = {
 
 function renderRefreshClient(profile = { httpClient: 'axios' }) {
   if (profile.httpClient === 'fetch') {
-    return `import { publicEnv } from "@/lib/config/env";
+    return `import { createFetchClient } from "@/lib/api/api-client";
+import { publicEnv } from "@/lib/config/env";
 
 /**
- * Dedicated fetch client for refresh. It has no 401 interceptor so refresh
- * cannot recurse through the main apiClient.
+ * A dedicated client used exclusively for the refresh call.
+ *
+ * It intentionally has NO 401-refresh interceptor: the main \`apiClient\` retries
+ * failed requests by calling refresh, so refreshing through the same client
+ * would recurse endlessly. Credentials are included, so the HttpOnly refresh
+ * cookie travels with the request.
  */
-export const refreshClient = {
-  async post(url: string, body?: unknown) {
-    const target = url.startsWith("http")
-      ? url
-      : \`\${publicEnv.apiUrl.replace(/\\/$/, "")}/\${url.replace(/^\\//, "")}\`;
-    const response = await fetch(target, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const text = await response.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = text;
-    }
-    if (!response.ok) {
-      throw { response: { data, status: response.status }, message: response.statusText };
-    }
-    return { data };
-  },
-};
+export const refreshClient = createFetchClient({ baseURL: publicEnv.apiUrl });
 `;
   }
 
@@ -494,19 +500,7 @@ export const refreshClient = axios.create({
 `;
 }
 
-function renderService() {
-  return `import { apiClient } from "@/lib/api/api-client";
-import { refreshClient } from "./refresh-client";
-import { authApiRoutes } from "./auth.routes";
-import type {
-  AuthResponse,
-  AuthUser,
-  LoginRequest,
-  RegisterRequest,
-} from "../types/auth.types";
-
-export const authService = {
-  async login(input: LoginRequest): Promise<AuthResponse> {
+const TOKEN_AUTH_CALLS = `  async login(input: LoginRequest): Promise<AuthResponse> {
     const response = await apiClient.post<AuthResponse>(
       authApiRoutes.login,
       input,
@@ -514,12 +508,10 @@ export const authService = {
     return response.data;
   },
 
+  /** Registration does not sign in, so it is followed by a login. */
   async register(input: RegisterRequest): Promise<AuthResponse> {
-    const response = await apiClient.post<AuthResponse>(
-      authApiRoutes.register,
-      input,
-    );
-    return response.data;
+    await apiClient.post(authApiRoutes.register, input);
+    return authService.login({ email: input.email, password: input.password });
   },
 
   /**
@@ -533,7 +525,45 @@ export const authService = {
     return response.data;
   },
 
-  async logout(): Promise<void> {
+`;
+
+/**
+ * With cookie authentication the API returns the user itself and has no refresh
+ * endpoint: it renews the session cookie, so restoring a session means asking for
+ * the current user.
+ */
+const COOKIE_AUTH_CALLS = `  async login(input: LoginRequest): Promise<AuthResponse> {
+    const response = await apiClient.post<AuthUser>(authApiRoutes.login, input);
+    return { accessToken: null, user: response.data };
+  },
+
+  /** Registration does not sign in, so it is followed by a login. */
+  async register(input: RegisterRequest): Promise<AuthResponse> {
+    await apiClient.post(authApiRoutes.register, input);
+    return authService.login({ email: input.email, password: input.password });
+  },
+
+  /** Restores the session behind the HttpOnly cookie, if there is one. */
+  async refresh(): Promise<AuthResponse> {
+    const response = await refreshClient.get<AuthUser>(authApiRoutes.me);
+    return { accessToken: null, user: response.data };
+  },
+
+`;
+
+function renderService({ cookies }) {
+  return `import { apiClient } from "@/lib/api/api-client";
+import { refreshClient } from "./refresh-client";
+import { authApiRoutes } from "./auth.routes";
+import type {
+  AuthResponse,
+  AuthUser,
+  LoginRequest,
+  RegisterRequest,
+} from "../types/auth.types";
+
+export const authService = {
+${cookies ? COOKIE_AUTH_CALLS : TOKEN_AUTH_CALLS}  async logout(): Promise<void> {
     await apiClient.post(authApiRoutes.logout);
   },
 
@@ -756,7 +786,7 @@ const authSlice = createSlice({
       })
       .addCase(loadCurrentUser.fulfilled, (state, action) => {
         state.user = action.payload;
-        state.isAuthenticated = state.accessToken != null;
+        state.isAuthenticated = true;
       });
   },
 });
@@ -1585,6 +1615,200 @@ export function RegisterForm() {
 `;
 }
 
+function renderPlainLoginForm(ctx) {
+  const nav = reactRouterKit(ctx.framework);
+
+  return `"use client";
+
+import { useState } from "react";
+${nav.formImports}
+import { useAuthController } from "../hooks/useAuthController";
+import { authAppRoutes } from "../services/auth.routes";
+
+export function LoginForm() {
+  ${nav.routerSetup}
+  const { signIn, isLoading } = useAuthController();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  const submit = async () => {
+    const ok = await signIn({ email: email.trim(), password });
+    if (ok) {
+      ${nav.go('authAppRoutes.dashboard')};
+    }
+  };
+
+  return (
+    <form
+      className="ui-form-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="ui-field">
+        Email
+        <input
+          type="email"
+          autoComplete="email"
+          className="ui-input"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          required
+        />
+      </label>
+
+      <label className="ui-field">
+        Password
+        <input
+          type="password"
+          autoComplete="current-password"
+          className="ui-input"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+        />
+      </label>
+
+      <button
+        type="submit"
+        disabled={isLoading}
+        className="ui-btn ui-btn-primary"
+      >
+        {isLoading ? "Signing in..." : "Sign in"}
+      </button>
+
+      <p className="ui-form-foot">
+        Need an account?{" "}
+        ${nav.linkOpen('authAppRoutes.register')}>
+          Create one
+        </Link>
+        <br />
+        ${nav.linkOpen('"/forgot-password"')}>
+          Forgot password
+        </Link>
+      </p>
+    </form>
+  );
+}
+`;
+}
+
+function renderPlainRegisterForm(ctx) {
+  const nav = reactRouterKit(ctx.framework);
+
+  return `"use client";
+
+import { useState } from "react";
+${nav.formImports}
+import { useAuthController } from "../hooks/useAuthController";
+import { authAppRoutes } from "../services/auth.routes";
+
+export function RegisterForm() {
+  ${nav.routerSetup}
+  const { signUp, isLoading } = useAuthController();
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [mismatch, setMismatch] = useState(false);
+
+  const submit = async () => {
+    const matches = password === confirmPassword;
+    setMismatch(!matches);
+    if (!matches) {
+      return;
+    }
+
+    const ok = await signUp({
+      email: email.trim(),
+      displayName: displayName.trim(),
+      password,
+    });
+    if (ok) {
+      ${nav.go('authAppRoutes.dashboard')};
+    }
+  };
+
+  return (
+    <form
+      className="ui-form-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="ui-field">
+        Name
+        <input
+          type="text"
+          autoComplete="name"
+          className="ui-input"
+          value={displayName}
+          onChange={(event) => setDisplayName(event.target.value)}
+          required
+          maxLength={120}
+        />
+      </label>
+
+      <label className="ui-field">
+        Email
+        <input
+          type="email"
+          autoComplete="email"
+          className="ui-input"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          required
+        />
+      </label>
+
+      <label className="ui-field">
+        Password
+        <input
+          type="password"
+          autoComplete="new-password"
+          className="ui-input"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+          minLength={8}
+        />
+      </label>
+
+      <label className="ui-field">
+        Confirm password
+        <input
+          type="password"
+          autoComplete="new-password"
+          className="ui-input"
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+          required
+        />
+      </label>
+      {mismatch ? <span className="ui-error-text">Passwords do not match</span> : null}
+
+      <button
+        type="submit"
+        disabled={isLoading}
+        className="ui-btn ui-btn-primary"
+      >
+        {isLoading ? "Creating account..." : "Create account"}
+      </button>
+
+      <p className="ui-form-foot">
+        Already have an account?{" "}
+        ${nav.linkOpen('authAppRoutes.login')}>
+          Sign in
+        </Link>
+      </p>
+    </form>
+  );
+}
+`;
+}
+
 function renderLoginPage(ctx = { framework: 'next' }) {
   const isNext = ctx.framework === 'next';
   const linkImport = isNext
@@ -1705,8 +1929,35 @@ export type {
 `;
 }
 
-function renderApiClientAuth() {
-  return `import { apiClient } from "./api-client";
+function renderApiClientAuth(profile = { httpClient: 'axios' }) {
+  const isFetch = profile.httpClient === 'fetch';
+  const imports = isFetch
+    ? `import { setAccessTokenReader } from "./access-token";
+import { apiClient, FetchClientError } from "./api-client";`
+    : `import axios, { type InternalAxiosRequestConfig } from "axios";
+import { setAccessTokenReader } from "./access-token";
+import { apiClient } from "./api-client";
+
+type RetriableRequest = InternalAxiosRequestConfig & { _authRetry?: boolean };`;
+  const guard = isFetch
+    ? `if (!(error instanceof FetchClientError)) {
+        throw error;
+      }
+
+      const original = error.config;
+      if (error.response.status !== 401 || original._authRetry) {
+        throw error;
+      }`
+    : `if (!axios.isAxiosError(error)) {
+        throw error;
+      }
+
+      const original: RetriableRequest | undefined = error.config;
+      if (error.response?.status !== 401 || !original || original._authRetry) {
+        throw error;
+      }`;
+
+  return `${imports}
 
 export type InstallAuthInterceptorsOptions = {
   getAccessToken: () => string | null;
@@ -1736,54 +1987,44 @@ export function installAuthInterceptors(
     return refreshPromise;
   };
 
-  const requestId = client.interceptors.request.use((config: any) => {
+  setAccessTokenReader(options.getAccessToken);
+
+  const requestId = client.interceptors.request.use((config) => {
     const token = options.getAccessToken();
     if (token) {
-      if (config.headers?.set) {
-        config.headers.set("Authorization", \`Bearer \${token}\`);
-      } else {
-        config.headers = config.headers ?? {};
-        config.headers.Authorization = \`Bearer \${token}\`;
-      }
+      config.headers.set("Authorization", \`Bearer \${token}\`);
     }
     return config;
   });
 
   const responseId = client.interceptors.response.use(
-    (response: any) => response,
-    async (error: any) => {
-      const original = error.config;
-      const status = error.response?.status;
-
-      if (status !== 401 || !original || original._authRetry) {
-        return Promise.reject(error);
-      }
+    (response) => response,
+    async (error: unknown) => {
+      ${guard}
 
       original._authRetry = true;
 
+      let token: string | null;
       try {
-        const token = await runSingleFlightRefresh();
-        if (!token) {
-          options.onSessionExpired();
-          return Promise.reject(error);
-        }
-
-        options.setAccessToken(token);
-        if (original.headers?.set) {
-          original.headers.set("Authorization", \`Bearer \${token}\`);
-        } else {
-          original.headers = original.headers ?? {};
-          original.headers.Authorization = \`Bearer \${token}\`;
-        }
-        return client(original);
+        token = await runSingleFlightRefresh();
       } catch (refreshError) {
         options.onSessionExpired();
-        return Promise.reject(refreshError);
+        throw refreshError;
       }
+
+      if (!token) {
+        options.onSessionExpired();
+        throw error;
+      }
+
+      options.setAccessToken(token);
+      original.headers.set("Authorization", \`Bearer \${token}\`);
+      return client(original);
     },
   );
 
   return () => {
+    setAccessTokenReader(() => null);
     client.interceptors.request.eject(requestId);
     client.interceptors.response.eject(responseId);
   };

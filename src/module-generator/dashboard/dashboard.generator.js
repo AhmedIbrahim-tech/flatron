@@ -1,11 +1,9 @@
-import path from 'node:path';
 import {
   finalizePlan,
   paths,
   isReact,
   isAngular,
   AUTO_HEADER_TS,
-  reactDashboardNavUpdate,
 } from '../modules-orchestrator-helpers.js';
 
 /**
@@ -14,8 +12,6 @@ import {
 export function planDashboardModule(config) {
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
-  const registryUpdates = [];
 
   if (isReact(config)) {
     const shared = (...segments) =>
@@ -24,14 +20,16 @@ export function planDashboardModule(config) {
     files.push({
       relativePath: shared('PageHeader.tsx'),
       writeMode: 'ifMissing',
-      contents: `export function PageHeader({
+      contents: `import type { ReactNode } from "react";
+
+export function PageHeader({
   title,
   description,
   actions,
 }: {
   title: string;
   description?: string;
-  actions?: React.ReactNode;
+  actions?: ReactNode;
 }) {
   return (
     <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -144,15 +142,6 @@ export default function DashboardOverviewPage() {
 }
 `,
     });
-
-    registryUpdates.push({
-      relativePath: paths.client('navigation', 'generated-dashboard-nav.ts'),
-      update: reactDashboardNavUpdate({
-        navKey: 'overview',
-        label: 'Overview',
-        href: '/dashboard',
-      }),
-    });
   }
 
   if (isAngular(config)) {
@@ -191,7 +180,8 @@ export class PageHeaderComponent {
     id: 'dashboard',
     requires: [],
     files,
-    registryUpdates,
+    // The dashboard shell itself links to the overview page.
+    registryUpdates: [],
     registrations: [],
     packages: {},
     notes: ['Dashboard widgets registry starts empty — no fake numbers.'],

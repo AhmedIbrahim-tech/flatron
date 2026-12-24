@@ -13,6 +13,8 @@
  * Frontend: notification bell + unread badge + list page (React and Angular).
  */
 
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
   paths,
   isReact,
@@ -31,6 +33,7 @@ import {
   finalizePlan,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 import {
   buildAngularGeneratedRoutes,
   buildAngularDashboardNav,
@@ -83,6 +86,8 @@ export function planNotificationsModule(config) {
 
   // Backend ---------------------------------------------------------
   const realtime = isRealtime(config);
+  /** @type {string[]} */
+  const frontendNotes = [];
   files.push(...planNotificationsBackend(ns, { servicesArch, minimalApi, realtime }));
   if (realtime) {
     registryUpdates.push(realtimeProgramUpdate(ns));
@@ -101,6 +106,13 @@ export function planNotificationsModule(config) {
   // Frontend --------------------------------------------------------
   if (isReact(config)) {
     files.push(...planNotificationsReact(config, reactState));
+    if (hasNotificationSlot(config)) {
+      registryUpdates.push(reactBellUpdate(config));
+    } else {
+      frontendNotes.push(
+        'The dashboard shell has no notification slot. Render <NotificationBell /> from "@/modules/notifications" in your layout.',
+      );
+    }
     if (reactState === 'redux') {
       registryUpdates.push({
         relativePath: paths.client('store', 'generated-reducers.ts'),
@@ -120,10 +132,32 @@ export function planNotificationsModule(config) {
         icon: 'Bell',
       }),
     });
+    if (!isNext(config)) {
+      registryUpdates.push({
+        relativePath: paths.client('app', 'router', 'generated-routes.tsx'),
+        update: viteDashboardRouteUpdate({
+          component: 'NotificationsPage',
+          from: '@/modules/notifications/pages/NotificationsPage',
+          path: '/dashboard/notifications',
+        }),
+      });
+    }
   }
 
   if (isAngular(config)) {
     files.push(...planNotificationsAngular(config));
+    registryUpdates.push(
+      { relativePath: paths.client('app', 'app.config.ts'), update: ngAppConfigUpdate },
+      {
+        relativePath: paths.client(
+          'app',
+          'layouts',
+          'dashboard-layout',
+          'dashboard-layout.component.ts',
+        ),
+        update: ngBellUpdate,
+      },
+    );
     const angularConfig = {
       feature: {
         kebabName: 'notification',
@@ -157,6 +191,7 @@ export function planNotificationsModule(config) {
       ...(isRealtime(config)
         ? ['New notifications are pushed to the recipient over the authenticated hub at /hubs/notifications.']
         : []),
+      ...frontendNotes,
     ],
   });
 }
@@ -648,6 +683,15 @@ function realtimeProgramUpdate(ns) {
  */
 function isRealtime(config) {
   return config.manifest?.backend?.realtime === 'signalr';
+}
+
+/**
+ * The client only connects when both sides of the project use SignalR.
+ *
+ * @param {object} config
+ */
+function isRealtimeClient(config) {
+  return isRealtime(config) && config.manifest?.frontend?.realtime === 'signalr';
 }
 
 /**
@@ -1725,6 +1769,7 @@ public static class NotificationEndpoints
  */
 function planNotificationsReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('notifications', ...segments);
+  const realtime = isRealtimeClient(config);
   /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'notification.types.ts'), contents: reactTypes() },
@@ -1750,17 +1795,17 @@ function planNotificationsReact(config, reactState = 'redux') {
         relativePath: mod('slices', 'thunks', 'markAllAsRead.thunk.ts'),
         contents: reactMarkAllThunk(),
       },
-      { relativePath: mod('slices', 'notifications.slice.ts'), contents: reactSlice() },
-      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactHook() },
+      { relativePath: mod('slices', 'notifications.slice.ts'), contents: reactSlice(realtime) },
+      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactHook(realtime) },
     );
   } else if (reactState === 'zustand') {
     files.push(
-      { relativePath: mod('store', 'useNotificationsStore.ts'), contents: reactZustandStore() },
-      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactZustandHook() },
+      { relativePath: mod('store', 'useNotificationsStore.ts'), contents: reactZustandStore(realtime) },
+      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactZustandHook(realtime) },
     );
   } else {
     files.push(
-      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactLocalHook() },
+      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactLocalHook(realtime) },
     );
   }
 
@@ -1769,6 +1814,13 @@ function planNotificationsReact(config, reactState = 'redux') {
     { relativePath: mod('pages', 'NotificationsPage.tsx'), contents: reactPage() },
     { relativePath: mod('index.ts'), contents: reactIndex(reactState) },
   );
+
+  if (realtime) {
+    files.push({
+      relativePath: mod('services', 'notifications.realtime.ts'),
+      contents: reactRealtime(),
+    });
+  }
 
   if (isNext(config)) {
     files.push({
@@ -1781,21 +1833,187 @@ function planNotificationsReact(config, reactState = 'redux') {
       ),
       contents: 'export { default } from "@/modules/notifications/pages/NotificationsPage";\n',
     });
-  } else {
-    files.push({
-      relativePath: paths.client('app', 'router', 'routes', 'notifications.routes.tsx'),
-      contents: `import NotificationsPage from "@/modules/notifications/pages/NotificationsPage";
-
-export const notificationsRoute = {
-  path: "notifications",
-  Component: NotificationsPage,
-};
-`,
-    });
   }
 
   return files;
 }
+
+/**
+ * Whether the scaffolded dashboard shell can host the bell. Projects created
+ * before the slot existed keep their layout untouched.
+ *
+ * @param {object} config
+ */
+function hasNotificationSlot(config) {
+  if (!config.projectRoot) {
+    return false;
+  }
+  const shell = paths.client('shared', 'components', 'navigation', 'DashboardShell');
+  return ['.tsx', '.jsx'].some((extension) => {
+    const file = path.join(config.projectRoot, `${shell}${extension}`);
+    return existsSync(file) && /^ {2}notifications,$/m.test(readFileSync(file, 'utf8'));
+  });
+}
+
+/**
+ * Idempotently render the bell in the signed-in dashboard layout.
+ *
+ * @param {object} config
+ */
+function reactBellUpdate(config) {
+  const importLine =
+    'import { NotificationBell } from "@/modules/notifications/components/NotificationBell";';
+  return {
+    relativePath: isNext(config)
+      ? paths.client('app', '(dashboard)', 'layout.tsx')
+      : paths.client('app', 'layouts', 'DashboardLayout.tsx'),
+    update: (/** @type {string} */ existing) => {
+      const anchor = /^( *)Link=\{AppLink\}$/m;
+      if (!existing || existing.includes('NotificationBell') || !anchor.test(existing)) {
+        return existing;
+      }
+      const imports = [...existing.matchAll(/^import [^;]*;$/gm)];
+      const last = imports[imports.length - 1];
+      const end = last.index + last[0].length;
+      return `${existing.slice(0, end)}\n${importLine}${existing.slice(end)}`.replace(
+        anchor,
+        '$&\n$1notifications={<NotificationBell />}',
+      );
+    },
+  };
+}
+
+/**
+ * One connection is shared by every mounted consumer and follows their
+ * lifetime, which is bound to the signed-in user.
+ */
+function reactRealtime() {
+  return `import * as signalR from "@microsoft/signalr";
+import { getAccessToken } from "@/lib/api/access-token";
+import { publicEnv } from "@/lib/config/env";
+
+const HUB_URL = \`\${publicEnv.apiUrl}/hubs/notifications\`;
+const FALLBACK_INTERVAL_MS = 60_000;
+
+type Listener = () => void;
+
+const listeners = new Set<Listener>();
+let closeConnection: (() => void) | null = null;
+
+function notifyListeners() {
+  listeners.forEach((listener) => listener());
+}
+
+/**
+ * Opens the hub connection. While it is down, listeners are called on an
+ * interval instead, so consumers fall back to polling until it is restored.
+ */
+function openConnection() {
+  // The token authenticates JWT projects; the credentials authenticate cookie projects.
+  const connection = new signalR.HubConnectionBuilder()
+    .withUrl(HUB_URL, {
+      accessTokenFactory: () => getAccessToken() ?? "",
+      withCredentials: true,
+    })
+    .withAutomaticReconnect()
+    .configureLogging(signalR.LogLevel.None)
+    .build();
+  let isClosed = false;
+
+  const start = async () => {
+    try {
+      await connection.start();
+    } catch {
+      return; // The interval below keeps polling and tries again.
+    }
+    if (!isClosed) {
+      notifyListeners();
+    }
+  };
+
+  connection.on("notificationReceived", notifyListeners);
+  connection.onreconnected(notifyListeners);
+  void start();
+
+  const interval = window.setInterval(() => {
+    if (connection.state === signalR.HubConnectionState.Connected) {
+      return;
+    }
+    notifyListeners();
+    if (connection.state === signalR.HubConnectionState.Disconnected) {
+      void start();
+    }
+  }, FALLBACK_INTERVAL_MS);
+
+  return () => {
+    isClosed = true;
+    window.clearInterval(interval);
+    void connection.stop();
+  };
+}
+
+/**
+ * Calls the listener whenever notifications may have changed: on a push, after
+ * the connection is established or restored, and periodically while it is down.
+ */
+export function subscribeToNotifications(listener: Listener): () => void {
+  listeners.add(listener);
+  closeConnection ??= openConnection();
+
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      closeConnection?.();
+      closeConnection = null;
+    }
+  };
+}
+`;
+}
+
+/**
+ * Effect that keeps a consumer up to date. Without SignalR only the unread
+ * counter is polled.
+ *
+ * @param {boolean} realtime
+ */
+function reactUpdatesEffect(realtime) {
+  if (realtime) {
+    return `  useEffect(() => {
+    if (!userId) {
+      return;
+    }
+
+    const refresh = () => {
+      if (tracksUnread) {
+        refreshUnread();
+      }
+      reload();
+    };
+
+    if (tracksUnread) {
+      refreshUnread();
+    }
+    return subscribeToNotifications(refresh);
+  }, [userId, tracksUnread, refreshUnread, reload]);`;
+  }
+
+  return `  useEffect(() => {
+    if (!tracksUnread) {
+      return;
+    }
+
+    refreshUnread();
+    const interval = window.setInterval(refreshUnread, 60_000);
+    return () => window.clearInterval(interval);
+  }, [tracksUnread, refreshUnread]);`;
+}
+
+/** Imports and setup lines shared by the three hook variants. */
+const REACT_REALTIME_IMPORTS = `import { useAuth } from "@/modules/auth/hooks/useAuth";
+`;
+const REACT_REALTIME_SETUP = `  const userId = useAuth().user?.id;
+`;
 
 function reactTypes() {
   return `export type AppNotification = {
@@ -1956,10 +2174,10 @@ export const markAllAsRead = createAsyncThunk<
 `;
 }
 
-function reactSlice() {
+function reactSlice(realtime) {
   return `import { createSlice } from "@reduxjs/toolkit";
 import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
-import type { AppNotification } from "../types/notification.types";
+import type { ${realtime ? 'AppNotification, MyNotificationsRequest' : 'AppNotification'} } from "../types/notification.types";
 import { getMyNotifications } from "./thunks/getMyNotifications.thunk";
 import { getUnreadCount } from "./thunks/getUnreadCount.thunk";
 import { markAsRead } from "./thunks/markAsRead.thunk";
@@ -1969,7 +2187,7 @@ type NotificationsState = {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
-  isLoading: boolean;
+${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsRequest | null;\n' : ''}  isLoading: boolean;
   error: string | null;
 };
 
@@ -1977,7 +2195,7 @@ const initialState: NotificationsState = {
   items: [],
   pagination: null,
   unreadCount: 0,
-  isLoading: false,
+${realtime ? '  query: null,\n' : ''}  isLoading: false,
   error: null,
 };
 
@@ -1987,10 +2205,10 @@ const notificationsSlice = createSlice({
   reducers: {},
   extraReducers: (builder) => {
     builder
-      .addCase(getMyNotifications.pending, (state) => {
+      .addCase(getMyNotifications.pending, (state${realtime ? ', action' : ''}) => {
         state.isLoading = true;
         state.error = null;
-      })
+${realtime ? '        state.query = action.meta.arg;\n' : ''}      })
       .addCase(getMyNotifications.fulfilled, (state, action) => {
         state.isLoading = false;
         state.items = action.payload.data;
@@ -2004,12 +2222,17 @@ const notificationsSlice = createSlice({
         state.unreadCount = action.payload;
       })
       .addCase(markAsRead.fulfilled, (state, action) => {
+        const wasUnread = state.items.some(
+          (item) => item.id === action.payload && !item.isRead,
+        );
         state.items = state.items.map((item) =>
           item.id === action.payload
             ? { ...item, isRead: true, readAtUtc: new Date().toISOString() }
             : item,
         );
-        state.unreadCount = Math.max(0, state.unreadCount - 1);
+        if (wasUnread) {
+          state.unreadCount = Math.max(0, state.unreadCount - 1);
+        }
       })
       .addCase(markAllAsRead.fulfilled, (state) => {
         state.items = state.items.map((item) => ({
@@ -2026,19 +2249,20 @@ export default notificationsSlice.reducer;
 `;
 }
 
-function reactHook() {
+function reactHook(realtime) {
   return `"use client";
 
 import { useCallback, useEffect } from "react";
-import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { getMyNotifications } from "../slices/thunks/getMyNotifications.thunk";
+${realtime ? REACT_REALTIME_IMPORTS : ''}import { useAppDispatch, useAppSelector${realtime ? ', useAppStore' : ''} } from "@/store/hooks";
+${realtime ? 'import { subscribeToNotifications } from "../services/notifications.realtime";\n' : ''}import { getMyNotifications } from "../slices/thunks/getMyNotifications.thunk";
 import { getUnreadCount } from "../slices/thunks/getUnreadCount.thunk";
 import { markAsRead } from "../slices/thunks/markAsRead.thunk";
 import { markAllAsRead } from "../slices/thunks/markAllAsRead.thunk";
 
 export function useNotifications(options?: { pollUnread?: boolean }) {
+  const tracksUnread = options?.pollUnread === true;
   const dispatch = useAppDispatch();
-  const { items, pagination, unreadCount, isLoading, error } = useAppSelector(
+${realtime ? `  const store = useAppStore();\n${REACT_REALTIME_SETUP}` : ''}  const { items, pagination, unreadCount, isLoading, error } = useAppSelector(
     (state) => state.notifications,
   );
 
@@ -2049,7 +2273,18 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
     [dispatch],
   );
 
-  const refreshUnread = useCallback(() => {
+${
+    realtime
+      ? `  const reload = useCallback(() => {
+    const { query } = store.getState().notifications;
+    if (query) {
+      void dispatch(getMyNotifications(query));
+    }
+  }, [dispatch, store]);
+
+`
+      : ''
+  }  const refreshUnread = useCallback(() => {
     void dispatch(getUnreadCount());
   }, [dispatch]);
 
@@ -2064,15 +2299,7 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
     void dispatch(markAllAsRead());
   }, [dispatch]);
 
-  useEffect(() => {
-    if (!options?.pollUnread) {
-      return;
-    }
-
-    refreshUnread();
-    const interval = window.setInterval(refreshUnread, 60_000);
-    return () => window.clearInterval(interval);
-  }, [options?.pollUnread, refreshUnread]);
+${reactUpdatesEffect(realtime)}
 
   return { items, pagination, unreadCount, isLoading, error, load, refreshUnread, read, readAll };
 }
@@ -2131,7 +2358,7 @@ export function NotificationBell() {
           <ul className="max-h-96 divide-y divide-zinc-100 overflow-auto">
             {items.length === 0 ? (
               <li className="px-4 py-6 text-center text-sm text-zinc-500">
-                You're all caught up.
+                You&apos;re all caught up.
               </li>
             ) : (
               items.map((item) => (
@@ -2174,9 +2401,8 @@ export default function NotificationsPage() {
     useNotifications();
 
   useEffect(() => {
-    load(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void load(1);
+  }, [load]);
 
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
@@ -2200,7 +2426,7 @@ export default function NotificationsPage() {
         </p>
       ) : null}
 
-      {isLoading ? (
+      {isLoading && items.length === 0 ? (
         <p className="text-sm text-zinc-600">Loading notifications...</p>
       ) : items.length === 0 ? (
         <p className="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
@@ -2276,22 +2502,22 @@ export default function NotificationsPage() {
 `;
 }
 
-function reactZustandStore() {
+function reactZustandStore(realtime) {
   return `import { create } from "zustand";
 import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
-import type { AppNotification } from "../types/notification.types";
+import type { ${realtime ? 'AppNotification, MyNotificationsRequest' : 'AppNotification'} } from "../types/notification.types";
 
 type NotificationsStoreState = {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
-  isLoading: boolean;
+${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsRequest | null;\n' : ''}  isLoading: boolean;
   error: string | null;
   setPageResult: (result: PaginationResult<AppNotification>) => void;
   setUnreadCount: (count: number) => void;
   markReadLocal: (id: string) => void;
   markAllReadLocal: () => void;
-  setLoading: (loading: boolean) => void;
+${realtime ? '  setQuery: (query: MyNotificationsRequest) => void;\n' : ''}  setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
 };
 
@@ -2299,7 +2525,7 @@ export const useNotificationsStore = create<NotificationsStoreState>((set) => ({
   items: [],
   pagination: null,
   unreadCount: 0,
-  isLoading: false,
+${realtime ? '  query: null,\n' : ''}  isLoading: false,
   error: null,
   setPageResult: (result) =>
     set({ items: result.data, pagination: result, isLoading: false, error: null }),
@@ -2311,7 +2537,9 @@ export const useNotificationsStore = create<NotificationsStoreState>((set) => ({
           ? { ...item, isRead: true, readAtUtc: new Date().toISOString() }
           : item,
       ),
-      unreadCount: Math.max(0, state.unreadCount - 1),
+      unreadCount: state.items.some((item) => item.id === id && !item.isRead)
+        ? Math.max(0, state.unreadCount - 1)
+        : state.unreadCount,
     })),
   markAllReadLocal: () =>
     set((state) => ({
@@ -2322,22 +2550,23 @@ export const useNotificationsStore = create<NotificationsStoreState>((set) => ({
       })),
       unreadCount: 0,
     })),
-  setLoading: (isLoading) => set({ isLoading }),
+${realtime ? '  setQuery: (query) => set({ query }),\n' : ''}  setLoading: (isLoading) => set({ isLoading }),
   setError: (error) => set({ error, isLoading: false }),
 }));
 `;
 }
 
-function reactZustandHook() {
+function reactZustandHook(realtime) {
   return `"use client";
 
 import { useCallback, useEffect } from "react";
-import { getErrorMessage } from "@/shared/utils/get-error-message";
-import { notificationsService } from "../services/notifications.service";
+${realtime ? REACT_REALTIME_IMPORTS : ''}import { getErrorMessage } from "@/shared/utils/get-error-message";
+${realtime ? 'import { subscribeToNotifications } from "../services/notifications.realtime";\n' : ''}import { notificationsService } from "../services/notifications.service";
 import { useNotificationsStore } from "../store/useNotificationsStore";
 
 export function useNotifications(options?: { pollUnread?: boolean }) {
-  const items = useNotificationsStore((s) => s.items);
+  const tracksUnread = options?.pollUnread === true;
+${realtime ? REACT_REALTIME_SETUP : ''}  const items = useNotificationsStore((s) => s.items);
   const pagination = useNotificationsStore((s) => s.pagination);
   const unreadCount = useNotificationsStore((s) => s.unreadCount);
   const isLoading = useNotificationsStore((s) => s.isLoading);
@@ -2346,30 +2575,40 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
   const setUnreadCount = useNotificationsStore((s) => s.setUnreadCount);
   const markReadLocal = useNotificationsStore((s) => s.markReadLocal);
   const markAllReadLocal = useNotificationsStore((s) => s.markAllReadLocal);
-  const setLoading = useNotificationsStore((s) => s.setLoading);
+${realtime ? '  const setQuery = useNotificationsStore((s) => s.setQuery);\n' : ''}  const setLoading = useNotificationsStore((s) => s.setLoading);
   const setError = useNotificationsStore((s) => s.setError);
 
   const load = useCallback(
     async (page = 1, unreadOnly = false) => {
-      setLoading(true);
+      const query = { page, pageSize: 20, unreadOnly };
+${realtime ? '      setQuery(query);\n' : ''}      setLoading(true);
       setError(null);
       try {
-        const result = await notificationsService.getMine({ page, pageSize: 20, unreadOnly });
+        const result = await notificationsService.getMine(query);
         setPageResult(result);
       } catch (err) {
         setError(getErrorMessage(err));
       }
     },
-    [setError, setLoading, setPageResult],
+    [setError, setLoading, setPageResult${realtime ? ', setQuery' : ''}],
   );
-
-  const refreshUnread = useCallback(async () => {
-    try {
-      const count = await notificationsService.getUnreadCount();
-      setUnreadCount(count);
-    } catch {
-      // Ignore background unread polling errors
+${
+    realtime
+      ? `
+  const reload = useCallback(() => {
+    const { query } = useNotificationsStore.getState();
+    if (query) {
+      void load(query.page, query.unreadOnly);
     }
+  }, [load]);
+`
+      : ''
+  }
+  const refreshUnread = useCallback(() => {
+    notificationsService
+      .getUnreadCount()
+      .then((count) => setUnreadCount(count))
+      .catch(() => undefined); // Background refreshes fail silently.
   }, [setUnreadCount]);
 
   const read = useCallback(
@@ -2393,44 +2632,36 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
     }
   }, [markAllReadLocal, setError]);
 
-  useEffect(() => {
-    if (!options?.pollUnread) {
-      return;
-    }
-
-    void refreshUnread();
-    const interval = window.setInterval(() => {
-      void refreshUnread();
-    }, 60_000);
-    return () => window.clearInterval(interval);
-  }, [options?.pollUnread, refreshUnread]);
+${reactUpdatesEffect(realtime)}
 
   return { items, pagination, unreadCount, isLoading, error, load, refreshUnread, read, readAll };
 }
 `;
 }
 
-function reactLocalHook() {
+function reactLocalHook(realtime) {
   return `"use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import { useCallback, useEffect${realtime ? ', useRef' : ''}, useState } from "react";
+${realtime ? REACT_REALTIME_IMPORTS : ''}import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
 import { getErrorMessage } from "@/shared/utils/get-error-message";
-import { notificationsService } from "../services/notifications.service";
-import type { AppNotification } from "../types/notification.types";
+${realtime ? 'import { subscribeToNotifications } from "../services/notifications.realtime";\n' : ''}import { notificationsService } from "../services/notifications.service";
+import type { ${realtime ? 'AppNotification, MyNotificationsRequest' : 'AppNotification'} } from "../types/notification.types";
 
 export function useNotifications(options?: { pollUnread?: boolean }) {
-  const [items, setItems] = useState<AppNotification[]>([]);
+  const tracksUnread = options?.pollUnread === true;
+${realtime ? `${REACT_REALTIME_SETUP}  const queryRef = useRef<MyNotificationsRequest | null>(null);\n` : ''}  const [items, setItems] = useState<AppNotification[]>([]);
   const [pagination, setPagination] = useState<PaginationResult<AppNotification> | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (page = 1, unreadOnly = false) => {
-    setIsLoading(true);
+    const query = { page, pageSize: 20, unreadOnly };
+${realtime ? '    queryRef.current = query;\n' : ''}    setIsLoading(true);
     setError(null);
     try {
-      const result = await notificationsService.getMine({ page, pageSize: 20, unreadOnly });
+      const result = await notificationsService.getMine(query);
       setItems(result.data);
       setPagination(result);
     } catch (err) {
@@ -2440,13 +2671,21 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
     }
   }, []);
 
-  const refreshUnread = useCallback(async () => {
-    try {
-      const count = await notificationsService.getUnreadCount();
-      setUnreadCount(count);
-    } catch {
-      // Ignore background unread polling errors
+${
+    realtime
+      ? `  const reload = useCallback(() => {
+    if (queryRef.current) {
+      void load(queryRef.current.page, queryRef.current.unreadOnly);
     }
+  }, [load]);
+
+`
+      : ''
+  }  const refreshUnread = useCallback(() => {
+    notificationsService
+      .getUnreadCount()
+      .then((count) => setUnreadCount(count))
+      .catch(() => undefined); // Background refreshes fail silently.
   }, []);
 
   const read = useCallback(async (id: string) => {
@@ -2459,11 +2698,11 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
             : item,
         ),
       );
-      setUnreadCount((count) => Math.max(0, count - 1));
+      refreshUnread();
     } catch (err) {
       setError(getErrorMessage(err));
     }
-  }, []);
+  }, [refreshUnread]);
 
   const readAll = useCallback(async () => {
     try {
@@ -2481,17 +2720,7 @@ export function useNotifications(options?: { pollUnread?: boolean }) {
     }
   }, []);
 
-  useEffect(() => {
-    if (!options?.pollUnread) {
-      return;
-    }
-
-    void refreshUnread();
-    const interval = window.setInterval(() => {
-      void refreshUnread();
-    }, 60_000);
-    return () => window.clearInterval(interval);
-  }, [options?.pollUnread, refreshUnread]);
+${reactUpdatesEffect(realtime)}
 
   return { items, pagination, unreadCount, isLoading, error, load, refreshUnread, read, readAll };
 }
@@ -2523,13 +2752,14 @@ export type { AppNotification } from "./types/notification.types";
  */
 function planNotificationsAngular(config) {
   const base = (...segments) => paths.angularFeature('notifications', ...segments);
+  const realtime = isRealtimeClient(config);
   return [
     { relativePath: base('models', 'notification.model.ts'), contents: ngModel() },
     { relativePath: base('services', 'notification.service.ts'), contents: ngService() },
-    { relativePath: base('store', 'notification.state.ts'), contents: ngState() },
+    { relativePath: base('store', 'notification.state.ts'), contents: ngState(realtime) },
     { relativePath: base('store', 'notification.actions.ts'), contents: ngActions() },
-    { relativePath: base('store', 'notification.reducer.ts'), contents: ngReducer() },
-    { relativePath: base('store', 'notification.effects.ts'), contents: ngEffects() },
+    { relativePath: base('store', 'notification.reducer.ts'), contents: ngReducer(realtime) },
+    { relativePath: base('store', 'notification.effects.ts'), contents: ngEffects(realtime) },
     { relativePath: base('store', 'notification.selectors.ts'), contents: ngSelectors() },
     {
       relativePath: base('components', 'notification-bell', 'notification-bell.component.ts'),
@@ -2539,8 +2769,151 @@ function planNotificationsAngular(config) {
       relativePath: base('pages', 'notifications-page', 'notifications-page.component.ts'),
       contents: ngPage(),
     },
+    { relativePath: base('notification.providers.ts'), contents: ngProviders() },
     { relativePath: base('notification.routes.ts'), contents: ngRoutes() },
+    ...(realtime
+      ? [
+          {
+            relativePath: base('services', 'notification-realtime.service.ts'),
+            contents: ngRealtimeService(),
+          },
+        ]
+      : []),
   ];
+}
+
+/**
+ * The bell lives in the dashboard layout, so its state is provided at the root.
+ *
+ * @param {string} existing
+ */
+function ngAppConfigUpdate(existing) {
+  if (!existing || existing.includes('provideNotifications()')) {
+    return existing;
+  }
+  return `import { provideNotifications } from "./features/notifications/notification.providers";\n${existing}`.replace(
+    // After auth when present: the live updates follow the signed-in user.
+    /(providers:\s*\[(?:\r?\n\s*\.\.\.provideAuth\(\),)?)(\r?\n)/,
+    '$1$2    provideNotifications(),$2',
+  );
+}
+
+/**
+ * Idempotently replace the placeholder of the scaffolded top bar with the bell.
+ *
+ * @param {string} existing
+ */
+function ngBellUpdate(existing) {
+  const placeholder = /<div class="ui-relative">\s*<button[^>]*\(click\)="notifyOpen[\s\S]*?\n {12}<\/div>/;
+  if (!existing || existing.includes('NotificationBellComponent') || !placeholder.test(existing)) {
+    return existing;
+  }
+  return `import { NotificationBellComponent } from "../../features/notifications/components/notification-bell/notification-bell.component";\n${existing}`
+    .replace(placeholder, '<app-notification-bell />')
+    .replace(/^ *readonly notifyOpen = signal\(false\);\r?\n/m, '')
+    .replace(/imports: \[(?=RouterLink)/, 'imports: [NotificationBellComponent, ');
+}
+
+function ngProviders() {
+  return `import { type EnvironmentProviders, makeEnvironmentProviders } from "@angular/core";
+import { provideEffects } from "@ngrx/effects";
+import { provideState } from "@ngrx/store";
+import { NotificationEffects } from "./store/notification.effects";
+import { notificationsReducer } from "./store/notification.reducer";
+import { notificationsFeatureKey } from "./store/notification.state";
+
+/** Registered at the root because the dashboard bell is always on screen. */
+export function provideNotifications(): EnvironmentProviders {
+  return makeEnvironmentProviders([
+    provideState(notificationsFeatureKey, notificationsReducer),
+    provideEffects(NotificationEffects),
+  ]);
+}
+`;
+}
+
+function ngRealtimeService() {
+  return `import { Injectable, inject } from "@angular/core";
+import { Observable } from "rxjs";
+import { APP_CONFIG_TOKEN } from "../../../core/config/app-config.token";
+import { ACCESS_TOKEN_PROVIDER } from "../../../core/services/access-token.provider";
+
+const FALLBACK_INTERVAL_MS = 60_000;
+
+@Injectable({ providedIn: "root" })
+export class NotificationRealtimeService {
+  private readonly hubUrl = \`\${inject(APP_CONFIG_TOKEN).apiUrl}/hubs/notifications\`;
+  private readonly readAccessToken = inject(ACCESS_TOKEN_PROVIDER);
+
+  /**
+   * Holds one hub connection per subscription and emits whenever notifications
+   * may have changed: on a push, after the connection is established or
+   * restored, and periodically while it is down.
+   */
+  changes(): Observable<void> {
+    return new Observable<void>((subscriber) => {
+      let stop: (() => void) | null = null;
+
+      // Loaded on demand to keep the client out of the initial bundle.
+      void import("@microsoft/signalr").then(
+        (signalR) => {
+          if (!subscriber.closed) {
+            stop = this.connect(signalR, () => subscriber.next());
+          }
+        },
+        () => {
+          if (!subscriber.closed) {
+            const interval = setInterval(() => subscriber.next(), FALLBACK_INTERVAL_MS);
+            stop = () => clearInterval(interval);
+          }
+        },
+      );
+
+      return () => stop?.();
+    });
+  }
+
+  private connect(signalR: typeof import("@microsoft/signalr"), notify: () => void): () => void {
+    // The token authenticates JWT projects; the credentials authenticate cookie projects.
+    const connection = new signalR.HubConnectionBuilder()
+      .withUrl(this.hubUrl, {
+        accessTokenFactory: () => this.readAccessToken() ?? "",
+        withCredentials: true,
+      })
+      .withAutomaticReconnect()
+      .configureLogging(signalR.LogLevel.None)
+      .build();
+
+    const start = async (): Promise<void> => {
+      try {
+        await connection.start();
+      } catch {
+        return; // The interval below keeps polling and tries again.
+      }
+      notify();
+    };
+
+    connection.on("notificationReceived", notify);
+    connection.onreconnected(notify);
+    void start();
+
+    const interval = setInterval(() => {
+      if (connection.state === signalR.HubConnectionState.Connected) {
+        return;
+      }
+      notify();
+      if (connection.state === signalR.HubConnectionState.Disconnected) {
+        void start();
+      }
+    }, FALLBACK_INTERVAL_MS);
+
+    return () => {
+      clearInterval(interval);
+      void connection.stop();
+    };
+  }
+}
+`;
 }
 
 function ngModel() {
@@ -2612,9 +2985,9 @@ export class NotificationService {
 `;
 }
 
-function ngState() {
+function ngState(realtime) {
   return `import type { PaginationResult } from "../../../shared/models/pagination";
-import type { AppNotification } from "../models/notification.model";
+import type { ${realtime ? 'AppNotification, MyNotificationsQuery' : 'AppNotification'} } from "../models/notification.model";
 
 export const notificationsFeatureKey = "notifications";
 
@@ -2624,7 +2997,7 @@ export type NotificationsState = {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
-  status: RequestStatus;
+${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsQuery | null;\n' : ''}  status: RequestStatus;
   error: string | null;
 };
 
@@ -2632,7 +3005,7 @@ export const initialNotificationsState: NotificationsState = {
   items: [],
   pagination: null,
   unreadCount: 0,
-  status: "idle",
+${realtime ? '  query: null,\n' : ''}  status: "idle",
   error: null,
 };
 `;
@@ -2663,16 +3036,16 @@ export const NotificationActions = createActionGroup({
 `;
 }
 
-function ngReducer() {
+function ngReducer(realtime) {
   return `import { createReducer, on } from "@ngrx/store";
 import { NotificationActions } from "./notification.actions";
 import { initialNotificationsState } from "./notification.state";
 
 export const notificationsReducer = createReducer(
   initialNotificationsState,
-  on(NotificationActions.loadMine, (state) => ({
+  on(NotificationActions.loadMine, (state${realtime ? ', { query }' : ''}) => ({
     ...state,
-    status: "loading" as const,
+${realtime ? '    query,\n' : ''}    status: "loading" as const,
     error: null,
   })),
   on(NotificationActions.loadMineSuccess, (state, { result }) => ({
@@ -2697,7 +3070,9 @@ export const notificationsReducer = createReducer(
         ? { ...item, isRead: true, readAtUtc: new Date().toISOString() }
         : item,
     ),
-    unreadCount: Math.max(0, state.unreadCount - 1),
+    unreadCount: state.items.some((item) => item.id === id && !item.isRead)
+      ? Math.max(0, state.unreadCount - 1)
+      : state.unreadCount,
   })),
   on(NotificationActions.markAllAsReadSuccess, (state) => ({
     ...state,
@@ -2712,20 +3087,45 @@ export const notificationsReducer = createReducer(
 `;
 }
 
-function ngEffects() {
+function ngEffects(realtime) {
   return `import { Injectable, inject } from "@angular/core";
 import { Actions, createEffect, ofType } from "@ngrx/effects";
-import { catchError, map, of, switchMap } from "rxjs";
+${
+    realtime
+      ? 'import { Store } from "@ngrx/store";\nimport {\n  EMPTY,\n  catchError,\n  distinctUntilChanged,\n  map,\n  of,\n  switchMap,\n  withLatestFrom,\n} from "rxjs";\nimport { selectAuthUser } from "../../../core/auth/auth.selectors";'
+      : 'import { EMPTY, catchError, map, of, switchMap } from "rxjs";'
+  }
 import { getErrorMessage } from "../../../shared/utils/get-error-message";
 import { NotificationService } from "../services/notification.service";
 import { NotificationActions } from "./notification.actions";
-
+${realtime ? 'import { NotificationRealtimeService } from "../services/notification-realtime.service";\nimport { selectNotificationsState } from "./notification.selectors";\n' : ''}
 @Injectable()
 export class NotificationEffects {
   private readonly actions$ = inject(Actions);
   private readonly notificationService = inject(NotificationService);
 
-  loadMine$ = createEffect(() =>
+${
+    realtime
+      ? `  private readonly store = inject(Store);
+  private readonly realtime = inject(NotificationRealtimeService);
+
+  /** Connected for as long as the same user stays signed in. */
+  live$ = createEffect(() =>
+    this.store.select(selectAuthUser).pipe(
+      map((user) => user?.id ?? null),
+      distinctUntilChanged(),
+      switchMap((userId) => (userId ? this.realtime.changes() : EMPTY)),
+      withLatestFrom(this.store.select(selectNotificationsState)),
+      switchMap(([, { query }]) => [
+        NotificationActions.loadUnreadCount(),
+        ...(query ? [NotificationActions.loadMine({ query })] : []),
+      ]),
+    ),
+  );
+
+`
+      : ''
+  }  loadMine$ = createEffect(() =>
     this.actions$.pipe(
       ofType(NotificationActions.loadMine),
       switchMap(({ query }) =>
@@ -2745,7 +3145,7 @@ export class NotificationEffects {
       switchMap(() =>
         this.notificationService.getUnreadCount().pipe(
           map((count) => NotificationActions.loadUnreadCountSuccess({ count })),
-          catchError(() => of(NotificationActions.loadUnreadCountSuccess({ count: 0 }))),
+          catchError(() => EMPTY),
         ),
       ),
     ),
@@ -3034,22 +3434,10 @@ export class NotificationsPageComponent implements OnInit {
 
 function ngRoutes() {
   return `import { Routes } from "@angular/router";
-import { provideEffects } from "@ngrx/effects";
-import { provideState } from "@ngrx/store";
 import { NotificationsPageComponent } from "./pages/notifications-page/notifications-page.component";
-import { NotificationEffects } from "./store/notification.effects";
-import { notificationsReducer } from "./store/notification.reducer";
-import { notificationsFeatureKey } from "./store/notification.state";
 
 export const notificationsRoutes: Routes = [
-  {
-    path: "",
-    providers: [
-      provideState(notificationsFeatureKey, notificationsReducer),
-      provideEffects(NotificationEffects),
-    ],
-    children: [{ path: "", component: NotificationsPageComponent }],
-  },
+  { path: "", component: NotificationsPageComponent },
 ];
 `;
 }

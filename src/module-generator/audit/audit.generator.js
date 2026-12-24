@@ -40,6 +40,7 @@ import {
   finalizePlan,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 import {
   buildAngularGeneratedRoutes,
   buildAngularDashboardNav,
@@ -197,10 +198,20 @@ export async function planAuditModule(config) {
         icon: 'ScrollText',
       }),
     });
+    if (!isNext(config)) {
+      registryUpdates.push({
+        relativePath: paths.client('app', 'router', 'generated-routes.tsx'),
+        update: viteDashboardRouteUpdate({
+          component: 'AuditDashboardPage',
+          from: '@/modules/audit/pages/AuditDashboardPage',
+          path: '/dashboard/audit',
+        }),
+      });
+    }
   }
 
   if (isAngular(config)) {
-    files.push(...planAuditAngular(config));
+    files.push(...planAuditAngular());
     const angularConfig = {
       feature: {
         kebabName: 'audit-log',
@@ -1364,17 +1375,6 @@ function planAuditReact(config, reactState = 'redux') {
       relativePath: paths.client('app', '(dashboard)', 'dashboard', 'audit', 'page.tsx'),
       contents: 'export { default } from "@/modules/audit/pages/AuditDashboardPage";\n',
     });
-  } else {
-    files.push({
-      relativePath: paths.client('app', 'router', 'routes', 'audit.routes.tsx'),
-      contents: `import AuditDashboardPage from "@/modules/audit/pages/AuditDashboardPage";
-
-export const auditRoute = {
-  path: "audit",
-  Component: AuditDashboardPage,
-};
-`,
-    });
   }
 
   return files;
@@ -1586,6 +1586,7 @@ function reactAuditPage() {
 import { useEffect, useState } from "react";
 import { useAuditLogsController } from "../hooks/useAuditLogsController";
 
+const PAGE_SIZE = 20;
 const ACTIONS = ["", "Created", "Updated", "Deleted", "Restored"];
 
 function formatChanges(json: string): string {
@@ -1601,23 +1602,18 @@ export default function AuditDashboardPage() {
     useAuditLogsController();
   const [entityName, setEntityName] = useState("");
   const [action, setAction] = useState("");
-  const [page, setPage] = useState(1);
-  const pageSize = 20;
+  const [query, setQuery] = useState({ page: 1, entityName: "", action: "" });
 
   useEffect(() => {
-    load({ page, pageSize });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const applyFilters = (nextPage: number) => {
-    setPage(nextPage);
-    load({
-      page: nextPage,
-      pageSize,
-      entityName: entityName.trim() || null,
-      action: action || null,
+    void load({
+      page: query.page,
+      pageSize: PAGE_SIZE,
+      entityName: query.entityName || null,
+      action: query.action || null,
     });
-  };
+  }, [load, query]);
+
+  const goToPage = (page: number) => setQuery((current) => ({ ...current, page }));
 
   return (
     <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
@@ -1632,7 +1628,7 @@ export default function AuditDashboardPage() {
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          applyFilters(1);
+          setQuery({ page: 1, entityName: entityName.trim(), action });
         }}
       >
         <label className="flex flex-col gap-1 text-sm text-zinc-800">
@@ -1700,7 +1696,7 @@ export default function AuditDashboardPage() {
                     <button
                       type="button"
                       className="text-sm text-zinc-900 underline"
-                      onClick={() => loadById(log.id)}
+                      onClick={() => void loadById(log.id)}
                     >
                       View
                     </button>
@@ -1723,7 +1719,7 @@ export default function AuditDashboardPage() {
               type="button"
               className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
               disabled={!pagination.hasPreviousPage || isLoading}
-              onClick={() => applyFilters(Math.max(1, page - 1))}
+              onClick={() => goToPage(Math.max(1, query.page - 1))}
             >
               Previous
             </button>
@@ -1731,7 +1727,7 @@ export default function AuditDashboardPage() {
               type="button"
               className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
               disabled={!pagination.hasNextPage || isLoading}
-              onClick={() => applyFilters(page + 1)}
+              onClick={() => goToPage(query.page + 1)}
             >
               Next
             </button>
@@ -1920,10 +1916,9 @@ export type { AuditLog } from "./types/auditLog.types";
 /* ================================================================== */
 
 /**
- * @param {object} config
  * @returns {{ relativePath: string, contents: string }[]}
  */
-function planAuditAngular(config) {
+function planAuditAngular() {
   const base = (...segments) => paths.angularFeature('audit', ...segments);
   return [
     { relativePath: base('models', 'audit-log.model.ts'), contents: ngAuditModel() },
