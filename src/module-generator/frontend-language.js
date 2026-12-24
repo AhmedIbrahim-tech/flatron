@@ -16,10 +16,8 @@ import { toPortablePath } from '../utils/project-transaction.js';
  * @param {object} manifest
  */
 export function applyFrontendLanguage(modulePlan, manifest) {
-  const plan = {
-    ...modulePlan,
-    files: applyBootstrapClasses(modulePlan.files ?? [], manifest?.frontend?.styling),
-  };
+  const files = applyBootstrapClasses(modulePlan.files ?? [], manifest?.frontend?.styling);
+  const plan = files === modulePlan.files ? modulePlan : { ...modulePlan, files };
   const isJavaScript =
     manifest?.frontend?.enabled === true &&
     manifest.frontend.library === 'react' &&
