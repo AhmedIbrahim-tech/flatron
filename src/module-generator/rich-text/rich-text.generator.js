@@ -1,6 +1,6 @@
 import {
   finalizePlan,
-  paths,
+  modulePaths,
   hasBackend,
   isReact,
   isAngular,
@@ -8,6 +8,7 @@ import {
 } from '../modules-orchestrator-helpers.js';
 
 export function planRichTextModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
   const files = [];
   const registrations = [];
@@ -166,7 +167,7 @@ public sealed class ContentDocumentProcessor : IContentDocumentProcessor
     });
 
     const { file: registrationFile, registration } = moduleRegistrationFile({
-      projectName: ns,
+      config,
       moduleName: 'RichText',
       usings: [
         `using ${ns}.Application.Abstractions.Content;`,

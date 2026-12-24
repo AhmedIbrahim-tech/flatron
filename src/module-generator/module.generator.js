@@ -46,7 +46,7 @@ import { planNotificationsModule } from './notifications/notifications.generator
 import { planLocalizationModule } from './localization/localization.generator.js';
 import { planRichTextModule } from './rich-text/rich-text.generator.js';
 import { planDashboardModule } from './dashboard/dashboard.generator.js';
-import { finalizePlan, setModuleManifestContext } from './modules-orchestrator-helpers.js';
+import { finalizePlan } from './modules-orchestrator-helpers.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
 import { findUserFileConflicts, withProjectRollback } from '../utils/project-transaction.js';
 import { applyFrontendLanguage } from './frontend-language.js';
@@ -107,7 +107,6 @@ export async function generateModule(options) {
   }
 
   const manifest = await readManifest(projectRoot);
-  setModuleManifestContext(manifest);
   const frontendStrategy = resolveFrontendStrategy(manifest);
   const projectName = inferProjectName(projectRoot, manifest);
 
@@ -270,9 +269,6 @@ export async function installEnabledModules(options) {
 }
 
 async function planModule(moduleId, config) {
-  if (config.manifest) {
-    setModuleManifestContext(config.manifest);
-  }
   switch (moduleId) {
     case 'auth':
       return planAuthCombined(config);

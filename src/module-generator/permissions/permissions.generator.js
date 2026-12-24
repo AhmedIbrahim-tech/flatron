@@ -1,5 +1,5 @@
 import {
-  paths,
+  modulePaths,
   isWebPresentation,
   dbSetUpdates,
   currentUserAbstraction,
@@ -7,15 +7,17 @@ import {
   finalizePlan,
 } from '../modules-orchestrator-helpers.js';
 
-function permissionsRegistryPath() {
+function permissionsRegistryPath(config) {
+  const paths = modulePaths(config.manifest);
   return paths.application('Common', 'Authorization', 'AppPermissions.cs');
 }
 
 export function planPermissionsModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
 
   const files = [];
-  const registryUpdates = [...dbSetUpdates(ns, 'RolePermission', 'RolePermissions')];
+  const registryUpdates = [...dbSetUpdates(config, 'RolePermission', 'RolePermissions')];
 
   files.push({
     relativePath: paths.domain('Entities', 'RolePermission.cs'),
@@ -33,7 +35,7 @@ export function planPermissionsModule(config) {
 
   files.push({
     writeMode: 'ifMissing',
-    relativePath: permissionsRegistryPath(),
+    relativePath: permissionsRegistryPath(config),
     contents: renderRegistry(ns, [
       { feature: 'Users', actions: ['View', 'Manage'] },
       { feature: 'Audit', actions: ['View'] },
@@ -45,7 +47,7 @@ export function planPermissionsModule(config) {
   const presentationPath = isWeb ? paths.web : paths.api;
   const presentationNs = isWeb ? 'Web' : 'API';
 
-  files.push(...currentUserAbstraction(ns));
+  files.push(...currentUserAbstraction(config));
   files.push(
     {
       writeMode: 'ifMissing',
@@ -105,7 +107,7 @@ export function planPermissionsModule(config) {
   );
 
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Permissions',
     usings: [
       `using ${ns}.Application.Abstractions.Authorization;`,
@@ -135,7 +137,7 @@ export function registerFeaturePermissions(config, featureName, actions) {
   const cleanActions = (actions ?? []).filter(Boolean);
 
   return {
-    relativePath: permissionsRegistryPath(),
+    relativePath: permissionsRegistryPath(config),
     update: (existing) => {
       let content =
         existing && existing.trim().length > 0

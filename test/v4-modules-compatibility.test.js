@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { validateModuleCompatibility } from '../src/module-generator/module.registry.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { planPermissionsModule } from '../src/module-generator/permissions/permissions.generator.js';
 import { planUsersModule } from '../src/module-generator/users/users.generator.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
@@ -51,7 +50,6 @@ function makeConfig({
       : { enabled: false },
     modules,
   };
-  setModuleManifestContext(manifest);
   return {
     projectName: 'AcmeApp',
     manifest,

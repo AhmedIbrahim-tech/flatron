@@ -19,7 +19,6 @@ import {
   resolveFrontendStrategy,
 } from './utils/manifest.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
-import { setModuleManifestContext } from '../module-generator/modules-orchestrator-helpers.js';
 import { withProjectRollback } from '../utils/project-transaction.js';
 import { isDapperOnly } from './backend/architecture.js';
 import { usesPermissionAttributes } from './backend/authorization.js';
@@ -35,7 +34,6 @@ export async function generateFeature(resolvedOptions) {
   }
 
   const manifest = await readManifest(projectRoot);
-  setModuleManifestContext(manifest);
   const projectName = manifest.projectName;
   if (!projectName) {
     throw new Error('Project manifest is missing projectName. Re-run flatron or set projectName in .fullstack-app.json.');
@@ -177,7 +175,7 @@ async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
   }
 
   const update = registerFeaturePermissions(
-    { projectName: config.projectName },
+    { projectName: config.projectName, manifest: config.manifest },
     config.feature.pluralName,
     actions,
   );

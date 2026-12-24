@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { paths } from '../modules-orchestrator-helpers.js';
+import { modulePaths } from '../modules-orchestrator-helpers.js';
 
 export function hasDashboardShellSlot(config, slot) {
+  const paths = modulePaths(config.manifest);
   if (!config.projectRoot) {
     return false;
   }

@@ -1,11 +1,12 @@
 import {
   finalizePlan,
-  paths,
+  modulePaths,
   isReact,
   isAngular,
 } from '../modules-orchestrator-helpers.js';
 
 export function planDashboardModule(config) {
+  const paths = modulePaths(config.manifest);
   const files = [];
 
   if (isReact(config)) {

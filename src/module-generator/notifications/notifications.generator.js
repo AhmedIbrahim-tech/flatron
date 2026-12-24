@@ -1,6 +1,6 @@
 import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
 import {
-  paths,
+  modulePaths,
   isReact,
   isAngular,
   isNext,
@@ -25,6 +25,7 @@ import {
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
 export function planNotificationsModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
   const servicesArch = isServicesArchitecture(config);
   const minimalApi = isMinimalApi(config);
@@ -34,9 +35,9 @@ export function planNotificationsModule(config) {
   const registryUpdates = [];
 
   registryUpdates.push(registerFeaturePermissions(config, 'Notifications', ['Send']));
-  registryUpdates.push(...dbSetUpdates(ns, 'Notification', 'Notifications'));
+  registryUpdates.push(...dbSetUpdates(config, 'Notification', 'Notifications'));
   registryUpdates.push(
-    routerUpdate(ns, 'Notifications', 'Notifications', [
+    routerUpdate(config, 'Notifications', 'Notifications', [
       { name: 'Root' },
       { name: 'Mine', suffix: '/Mine' },
       { name: 'UnreadCount', suffix: '/UnreadCount' },
@@ -49,7 +50,7 @@ export function planNotificationsModule(config) {
   if (servicesArch) {
     registryUpdates.push(
       applicationServiceRegistrationUpdate(
-        ns,
+        config,
         'Notifications',
         'Notifications',
         config.manifest?.backend?.mapping ?? 'manual',
@@ -59,18 +60,18 @@ export function planNotificationsModule(config) {
 
   if (minimalApi) {
     registryUpdates.push(
-      minimalApiProgramUpdate(ns, 'Notifications', 'app.MapNotificationEndpoints();'),
+      minimalApiProgramUpdate(config, 'Notifications', 'app.MapNotificationEndpoints();'),
     );
   }
 
   const realtime = isRealtime(config);
   const frontendNotes = [];
-  files.push(...planNotificationsBackend(ns, { servicesArch, minimalApi, realtime }));
+  files.push(...planNotificationsBackend(config, { servicesArch, minimalApi, realtime }));
   if (realtime) {
-    registryUpdates.push(realtimeProgramUpdate(ns));
+    registryUpdates.push(realtimeProgramUpdate(config));
   }
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Notifications',
     usings: [
       `using ${ns}.Application.Abstractions.Notifications;`,
@@ -172,10 +173,9 @@ export function planNotificationsModule(config) {
   });
 }
 
-function planNotificationsBackend(
-  ns,
-  { servicesArch = false, minimalApi = false, realtime = false } = {},
-) {
+function planNotificationsBackend(config, { servicesArch, minimalApi, realtime }) {
+  const paths = modulePaths(config.manifest);
+  const ns = config.projectName;
   const files = [];
 
   files.push({
@@ -192,7 +192,7 @@ function planNotificationsBackend(
     contents: renderNotificationConfiguration(ns),
   });
 
-  files.push(...currentUserAbstraction(ns));
+  files.push(...currentUserAbstraction(config));
 
   files.push(
     {
@@ -210,7 +210,7 @@ function planNotificationsBackend(
   );
 
   if (realtime) {
-    files.push(...planRealtimeBackend(ns));
+    files.push(...planRealtimeBackend(config));
   }
 
   if (servicesArch) {
@@ -462,7 +462,9 @@ ${constructor}
 `;
 }
 
-function planRealtimeBackend(ns) {
+function planRealtimeBackend(config) {
+  const paths = modulePaths(config.manifest);
+  const ns = config.projectName;
   return [
     {
       relativePath: paths.application('Abstractions', 'Notifications', 'INotificationPushService.cs'),
@@ -590,7 +592,9 @@ public static class NotificationsRealtimeExtensions
   ];
 }
 
-function realtimeProgramUpdate(ns) {
+function realtimeProgramUpdate(config) {
+  const paths = modulePaths(config.manifest);
+  const ns = config.projectName;
   return {
     relativePath: paths.api('Program.cs'),
     update: (existing) => {
@@ -1594,6 +1598,7 @@ public static class NotificationEndpoints
 }
 
 function planNotificationsReact(config, reactState = 'redux') {
+  const paths = modulePaths(config.manifest);
   const mod = (...segments) => paths.reactModule('notifications', ...segments);
   const realtime = isRealtimeClient(config);
   const files = [
@@ -1664,6 +1669,7 @@ function planNotificationsReact(config, reactState = 'redux') {
 }
 
 function reactBellUpdate(config) {
+  const paths = modulePaths(config.manifest);
   const importLine =
     'import { NotificationBell } from "@/modules/notifications/components/NotificationBell";';
   return {
@@ -2526,6 +2532,7 @@ export type { AppNotification } from "./types/notification.types";
 }
 
 function planNotificationsAngular(config) {
+  const paths = modulePaths(config.manifest);
   const base = (...segments) => paths.angularFeature('notifications', ...segments);
   const realtime = isRealtimeClient(config);
   return [

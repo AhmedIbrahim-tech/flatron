@@ -1,5 +1,5 @@
 import {
-  paths,
+  modulePaths,
   isReact,
   isAngular,
   isNext,
@@ -22,6 +22,7 @@ import {
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
 export function planUsersModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
   const servicesArch = isServicesArchitecture(config);
   const minimalApi = isMinimalApi(config);
@@ -33,9 +34,9 @@ export function planUsersModule(config) {
 
   registryUpdates.push(registerFeaturePermissions(config, 'Users', ['View', 'Manage']));
 
-  files.push(...planUsersBackend(ns, { servicesArch, minimalApi }));
+  files.push(...planUsersBackend(config, { servicesArch, minimalApi }));
   registryUpdates.push(
-    routerUpdate(ns, 'Users', 'Users', [
+    routerUpdate(config, 'Users', 'Users', [
       { name: 'Root' },
       { name: 'Search', suffix: '/Search' },
       { name: 'ById', suffix: '/{id:guid}' },
@@ -48,7 +49,7 @@ export function planUsersModule(config) {
   if (servicesArch) {
     registryUpdates.push(
       applicationServiceRegistrationUpdate(
-        ns,
+        config,
         'Users',
         'Users',
         config.manifest?.backend?.mapping ?? 'manual',
@@ -58,12 +59,12 @@ export function planUsersModule(config) {
 
   if (minimalApi) {
     registryUpdates.push(
-      minimalApiProgramUpdate(ns, 'Users', 'app.MapUserEndpoints();'),
+      minimalApiProgramUpdate(config, 'Users', 'app.MapUserEndpoints();'),
     );
   }
 
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Users',
     usings: [
       `using ${ns}.Application.Abstractions.Identity;`,
@@ -108,7 +109,7 @@ export function planUsersModule(config) {
   }
 
   if (isAngular(config)) {
-    files.push(...planUsersAngular());
+    files.push(...planUsersAngular(config));
     const angularConfig = {
       feature: {
         kebabName: 'user',
@@ -144,7 +145,9 @@ export function planUsersModule(config) {
   });
 }
 
-function planUsersBackend(ns, { servicesArch = false, minimalApi = false } = {}) {
+function planUsersBackend(config, { servicesArch, minimalApi }) {
+  const paths = modulePaths(config.manifest);
+  const ns = config.projectName;
   const dtoNamespace = servicesArch
     ? `${ns}.Application.Modules.Users.DTOs`
     : `${ns}.Application.Features.Users.DTOs`;
@@ -1407,6 +1410,7 @@ public sealed class UserDirectory : IUserDirectory
 }
 
 function planUsersReact(config, reactState = 'redux') {
+  const paths = modulePaths(config.manifest);
   const mod = (...segments) => paths.reactModule('users', ...segments);
   const files = [
     { relativePath: mod('types', 'user.types.ts'), contents: reactTypes() },
@@ -2446,7 +2450,8 @@ export type { UserSummary } from "./types/user.types";
 `;
 }
 
-function planUsersAngular() {
+function planUsersAngular(config) {
+  const paths = modulePaths(config.manifest);
   const base = (...segments) => paths.angularFeature('users', ...segments);
   return [
     { relativePath: base('models', 'user.model.ts'), contents: ngModel() },

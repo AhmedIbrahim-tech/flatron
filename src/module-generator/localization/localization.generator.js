@@ -1,7 +1,7 @@
 import { insertBeforeRun, prependUsing } from '../../feature-generator/backend/source-text.js';
 import {
   finalizePlan,
-  paths,
+  modulePaths,
   isNext,
   isReact,
   isMinimalApi,
@@ -14,6 +14,7 @@ import {
 import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 
 export function planLocalizationModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
   const files = [];
   const registryUpdates = [];
@@ -36,9 +37,9 @@ public sealed class Language
 `,
   });
 
-  registryUpdates.push(...dbSetUpdates(ns, 'Language', 'Languages'));
+  registryUpdates.push(...dbSetUpdates(config, 'Language', 'Languages'));
   registryUpdates.push(
-    routerUpdate(ns, 'Languages', 'Languages', [
+    routerUpdate(config, 'Languages', 'Languages', [
       { name: 'Root' },
       { name: 'Lookup', suffix: '/Lookup' },
       { name: 'ById', suffix: '/{id:guid}' },
@@ -199,7 +200,7 @@ public static class LanguageEndpoints
     });
 
     registryUpdates.push(
-      minimalApiProgramUpdate(ns, 'Languages', 'app.MapLanguageEndpoints();'),
+      minimalApiProgramUpdate(config, 'Languages', 'app.MapLanguageEndpoints();'),
     );
   } else {
     files.push({
@@ -259,7 +260,7 @@ public sealed record LookupItemDto
   });
 
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Localization',
     usings: [
       `using ${ns}.Application.Abstractions.Localization;`,

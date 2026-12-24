@@ -14,7 +14,6 @@ import { writeGenerationManifest } from '../src/generators/manifest.generator.js
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { validateCompatibility } from '../src/cli/validate-options.js';
 import { normalizeBackendOptions } from '../src/cli/normalize-options.js';
 import { resolveOptions } from '../src/cli/prompts.js';
@@ -332,16 +331,10 @@ test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects J
 });
 
 test('Auth backend planning: Cookies mode emits no JWT services; Minimal API maps endpoints without AuthController', () => {
-  setModuleManifestContext({
-    paths: { backend: 'Backend' },
-    backend: { presentation: 'controllers', architecture: 'cqrs-mediatr' },
-  });
-
   const cookieFiles = planAuthBackend({
     projectName: 'CookieApp',
     authMode: 'identity-cookies',
-    presentation: 'controllers',
-    architecture: 'cqrs-mediatr',
+    manifest: { paths: { backend: 'Backend' }, backend: { presentation: 'controllers', architecture: 'cqrs-mediatr' } },
   });
   const cookiePaths = cookieFiles.map((f) => f.relativePath.replace(/\\/g, '/'));
 
@@ -602,7 +595,6 @@ test('planLocalizationModule emits Minimal API endpoints when presentation is mi
     backend: { enabled: true, presentation: 'minimal-api', orm: 'efcore' },
     frontend: { enabled: true, library: 'react', framework: 'next' },
   };
-  setModuleManifestContext(minimalManifest);
   const minimalPlan = planLocalizationModule({
     projectName: 'MinimalLocApp',
     manifest: minimalManifest,
@@ -625,7 +617,6 @@ test('planLocalizationModule emits Minimal API endpoints when presentation is mi
     backend: { enabled: true, presentation: 'controllers', orm: 'efcore' },
     frontend: { enabled: true, library: 'react', framework: 'next' },
   };
-  setModuleManifestContext(controllerManifest);
   const controllerPlan = planLocalizationModule({
     projectName: 'CtrlLocApp',
     manifest: controllerManifest,

@@ -31,7 +31,6 @@ import { planLocalizationModule } from '../src/module-generator/localization/loc
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
 import { planRichTextModule } from '../src/module-generator/rich-text/rich-text.generator.js';
 import { planUsersModule } from '../src/module-generator/users/users.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { copyTemplate, templatesRoot } from '../src/utils/filesystem.js';
 
 const KITCHEN_FIELDS = [
@@ -170,7 +169,6 @@ async function assembleReactApp(app) {
     }
   };
 
-  setModuleManifestContext(manifest);
   const moduleConfig = {
     projectName: 'AcmeApp',
     projectRoot: root,
@@ -515,7 +513,6 @@ test('marking an already read notification keeps the unread count', () => {
     if (library === 'angular') {
       manifest.frontend = { enabled: true, library, state };
     }
-    setModuleManifestContext(manifest);
     const plan = planNotificationsModule({
       projectName: 'AcmeApp',
       manifest,
@@ -533,7 +530,6 @@ test('marking an already read notification keeps the unread count', () => {
 test('Angular sources never persist access tokens', () => {
   const manifest = buildManifest({});
   manifest.frontend = { enabled: true, library: 'angular', state: 'ngrx' };
-  setModuleManifestContext(manifest);
   const plan = planAuthAngularModule({
     projectName: 'AcmeApp',
     manifest,
@@ -555,7 +551,6 @@ test('auth clients follow the session contract of the authentication mode', () =
       if (library === 'angular') {
         manifest.frontend = { enabled: true, library, state: 'ngrx' };
       }
-      setModuleManifestContext(manifest);
       const plan = library === 'react' ? planAuthReactModule : planAuthAngularModule;
       const sources = plan({ projectName: 'AcmeApp', manifest, frontendStrategy: { library, framework: 'vite' } })
         .files.map((file) => file.contents);
@@ -574,7 +569,6 @@ test('Angular notifications connect only when the project uses SignalR', () => {
   for (const realtime of ['signalr', 'none']) {
     const manifest = buildManifest({ realtime });
     manifest.frontend = { enabled: true, library: 'angular', state: 'ngrx', realtime };
-    setModuleManifestContext(manifest);
     const plan = planNotificationsModule({
       projectName: 'AcmeApp',
       manifest,
@@ -654,7 +648,6 @@ test('Bootstrap projects contain no utility classes of the other styling option'
 
   for (const library of ['react', 'angular']) {
     const manifest = manifestFor(library);
-    setModuleManifestContext(manifest);
     const strategy = { library, framework: library === 'react' ? 'vite' : undefined };
     const moduleConfig = { projectName: 'AcmeApp', projectRoot: os.tmpdir(), manifest, frontendStrategy: strategy, frontend: manifest.frontend };
     const files = [];
@@ -685,7 +678,6 @@ test('Bootstrap projects contain no utility classes of the other styling option'
 test('signing out ends the server session, clears the client and opens the login page', () => {
   for (const state of ['redux', 'zustand', 'none']) {
     const manifest = buildManifest({ framework: 'vite', state, language: 'typescript', httpClient: 'axios', forms: 'none' });
-    setModuleManifestContext(manifest);
     const { files } = planAuthReactModule({ manifest, frontendStrategy: { library: 'react', framework: 'vite' } });
     const source = (name) => files.find((file) => file.relativePath.endsWith(name)).contents;
     const signOut = /const signOut = [\s\S]*?\n {2}\}, \[/.exec(source('useAuthController.ts'))[0];
@@ -697,7 +689,6 @@ test('signing out ends the server session, clears the client and opens the login
 
   const manifest = buildManifest({});
   manifest.frontend = { enabled: true, library: 'angular', state: 'ngrx' };
-  setModuleManifestContext(manifest);
   const plan = planAuthAngularModule({ manifest, frontendStrategy: { library: 'angular' } });
   const effects = plan.files.find((file) => file.relativePath.endsWith('auth.effects.ts')).contents;
   const logout = /logout\$ = [\s\S]*?\n {2}\);/.exec(effects)[0];

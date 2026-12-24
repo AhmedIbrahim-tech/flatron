@@ -12,7 +12,6 @@ import {
   renderApiClientSource,
 } from '../src/generators/frontend/react/react-common.generator.js';
 import { planAuthFrontend } from '../src/module-generator/auth/auth-frontend.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 
 function productConfig(architecture) {
   return buildFeatureConfig({
@@ -93,21 +92,16 @@ test('Zustand frontend skips Redux store files', () => {
     frontend: { enabled: true, library: 'react', framework: 'next', state: 'zustand' },
     paths: { backend: 'Backend', frontend: 'Frontend' },
   };
-  setModuleManifestContext(manifest);
   const plan = planAuthFrontend({
     projectName: 'TestApp',
     frontendStrategy: { library: 'react', framework: 'next' },
     manifest,
   });
-  try {
-    for (const file of plan.files) {
-      assert.doesNotMatch(file.contents, /@reduxjs\/toolkit|react-redux/);
-      assert.ok(!file.relativePath.replaceAll('\\', '/').includes('/slices/'));
-    }
-    assert.equal(plan.registryUpdates.length, 0);
-  } finally {
-    setModuleManifestContext(null);
+  for (const file of plan.files) {
+    assert.doesNotMatch(file.contents, /@reduxjs\/toolkit|react-redux/);
+    assert.ok(!file.relativePath.replaceAll('\\', '/').includes('/slices/'));
   }
+  assert.equal(plan.registryUpdates.length, 0);
 });
 
 test('JavaScript frontend uses js/jsx extensions and skips TypeScript overlay files', () => {
@@ -126,21 +120,16 @@ test('JavaScript frontend uses js/jsx extensions and skips TypeScript overlay fi
     },
     paths: { backend: 'Backend', frontend: 'Frontend' },
   };
-  setModuleManifestContext(manifest);
   const plan = planAuthFrontend({
     projectName: 'TestApp',
     frontendStrategy: { library: 'react', framework: 'next' },
     manifest,
   });
-  try {
-    for (const file of plan.files) {
-      const normalized = file.relativePath.replaceAll('\\', '/');
-      assert.ok(
-        !normalized.endsWith('.ts') && !normalized.endsWith('.tsx'),
-        `Unexpected TypeScript path ${file.relativePath}`,
-      );
-    }
-  } finally {
-    setModuleManifestContext(null);
+  for (const file of plan.files) {
+    const normalized = file.relativePath.replaceAll('\\', '/');
+    assert.ok(
+      !normalized.endsWith('.ts') && !normalized.endsWith('.tsx'),
+      `Unexpected TypeScript path ${file.relativePath}`,
+    );
   }
 });

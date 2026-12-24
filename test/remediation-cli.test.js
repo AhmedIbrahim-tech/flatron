@@ -25,7 +25,6 @@ import {
 import { describeMigrationCommand, presentationProject } from '../src/utils/ef-migrations.js';
 import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { readManifest } from '../src/feature-generator/utils/manifest.js';
 import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
@@ -257,7 +256,6 @@ test('notifications are pushed only when the project uses SignalR', () => {
       backend: { enabled: true, presentation: 'controllers', architecture: 'cqrs-mediatr', realtime },
       frontend: { enabled: false },
     };
-    setModuleManifestContext(manifest);
     return planNotificationsModule({ projectName: 'Demo', manifest });
   };
 
@@ -291,7 +289,6 @@ test('audit endpoints get a permission check when authentication is added later'
   for (const presentation of ['controllers', 'minimal-api']) {
     for (const architecture of ['cqrs-mediatr', 'services']) {
       const manifest = { backend: { enabled: true, presentation, architecture, authentication: 'none' } };
-      setModuleManifestContext(manifest);
       const { contents } = planProtectedAuditEndpoints({ projectName: 'Demo', manifest });
       assert.equal(contents.match(/PermissionConstants\.AuditView/g).length, 2);
     }

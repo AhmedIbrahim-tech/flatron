@@ -7,41 +7,37 @@ import {
   upsertApplicationServiceRegistration,
 } from '../feature-generator/backend/clean-architecture.js';
 
-let currentManifestContext = null;
-
-export function setModuleManifestContext(manifest) {
-  currentManifestContext = manifest;
+export function modulePaths(manifest) {
+  const backend = (project) => (...segments) => getBackendFilePath(manifest, project, ...segments);
+  const frontend = (...folders) => (...segments) => getFrontendFilePath(manifest, ...folders, ...segments);
+  return {
+    domain: backend('Domain'),
+    application: backend('Application'),
+    infrastructure: backend('Infrastructure'),
+    api: backend('API'),
+    web: backend('Web'),
+    client: frontend('src'),
+    reactModule: frontend('src', 'modules'),
+    angularFeature: frontend('src', 'app', 'features'),
+  };
 }
 
-export const paths = {
-  domain: (...segments) => getBackendFilePath(currentManifestContext, 'Domain', ...segments),
-  application: (...segments) => getBackendFilePath(currentManifestContext, 'Application', ...segments),
-  infrastructure: (...segments) => getBackendFilePath(currentManifestContext, 'Infrastructure', ...segments),
-  api: (...segments) => getBackendFilePath(currentManifestContext, 'API', ...segments),
-  web: (...segments) => getBackendFilePath(currentManifestContext, 'Web', ...segments),
-  client: (...segments) => getFrontendFilePath(currentManifestContext, 'src', ...segments),
-  reactModule: (kebabModule, ...segments) =>
-    getFrontendFilePath(currentManifestContext, 'src', 'modules', kebabModule, ...segments),
-  angularFeature: (kebabFeature, ...segments) =>
-    getFrontendFilePath(currentManifestContext, 'src', 'app', 'features', kebabFeature, ...segments),
-};
-
 export function hasBackend(config) {
-  const manifest = config?.manifest ?? currentManifestContext;
+  const manifest = config.manifest;
   if (!manifest) return true;
   return manifest.mode !== 'frontend-only' && manifest.backend?.enabled !== false;
 }
 
 export function hasFrontend(config) {
-  const manifest = config?.manifest ?? currentManifestContext;
+  const manifest = config.manifest;
   if (manifest && (manifest.mode === 'backend-only' || manifest.frontend?.enabled === false)) {
     return false;
   }
-  return Boolean(config?.frontendStrategy?.library || manifest?.frontend?.library);
+  return Boolean(config.frontendStrategy?.library || manifest?.frontend?.library);
 }
 
 export function getBackendArchitecture(config) {
-  const manifest = config?.manifest ?? currentManifestContext;
+  const manifest = config.manifest;
   return manifest?.backend?.architecture === 'services' ? 'services' : 'cqrs-mediatr';
 }
 
@@ -50,7 +46,7 @@ export function isServicesArchitecture(config) {
 }
 
 export function getBackendPresentation(config) {
-  const manifest = config?.manifest ?? currentManifestContext;
+  const manifest = config.manifest;
   return manifest?.backend?.presentation ?? 'controllers';
 }
 
@@ -64,7 +60,7 @@ export function isWebPresentation(config) {
 }
 
 export function getReactStateMode(config) {
-  const manifest = config?.manifest ?? currentManifestContext;
+  const manifest = config.manifest;
   const state = manifest?.frontend?.state;
   if (state === 'zustand') return 'zustand';
   if (state === 'none') return 'none';
@@ -72,7 +68,7 @@ export function getReactStateMode(config) {
 }
 
 export function hasAuthConfigured(config) {
-  const manifest = config?.manifest ?? currentManifestContext;
+  const manifest = config.manifest;
   if (!manifest) return true;
   if (manifest.modules?.auth?.enabled || manifest.modules?.permissions?.enabled) {
     return true;
@@ -82,25 +78,25 @@ export function hasAuthConfigured(config) {
 }
 
 export function isReact(config) {
-  return hasFrontend(config) && config?.frontendStrategy?.library === 'react';
+  return hasFrontend(config) && config.frontendStrategy?.library === 'react';
 }
 
 export function isAngular(config) {
-  return hasFrontend(config) && config?.frontendStrategy?.library === 'angular';
+  return hasFrontend(config) && config.frontendStrategy?.library === 'angular';
 }
 
 export function isNext(config) {
   return (
-    isReact(config) && config?.frontendStrategy?.framework === 'next'
+    isReact(config) && config.frontendStrategy?.framework === 'next'
   );
 }
 
-export function minimalApiProgramUpdate(projectName, endpointsSubNamespace, mapStatement) {
+export function minimalApiProgramUpdate(config, endpointsSubNamespace, mapStatement) {
   return {
-    relativePath: paths.api('Program.cs'),
+    relativePath: modulePaths(config.manifest).api('Program.cs'),
     update: (existing) => {
       let content = existing ?? '';
-      const usingLine = `using ${projectName}.API.Endpoints.${endpointsSubNamespace};`;
+      const usingLine = `using ${config.projectName}.API.Endpoints.${endpointsSubNamespace};`;
       if (!content.includes(usingLine)) {
         content = `${usingLine}\n${content}`;
       }
@@ -113,17 +109,17 @@ export function minimalApiProgramUpdate(projectName, endpointsSubNamespace, mapS
 }
 
 export function applicationServiceRegistrationUpdate(
-  projectName,
+  config,
   serviceBaseName,
   moduleFolderName = serviceBaseName,
   mapping = 'manual',
 ) {
   return {
-    relativePath: paths.application('DependencyInjection', 'ApplicationServiceExtensions.cs'),
+    relativePath: modulePaths(config.manifest).application('DependencyInjection', 'ApplicationServiceExtensions.cs'),
     update: (existing) =>
       upsertApplicationServiceRegistration(
         existing,
-        projectName,
+        config.projectName,
         serviceBaseName,
         moduleFolderName,
         mapping,
@@ -131,7 +127,8 @@ export function applicationServiceRegistrationUpdate(
   };
 }
 
-export function dbSetUpdates(projectName, singularEntity, pluralDbSet, entityNamespace) {
+export function dbSetUpdates(config, singularEntity, pluralDbSet, entityNamespace) {
+  const paths = modulePaths(config.manifest);
   return [
     {
       relativePath: paths.application(
@@ -142,7 +139,7 @@ export function dbSetUpdates(projectName, singularEntity, pluralDbSet, entityNam
       update: (existing) =>
         upsertInterfaceDbSet(
           existing,
-          projectName,
+          config.projectName,
           singularEntity,
           pluralDbSet,
           entityNamespace,
@@ -153,7 +150,7 @@ export function dbSetUpdates(projectName, singularEntity, pluralDbSet, entityNam
       update: (existing) =>
         upsertContextDbSet(
           existing,
-          projectName,
+          config.projectName,
           singularEntity,
           pluralDbSet,
           entityNamespace,
@@ -162,15 +159,15 @@ export function dbSetUpdates(projectName, singularEntity, pluralDbSet, entityNam
   ];
 }
 
-export function routerUpdate(projectName, className, resourcePath, routes) {
-  return planRouterUpdate(currentManifestContext, projectName, className, resourcePath, routes);
+export function routerUpdate(config, className, resourcePath, routes) {
+  return planRouterUpdate(config.manifest, config.projectName, className, resourcePath, routes);
 }
 
-export function currentUserAbstraction(projectName) {
-  const ns = projectName;
-  const isWeb = currentManifestContext?.backend?.presentation === 'mvc' || currentManifestContext?.backend?.presentation === 'razor-pages';
-  const targetFolder = isWeb ? 'Web' : 'API';
-  const targetFn = isWeb ? paths.web : paths.api;
+export function currentUserAbstraction(config) {
+  const ns = config.projectName;
+  const paths = modulePaths(config.manifest);
+  const targetFolder = isWebPresentation(config) ? 'Web' : 'API';
+  const targetFn = isWebPresentation(config) ? paths.web : paths.api;
   return [
     {
       writeMode: 'ifMissing',
@@ -241,7 +238,8 @@ public sealed class CurrentUserService : ICurrentUser
 }
 
 export function moduleRegistrationFile(options) {
-  const { projectName: ns, moduleName, usings = [], body } = options;
+  const { config, moduleName, usings = [], body } = options;
+  const ns = config.projectName;
   const method = `Add${moduleName}Module`;
   const namespace = `${ns}.Infrastructure.DependencyInjection`;
   const usingBlock = usings.length > 0 ? `${usings.join('\n')}\n` : '';
@@ -249,7 +247,7 @@ export function moduleRegistrationFile(options) {
   return {
     registration: { method, namespace },
     file: {
-      relativePath: paths.infrastructure(
+      relativePath: modulePaths(config.manifest).infrastructure(
         'DependencyInjection',
         `${moduleName}ServiceExtensions.cs`,
       ),

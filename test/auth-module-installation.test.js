@@ -18,7 +18,6 @@ import {
   csprojHasPackageReference,
   getRequiredAuthPackages,
 } from '../src/module-generator/module.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { generateBackend } from '../src/generators/backend.generator.js';
 
 function createTempDir(prefix) {
@@ -154,16 +153,11 @@ test('planAuthBackend uses cookie auth on MVC projects originally created with -
       authentication: 'none',
     },
   };
-  setModuleManifestContext(manifest);
-  try {
-    const files = planAuthBackend({ projectName: 'MvcNoAuthApp', manifest });
-    const pathsList = files.map((f) => f.relativePath.replaceAll('\\', '/'));
-    assert.ok(pathsList.some((p) => p.endsWith('Web/Controllers/AccountController.cs')));
-    assert.ok(!pathsList.some((p) => p.includes('JwtTokenService.cs')));
-    assert.ok(!pathsList.some((p) => p.includes('RefreshToken.cs')));
-  } finally {
-    setModuleManifestContext(null);
-  }
+  const files = planAuthBackend({ projectName: 'MvcNoAuthApp', manifest });
+  const pathsList = files.map((f) => f.relativePath.replaceAll('\\', '/'));
+  assert.ok(pathsList.some((p) => p.endsWith('Web/Controllers/AccountController.cs')));
+  assert.ok(!pathsList.some((p) => p.includes('JwtTokenService.cs')));
+  assert.ok(!pathsList.some((p) => p.includes('RefreshToken.cs')));
 });
 
 test('initial generateBackend scaffolding emits complete JWT DI and GlobalUsings without relying on module patching', async () => {

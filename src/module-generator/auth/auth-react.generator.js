@@ -2,7 +2,7 @@ import path from 'node:path';
 import { isCookieAuthMode } from '../../models/backend.js';
 import { ensureImport, ensureObjectEntry } from '../../utils/ts-source.js';
 import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
-import { paths } from '../modules-orchestrator-helpers.js';
+import { modulePaths } from '../modules-orchestrator-helpers.js';
 import {
   convertTypeScriptToJavaScript,
   toJavaScriptFileName,
@@ -22,6 +22,7 @@ function resolveAuthFrontendProfile(config) {
 }
 
 export function planAuthReactModule(config) {
+  const paths = modulePaths(config.manifest);
   const framework =
     config?.frontendStrategy?.framework === 'vite' ? 'vite' : 'next';
   const profile = resolveAuthFrontendProfile(config);
@@ -158,8 +159,8 @@ export function planAuthReactModule(config) {
   const hasAccountSlot = hasDashboardShellSlot(config, 'account');
   files.push(
     ...(framework === 'next'
-      ? planNextWiring(profile, hasAccountSlot)
-      : planViteWiring(profile, hasAccountSlot)),
+      ? planNextWiring(config, profile, hasAccountSlot)
+      : planViteWiring(config, profile, hasAccountSlot)),
   );
 
   const registryUpdates =
@@ -220,7 +221,8 @@ export const generatedReducers = {};
   return content;
 }
 
-function planNextWiring(profile, hasAccountSlot) {
+function planNextWiring(config, profile, hasAccountSlot) {
+  const paths = modulePaths(config.manifest);
   const appBase = paths.client('app');
 
   return [
@@ -278,7 +280,8 @@ export default function DashboardGroupLayout({
   ];
 }
 
-function planViteWiring(profile, hasAccountSlot) {
+function planViteWiring(config, profile, hasAccountSlot) {
+  const paths = modulePaths(config.manifest);
   const appBase = paths.client('app');
 
   return [

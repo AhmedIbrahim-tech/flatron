@@ -1,8 +1,9 @@
 import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular/signalr.js';
 import { isCookieAuthMode } from '../../models/backend.js';
-import { paths } from '../modules-orchestrator-helpers.js';
+import { modulePaths } from '../modules-orchestrator-helpers.js';
 
 export function planAuthAngularModule(config) {
+  const paths = modulePaths(config.manifest);
   const cookies = isCookieAuthMode(config?.manifest?.backend?.authentication);
   const coreBase = (...segments) => paths.client('app', 'core', 'auth', ...segments);
   const authFeatureBase = (...segments) => paths.angularFeature('auth', ...segments);

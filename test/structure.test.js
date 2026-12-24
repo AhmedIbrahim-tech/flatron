@@ -20,7 +20,6 @@ import { planBackendFeature } from '../src/feature-generator/backend/backend-fea
 import { planFrontendFeature } from '../src/feature-generator/frontend/frontend-feature.generator.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 import { planAuthFrontend } from '../src/module-generator/auth/auth-frontend.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 
 test('resolveProjectPaths handles null, undefined, and empty manifest without throwing', () => {
   const nullRes = resolveProjectPaths(null);
@@ -309,12 +308,13 @@ test('module generator respects manifest paths and avoids web-client / Client', 
     frontend: { enabled: true, library: 'react', framework: 'next' },
     paths: { backend: 'Backend', frontend: 'Frontend' },
   };
-  setModuleManifestContext(fullManifest);
   const backendFiles = planAuthBackend({
     projectName: 'TestApp',
+    manifest: fullManifest,
   });
   const frontendResult = planAuthFrontend({
     projectName: 'TestApp',
+    manifest: fullManifest,
     frontendStrategy: { library: 'react', framework: 'next' },
   });
 
@@ -328,7 +328,6 @@ test('module generator respects manifest paths and avoids web-client / Client', 
     assert.ok(!file.relativePath.startsWith('Client'));
   }
 
-  setModuleManifestContext(null);
 });
 
 test('README generator outputs correct folder structure and commands for all 3 modes', async () => {

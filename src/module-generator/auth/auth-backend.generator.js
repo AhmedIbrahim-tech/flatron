@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { paths, routerUpdate } from '../modules-orchestrator-helpers.js';
+import { modulePaths, routerUpdate } from '../modules-orchestrator-helpers.js';
 import { upsertContextDbSet } from '../../feature-generator/backend/clean-architecture.js';
 import { assertBackendCompatibility, isCookieAuthMode } from '../../models/backend.js';
 
@@ -35,6 +35,7 @@ export function resolveEffectiveAuthMode(manifest, explicitAuthMode) {
 }
 
 export function planAuthBackend(config) {
+  const paths = modulePaths(config.manifest);
   const orm = config?.manifest?.backend?.orm ?? config?.orm ?? 'efcore';
   if (orm === 'dapper') {
     throw new Error(
@@ -248,6 +249,7 @@ export function planAuthBackend(config) {
 }
 
 export function planAuthRegistryUpdates(config) {
+  const paths = modulePaths(config.manifest);
   const ns = requireProjectName(config);
   const presentation = config?.manifest?.backend?.presentation ?? config?.presentation ?? 'controllers';
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
@@ -260,7 +262,7 @@ export function planAuthRegistryUpdates(config) {
 
   if (!isWeb) {
     updates.push(
-      routerUpdate(ns, 'Authentication', 'Auth', [
+      routerUpdate(config, 'Authentication', 'Auth', [
         { name: 'Root' },
         { name: 'Register', suffix: '/Register' },
         { name: 'Login', suffix: '/Login' },

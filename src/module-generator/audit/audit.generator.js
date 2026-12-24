@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { upsertTypeMember } from '../../utils/csharp-source.js';
 import {
-  paths,
+  modulePaths,
   isReact,
   isAngular,
   isNext,
@@ -27,7 +27,9 @@ import {
 } from '../../feature-generator/frontend/angular/angular-registries.js';
 import { registerFeaturePermissions } from '../permissions/permissions.generator.js';
 
-function planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }) {
+function planAuditEndpoints(config, { servicesArch, minimalApi, hasAuth }) {
+  const paths = modulePaths(config.manifest);
+  const ns = config.projectName;
   return minimalApi
     ? {
         relativePath: paths.api('Endpoints', 'AuditLogs', 'AuditLogEndpoints.cs'),
@@ -40,7 +42,7 @@ function planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }) {
 }
 
 export function planProtectedAuditEndpoints(config) {
-  return planAuditEndpoints(config.projectName, {
+  return planAuditEndpoints(config, {
     servicesArch: isServicesArchitecture(config),
     minimalApi: isMinimalApi(config),
     hasAuth: true,
@@ -48,6 +50,7 @@ export function planProtectedAuditEndpoints(config) {
 }
 
 export async function planAuditModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
   const servicesArch = isServicesArchitecture(config);
   const minimalApi = isMinimalApi(config);
@@ -59,9 +62,9 @@ export async function planAuditModule(config) {
   const notes = [];
 
   registryUpdates.push(registerFeaturePermissions(config, 'Audit', ['View']));
-  registryUpdates.push(...dbSetUpdates(ns, 'AuditLog', 'AuditLogs'));
+  registryUpdates.push(...dbSetUpdates(config, 'AuditLog', 'AuditLogs'));
   registryUpdates.push(
-    routerUpdate(ns, 'AuditLogs', 'AuditLogs', [
+    routerUpdate(config, 'AuditLogs', 'AuditLogs', [
       { name: 'Root' },
       { name: 'Search', suffix: '/Search' },
       { name: 'ById', suffix: '/{id:guid}' },
@@ -71,7 +74,7 @@ export async function planAuditModule(config) {
   if (servicesArch) {
     registryUpdates.push(
       applicationServiceRegistrationUpdate(
-        ns,
+        config,
         'AuditLogs',
         'AuditLogs',
         config.manifest?.backend?.mapping ?? 'manual',
@@ -81,7 +84,7 @@ export async function planAuditModule(config) {
 
   if (minimalApi) {
     registryUpdates.push(
-      minimalApiProgramUpdate(ns, 'AuditLogs', 'app.MapAuditLogEndpoints();'),
+      minimalApiProgramUpdate(config, 'AuditLogs', 'app.MapAuditLogEndpoints();'),
     );
   }
 
@@ -108,16 +111,16 @@ export async function planAuditModule(config) {
     contents: renderAuditLogConfiguration(ns),
   });
 
-  files.push(...currentUserAbstraction(ns));
+  files.push(...currentUserAbstraction(config));
   files.push({
     relativePath: paths.infrastructure('Auditing', 'AuditSaveChangesInterceptor.cs'),
     contents: renderInterceptor(ns, baseEntity.hasAuditUserFields),
   });
 
-  files.push(...planAuditApplication(ns, { servicesArch, minimalApi, hasAuth }));
+  files.push(...planAuditApplication(config, { servicesArch, minimalApi, hasAuth }));
 
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Audit',
     usings: [
       'using Microsoft.EntityFrameworkCore.Diagnostics;',
@@ -168,7 +171,7 @@ export async function planAuditModule(config) {
   }
 
   if (isAngular(config)) {
-    files.push(...planAuditAngular());
+    files.push(...planAuditAngular(config));
     const angularConfig = {
       feature: {
         kebabName: 'audit-log',
@@ -201,6 +204,7 @@ export async function planAuditModule(config) {
 }
 
 async function resolveBaseEntityUpgrade(config) {
+  const paths = modulePaths(config.manifest);
   const relative = paths.domain('Common', 'BaseEntity.cs');
 
   const files = [];
@@ -538,7 +542,9 @@ ${stampBlock}
 `;
 }
 
-function planAuditApplication(ns, { servicesArch = false, minimalApi = false, hasAuth = true } = {}) {
+function planAuditApplication(config, { servicesArch, minimalApi, hasAuth }) {
+  const paths = modulePaths(config.manifest);
+  const ns = config.projectName;
   const files = [];
 
   if (servicesArch) {
@@ -595,7 +601,7 @@ function planAuditApplication(ns, { servicesArch = false, minimalApi = false, ha
     );
   }
 
-  files.push(planAuditEndpoints(ns, { servicesArch, minimalApi, hasAuth }));
+  files.push(planAuditEndpoints(config, { servicesArch, minimalApi, hasAuth }));
 
   return files;
 }
@@ -1160,6 +1166,7 @@ public static class AuditLogEndpoints
 }
 
 function planAuditReact(config, reactState = 'redux') {
+  const paths = modulePaths(config.manifest);
   const mod = (...segments) => paths.reactModule('audit', ...segments);
   const files = [
     { relativePath: mod('types', 'auditLog.types.ts'), contents: reactAuditTypes() },
@@ -1737,7 +1744,8 @@ export type { AuditLog } from "./types/auditLog.types";
 `;
 }
 
-function planAuditAngular() {
+function planAuditAngular(config) {
+  const paths = modulePaths(config.manifest);
   const base = (...segments) => paths.angularFeature('audit', ...segments);
   return [
     { relativePath: base('models', 'audit-log.model.ts'), contents: ngAuditModel() },
