@@ -398,8 +398,8 @@ export function formatFieldFlag(field) {
       `target=${field.target}`,
       `type=${field.relationshipType}`,
     ];
-    if (field.required && field.relationshipType !== 'many-to-many' && field.relationshipType !== 'one-to-many') {
-      parts.push('required');
+    if (field.relationshipType !== 'many-to-many' && field.relationshipType !== 'one-to-many') {
+      parts.push(req);
     }
     if (field.display && field.display !== 'Name') {
       parts.push(`display=${field.display}`);
