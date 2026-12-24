@@ -118,10 +118,12 @@ export const OPTION_DEFINITIONS = {
   },
   ui: {
     flag: '--ui',
-    supported: ['shadcn', 'mui', 'antd', 'angular-material', 'antd-angular', 'none'],
+    supported: ['shadcn', 'mui', 'antd', 'none'],
+    // Recognized so the user gets a specific explanation instead of "invalid value".
+    notImplemented: ['angular-material', 'antd-angular'],
     aliases: {
       'material': 'angular-material',
     },
-    description: 'UI component library (shadcn | mui | antd | angular-material | antd-angular | none)',
+    description: 'UI component library (shadcn | mui | antd | none)',
   },
 };

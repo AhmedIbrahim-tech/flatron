@@ -24,6 +24,12 @@ import {
 import { resolveReactPackages } from '../src/generators/frontend/react/react-common.generator.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
 
+// Preferences live in the home directory. Never touch the real one.
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'flatron-home-'));
+process.env.HOME = testHome;
+process.env.USERPROFILE = testHome;
+test.after(() => fs.rmSync(testHome, { recursive: true, force: true }));
+
 test('parseArguments supports --mode and mode aliases', () => {
   const full = parseArguments(['node', 'cli', 'MyApp', '--mode', 'fullstack']);
   assert.equal(full.mode, 'fullstack');

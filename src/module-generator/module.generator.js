@@ -20,6 +20,7 @@ import {
 } from '../feature-generator/utils/manifest.js';
 import { pathExists, writeFile, ensureDir } from '../utils/filesystem.js';
 import { runCommand } from '../utils/command.js';
+import { createEfMigration, describeMigrationCommand } from '../utils/ef-migrations.js';
 import { detectTargetFramework } from '../utils/dotnet.js';
 import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { add as installNpmPackages } from '../utils/package-manager.js';
@@ -45,6 +46,8 @@ import { planRichTextModule } from './rich-text/rich-text.generator.js';
 import { planDashboardModule } from './dashboard/dashboard.generator.js';
 import { finalizePlan, setModuleManifestContext } from './modules-orchestrator-helpers.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
+import { findUserFileConflicts, withProjectRollback } from '../utils/project-transaction.js';
+import { applyFrontendLanguage } from './frontend-language.js';
 import { upsertUsing } from '../utils/csharp-source.js';
 import { upsertInfrastructureRegistration } from '../feature-generator/backend/clean-architecture.js';
 
@@ -127,6 +130,7 @@ export async function generateModule(options) {
     return { skipped: true, reason: 'already-enabled', moduleId };
   }
 
+  // Dependencies are installed too, so they must be compatible before anything is written.
   const missing = getMissingDependencies(manifest, moduleId);
   if (missing.length > 0) {
     const depNames = missing.map((id) => MODULES[id].name).join(', ');
@@ -164,13 +168,51 @@ export async function generateModule(options) {
       force: options.force,
       packageManager: manifest.packageManager ?? 'npm',
     });
-    plans.push(plan);
+    plans.push(applyFrontendLanguage(plan, manifest));
   }
 
+  const conflicts = options.force
+    ? []
+    : await findUserFileConflicts(projectRoot, plans.flatMap((plan) => plan.files ?? []));
+
   if (options.dryRun) {
-    printDryRun(moduleId, plans, manifest);
-    return { dryRun: true, moduleId, plans };
+    printDryRun(moduleId, plans, manifest, conflicts);
+    return { dryRun: true, moduleId, plans, conflicts };
   }
+
+  if (conflicts.length > 0) {
+    throw new Error(
+      `Installing ${MODULES[moduleId].name} would overwrite files you have changed:\n${conflicts
+        .map((file) => `  - ${file}`)
+        .join('\n')}\nNothing was changed. Move your edits elsewhere, or use --force to overwrite these files.`,
+    );
+  }
+
+  await withProjectRollback(projectRoot, () =>
+    applyModulePlans({ projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options }),
+  );
+
+  for (const plan of plans) {
+    logger.success(`${MODULES[plan.id]?.name ?? plan.id} installed`);
+  }
+
+  if (!options.migration && MODULES[moduleId]?.changesDatabase) {
+    const migrationName = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
+    logger.info(
+      `Create the EF migration when ready: ${describeMigrationCommand(migrationName, manifest)} (run in the backend directory). Database update is never run automatically.`,
+    );
+  }
+
+  logger.success(`${MODULES[moduleId].name} module is ready.`);
+
+  return { moduleId, plans, manifest };
+}
+
+/**
+ * @param {object} context
+ */
+async function applyModulePlans(context) {
+  const { projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options } = context;
 
   /** @type {{ method: string, namespace: string }[]} */
   const allRegistrations = [];
@@ -202,11 +244,15 @@ export async function generateModule(options) {
   await writeManifest(projectRoot, manifest);
 
   if (options.migration) {
-    await createModuleMigration(projectRoot, projectName, moduleId, manifest);
-  }
-
-  for (const plan of plans) {
-    logger.success(`✓ ${MODULES[plan.id]?.name ?? plan.id} installed`);
+    if (manifest?.backend?.enabled === false || !plans.some((plan) => MODULES[plan.id]?.changesDatabase)) {
+      logger.info(`No EF migration was created because ${MODULES[moduleId].name} does not change the database.`);
+    } else {
+      await createEfMigration(
+        projectRoot,
+        manifest,
+        MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`,
+      );
+    }
   }
 
   if (options.verbose) {
@@ -214,17 +260,6 @@ export async function generateModule(options) {
       logger.info(note);
     }
   }
-
-  if (!options.migration && MODULES[moduleId]?.changesDatabase) {
-    const migrationName = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
-    logger.info(
-      `Create an EF migration when ready: flatron create module ${moduleId} --migration (or dotnet ef migrations add ${migrationName}). Database update is never run automatically.`,
-    );
-  }
-
-  logger.success(`${MODULES[moduleId].name} module is ready.`);
-
-  return { moduleId, plans, manifest };
 }
 
 /**
@@ -294,7 +329,12 @@ function planAuthCombined(config) {
     );
   }
 
-  const backendFiles = planAuthBackend(config);
+  // The Permissions module owns the database-backed handler once it is installed.
+  const backendFiles = planAuthBackend(config).filter(
+    (file) =>
+      !isModuleEnabled(config.manifest, 'permissions') ||
+      path.basename(file.relativePath) !== 'PermissionAuthorizationHandler.cs',
+  );
   const frontend = config.frontendStrategy?.library
     ? planAuthFrontend(config)
     : { files: [], registryUpdates: [] };
@@ -329,13 +369,6 @@ async function writePlanFiles(projectRoot, plan, force) {
 
     if (mode === 'ifMissing' && (await pathExists(absolute)) && !force) {
       continue;
-    }
-
-    if (mode === 'create' && (await pathExists(absolute)) && !force) {
-      // Allow overwrite for generator-owned .g.cs / module files when installing fresh
-      if (!/\.g\.(cs|ts|tsx)$/.test(file.relativePath) && !force) {
-        // Still write for first install of module-owned paths
-      }
     }
 
     await writeFile(absolute, file.contents);
@@ -558,9 +591,6 @@ async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
         AllowedOrigins: [origin],
         AllowCredentials: true,
       },
-      Jwt: {
-        SigningKey: 'development-only-signing-key-change-me-32b',
-      },
     };
     await writeFile(devPath, `${JSON.stringify(deepMerge(current, patch), null, 2)}\n`);
   } else {
@@ -571,7 +601,6 @@ async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
         {
           RefreshToken: { Secure: false, SameSite: 'Lax' },
           Cors: { AllowedOrigins: [origin], AllowCredentials: true },
-          Jwt: { SigningKey: 'development-only-signing-key-change-me-32b' },
         },
         null,
         2,
@@ -684,6 +713,11 @@ async function ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest) {
   if (await pathExists(infraCsproj)) {
     let contents = await fs.readFile(infraCsproj, 'utf8');
     if (!/<FrameworkReference\s+[^>]*Include="Microsoft\.AspNetCore\.App"/i.test(contents)) {
+      // The shared framework already contains these, so explicit references raise NU1510.
+      contents = contents.replace(
+        /^[ \t]*<PackageReference\s+[^>]*Include="Microsoft\.Extensions\.(?:Configuration|DependencyInjection|Logging)\.Abstractions"[^>]*\/>\r?\n/gm,
+        '',
+      );
       contents = contents.replace(
         /<\/Project>/,
         `  <ItemGroup>\n    <FrameworkReference Include="Microsoft.AspNetCore.App" />\n  </ItemGroup>\n</Project>`,
@@ -867,55 +901,12 @@ function markModuleEnabled(manifest, moduleId) {
 }
 
 /**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {string} moduleId
- * @param {object} [manifest]
- */
-async function createModuleMigration(projectRoot, projectName, moduleId, manifest) {
-  if (manifest?.backend?.orm === 'dapper') {
-    logger.info('Skipping EF migration because this project uses Dapper-only data access.');
-    return;
-  }
-  const name = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
-  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
-  const presentation = manifest?.backend?.presentation ?? 'controllers';
-  const presentationFolder = (presentation === 'mvc' || presentation === 'razor-pages') ? 'Web' : 'API';
-  const infra = path.join(backendDir, 'Infrastructure');
-  const startup = path.join(backendDir, presentationFolder);
-  if (!(await pathExists(infra)) || !(await pathExists(startup))) {
-    logger.info('Skipping migration — backend projects not found.');
-    return;
-  }
-
-  runCommand(
-    'dotnet',
-    [
-      'ef',
-      'migrations',
-      'add',
-      name,
-      '--project',
-      infra,
-      '--startup-project',
-      startup,
-      '--output-dir',
-      'Persistence/Migrations',
-    ],
-    {
-      cwd: backendDir,
-      step: `Create migration ${name}`,
-    },
-  );
-  logger.success(`Migration ${name} created (database update was NOT applied).`);
-}
-
-/**
  * @param {string} moduleId
  * @param {object[]} plans
  * @param {object} manifest
+ * @param {string[]} [conflicts]
  */
-function printDryRun(moduleId, plans, manifest) {
+function printDryRun(moduleId, plans, manifest, conflicts = []) {
   process.stdout.write(`\nDry run for module: ${moduleId}\n`);
   process.stdout.write(`Generator version: ${MODULE_GENERATOR_VERSION}\n\n`);
 
@@ -958,9 +949,17 @@ function printDryRun(moduleId, plans, manifest) {
       `  modules.${moduleManifestKey(plan.id)} = { enabled: true, version: "${MODULE_GENERATOR_VERSION}" }\n`,
     );
   }
-  process.stdout.write(
-    `\nRecommended migration: ${MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`}\n`,
-  );
+  if (manifest?.backend?.enabled !== false && plans.some((plan) => MODULES[plan.id]?.changesDatabase)) {
+    process.stdout.write(
+      `\nRecommended migration: ${MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`}\n`,
+    );
+  }
+  if (conflicts.length > 0) {
+    process.stdout.write('\nFiles you have changed that this would overwrite (requires --force):\n');
+    for (const file of conflicts) {
+      process.stdout.write(`  ! ${file}\n`);
+    }
+  }
   process.stdout.write('(No filesystem changes were made.)\n');
 }
 

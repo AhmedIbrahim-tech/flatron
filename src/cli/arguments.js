@@ -391,6 +391,28 @@ export function parseArguments(argv) {
   // Validate boolean conflicts
   validateBooleanConflicts(explicitBooleans);
 
+  // Legacy boolean aliases map onto the canonical options instead of being ignored.
+  if (options.authFlag === false) {
+    if (options.auth !== undefined && options.auth !== 'none') {
+      throw new Error(`Cannot use --no-auth together with --auth ${options.auth}.`);
+    }
+    options.auth = 'none';
+    options.authMode = 'none';
+  }
+  if (options.sqlServer === true) {
+    if (options.db !== undefined && options.db !== 'sqlserver') {
+      throw new Error(`Cannot use --sql-server together with --db ${options.db}.`);
+    }
+    options.db = 'sqlserver';
+    options.database = 'sqlserver';
+  } else if (options.sqlServer === false) {
+    if (options.db === 'sqlserver') {
+      throw new Error('Cannot use --no-sql-server together with --db sqlserver.');
+    }
+    options.db = options.db ?? 'sqlite';
+    options.database = options.db;
+  }
+
   // Derive backend/frontend enablement from mode if specified
   if (options.mode === 'fullstack') {
     options.backend = options.backend ?? true;
@@ -454,6 +476,11 @@ Backend Options (.NET backend projects target .NET 10):
   --logging <logging>                serilog | builtin
   --signalr / --no-signalr           Enable / disable SignalR
   --hangfire / --no-hangfire         Enable / disable Hangfire
+  --no-swagger                       Leave out Swagger / OpenAPI
+  --no-health-checks                 Leave out the /health endpoint
+
+Application Modules (installed during project creation):
+  --users --permissions --audit --notifications --domain-localization --rich-text
 
 Frontend Options:
   --frontend <framework>             react | angular
@@ -463,14 +490,14 @@ Frontend Options:
   --state <state>                    redux | zustand | ngrx | none
   --http <client>                    axios | fetch | angular-http
   --forms <forms>                    rhf-zod | angular-reactive | none
-  --ui <ui>                          shadcn | mui | antd | angular-material | antd-angular | none
+  --ui <ui>                          shadcn | mui | antd | none (Angular: none)
   --localization / --no-localization Enable / disable localization
 
 General Options:
   -y, --yes                          Use defaults without prompting
   --verbose                          Show full output from internal commands
   -o, --output <dir>                 Parent directory for the new project (default: cwd)
-  -p, --package-manager <name>       npm | yarn | pnpm | bun
+  -p, --package-manager <name>       npm | yarn | pnpm
   -h, --help                         Show help
   -v, --version                      Show version
 

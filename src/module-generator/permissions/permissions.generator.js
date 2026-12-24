@@ -90,7 +90,7 @@ export function planPermissionsModule(config) {
       contents: renderPermissionRequirement(ns, presentationNs),
     },
     {
-      writeMode: 'ifMissing',
+      // Replaces the auth module's claims-only handler with the database-backed one.
       relativePath: presentationPath(
         'Authorization',
         'PermissionAuthorizationHandler.cs',
@@ -152,8 +152,7 @@ export function planPermissionsModule(config) {
     registryUpdates,
     registrations: [registration],
     notes: [
-      'RolePermission is DB-driven; PermissionAuthorizationHandler resolves a user\'s permissions from their role claims.',
-      'Call RolePermissionSeeder.SeedRoleAsync during startup to grant PermissionConstants.All to the Admin role.',
+      'The Admin role receives every permission at startup. Grant permissions to other roles through the RolePermissions table (see RolePermissionSeeder.SeedRoleAsync).',
       'Feature generators append their permissions via registerFeaturePermissions().',
     ],
   });
@@ -351,11 +350,11 @@ function renderPermissionServiceAbstraction(ns) {
 public interface IPermissionService
 {
     Task<IReadOnlyCollection<string>> GetPermissionsForRolesAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         CancellationToken cancellationToken = default);
 
     Task<bool> HasPermissionAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         string permission,
         CancellationToken cancellationToken = default);
 }
@@ -395,9 +394,9 @@ using ${ns}.Application.Abstractions.Authorization;
 namespace ${ns}.${presentationNs}.Authorization;
 
 /// <summary>
-/// Resolves the acting user's granted permissions from their role claims and
-/// the RolePermission table, then evaluates the required permission.
-/// A "permission" claim baked into the token short-circuits the DB lookup.
+/// Grants access when the user holds the permission as a claim, or when one of
+/// their roles has it in the RolePermissions table. Table changes apply to the
+/// next request without waiting for a new access token.
 /// </summary>
 public sealed class PermissionAuthorizationHandler
     : AuthorizationHandler<PermissionRequirement>
@@ -426,20 +425,18 @@ public sealed class PermissionAuthorizationHandler
             return;
         }
 
-        var roleIds = context.User.Claims
-            .Where(claim => claim.Type == "role_id")
-            .Select(claim => Guid.TryParse(claim.Value, out var id) ? id : (Guid?)null)
-            .Where(id => id.HasValue)
-            .Select(id => id!.Value)
+        var roleNames = context.User.Claims
+            .Where(claim => claim.Type == ClaimTypes.Role)
+            .Select(claim => claim.Value)
             .ToArray();
 
-        if (roleIds.Length == 0)
+        if (roleNames.Length == 0)
         {
             return;
         }
 
         var granted = await _permissionService.HasPermissionAsync(
-            roleIds,
+            roleNames,
             requirement.Permission);
 
         if (granted)
@@ -522,53 +519,45 @@ public sealed class HasPermissionAttribute : AuthorizeAttribute
 function renderPermissionServiceImplementation(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Authorization;
-using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Infrastructure.Persistence;
 
 namespace ${ns}.Infrastructure.Authorization.Services;
 
 public sealed class PermissionService : IPermissionService
 {
-    private readonly IApplicationDbContext _dbContext;
+    private readonly ApplicationDbContext _dbContext;
 
-    public PermissionService(IApplicationDbContext dbContext)
+    public PermissionService(ApplicationDbContext dbContext)
     {
         _dbContext = dbContext;
     }
 
     public async Task<IReadOnlyCollection<string>> GetPermissionsForRolesAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         CancellationToken cancellationToken = default)
     {
-        var ids = roleIds.Distinct().ToArray();
-        if (ids.Length == 0)
-        {
-            return Array.Empty<string>();
-        }
-
-        return await _dbContext.RolePermissions
-            .AsNoTracking()
-            .Where(item => ids.Contains(item.RoleId))
-            .Select(item => item.Permission)
+        return await GrantedPermissions(roleNames)
             .Distinct()
             .ToArrayAsync(cancellationToken);
     }
 
     public async Task<bool> HasPermissionAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         string permission,
         CancellationToken cancellationToken = default)
     {
-        var ids = roleIds.Distinct().ToArray();
-        if (ids.Length == 0)
-        {
-            return false;
-        }
+        return await GrantedPermissions(roleNames)
+            .AnyAsync(granted => granted == permission, cancellationToken);
+    }
 
-        return await _dbContext.RolePermissions
-            .AsNoTracking()
-            .AnyAsync(
-                item => ids.Contains(item.RoleId) && item.Permission == permission,
-                cancellationToken);
+    private IQueryable<string> GrantedPermissions(IEnumerable<string> roleNames)
+    {
+        var names = roleNames.Distinct().ToList();
+        return
+            from granted in _dbContext.RolePermissions.AsNoTracking()
+            join role in _dbContext.Roles on granted.RoleId equals role.Id
+            where role.Name != null && names.Contains(role.Name)
+            select granted.Permission;
     }
 }
 `;

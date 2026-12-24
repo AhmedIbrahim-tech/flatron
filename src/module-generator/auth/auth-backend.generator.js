@@ -558,7 +558,7 @@ public sealed class JwtOptions
 
     public string Audience { get; init; } = string.Empty;
 
-    public string SigningKey { get; init; } = string.Empty;
+    public string SigningKey { get; set; } = string.Empty;
 
     public int AccessTokenMinutes { get; init; } = 15;
 }
@@ -1584,7 +1584,7 @@ public sealed class PermissionSeeder
             .Select(claim => claim.Value)
             .ToHashSet(StringComparer.Ordinal);
 
-        foreach (var permission in AppPermissions.All)
+        foreach (var permission in AppPermissions.All.Union(PermissionConstants.All, StringComparer.Ordinal))
         {
             if (!existingPermissions.Contains(permission))
             {
@@ -1686,6 +1686,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using ${ns}.Application.Abstractions.Email;
 using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Common.Authorization;
@@ -1703,7 +1704,8 @@ public static class AuthenticationServiceExtensions
 {
     public static IServiceCollection AddAuthModule(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
         services.AddHttpContextAccessor();
 
@@ -1776,6 +1778,7 @@ ${isServices ? `        services.AddScoped<IAuthService, AuthService>();` : ''}
 
   return `using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -1785,6 +1788,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using ${ns}.Application.Abstractions.Authentication;
 using ${ns}.Application.Abstractions.Email;
@@ -1806,11 +1810,15 @@ public static class AuthenticationServiceExtensions
 {
     public static IServiceCollection AddAuthModule(
         this IServiceCollection services,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
         services.AddHttpContextAccessor();
 
+        var signingKey = ResolveSigningKey(configuration, environment);
+
         services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
+        services.PostConfigure<JwtOptions>(options => options.SigningKey = signingKey);
 
         services
             .AddIdentityCore<ApplicationUser>(options =>
@@ -1828,9 +1836,6 @@ public static class AuthenticationServiceExtensions
 
         var jwtOptions = configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
             ?? new JwtOptions();
-        var signingKey = string.IsNullOrWhiteSpace(jwtOptions.SigningKey)
-            ? "development-only-signing-key-change-me-32b"
-            : jwtOptions.SigningKey;
 
         services
             .AddAuthentication(options =>
@@ -1878,6 +1883,34 @@ public static class AuthenticationServiceExtensions
 ${isServices ? `        services.AddScoped<IAuthService, AuthService>();` : ''}
 
         return services;
+    }
+
+    /// <summary>
+    /// The signing key never lives in source control. Production must provide it
+    /// (Jwt__SigningKey environment variable or a secret store). Development falls
+    /// back to a random key per run, so access tokens expire on restart and clients
+    /// recover through the refresh cookie.
+    /// </summary>
+    private static string ResolveSigningKey(IConfiguration configuration, IHostEnvironment environment)
+    {
+        var configured = configuration[$"{JwtOptions.SectionName}:SigningKey"];
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            if (environment.IsDevelopment())
+            {
+                return Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
+            }
+
+            throw new InvalidOperationException(
+                "Jwt:SigningKey is not configured. Set the Jwt__SigningKey environment variable to a random value of at least 32 bytes.");
+        }
+
+        if (Encoding.UTF8.GetByteCount(configured) < 32)
+        {
+            throw new InvalidOperationException("Jwt:SigningKey must be at least 32 bytes long.");
+        }
+
+        return configured;
     }
 }
 `;

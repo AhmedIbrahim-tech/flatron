@@ -154,7 +154,7 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
   };
 
   // 9. Module integrations (Permissions / Localization)
-  let generatePermissions = Boolean(parsed.generatePermissions);
+  let generatePermissions = parsed.generatePermissions === undefined ? false : resolvePermissions(parsed, project);
   let localizeContent = Boolean(parsed.localizeContent);
 
   if (!parsed.yes && project.modules) {
@@ -212,8 +212,25 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
 }
 
 /**
+ * Feature permissions only work when the Permissions module is installed: it
+ * seeds the constants that `[HasPermission]` checks.
+ *
  * @param {Record<string, unknown>} parsed
- * @param {{ hasBackend: boolean, hasFrontend: boolean }} project
+ * @param {{ modules?: { permissions?: boolean } }} project
+ */
+function resolvePermissions(parsed, project) {
+  const installed = Boolean(project.modules?.permissions);
+  if (parsed.generatePermissions === true && !installed) {
+    throw new Error(
+      '--permissions requires the Permissions module. Run "flatron create module permissions" first.',
+    );
+  }
+  return installed && parsed.generatePermissions !== false;
+}
+
+/**
+ * @param {Record<string, unknown>} parsed
+ * @param {{ hasBackend: boolean, hasFrontend: boolean, modules?: object }} project
  */
 function buildFromFlags(parsed, project) {
   let mode = parsed.mode ?? 'fullstack';
@@ -237,7 +254,7 @@ function buildFromFlags(parsed, project) {
     dryRun: Boolean(parsed.dryRun),
     migration: Boolean(parsed.migration),
     force: Boolean(parsed.force),
-    generatePermissions: parsed.generatePermissions !== false,
+    generatePermissions: resolvePermissions(parsed, project),
     localizeContent: Boolean(parsed.localizeContent),
   };
 }

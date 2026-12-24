@@ -576,17 +576,17 @@ export function ensureArrayEntry(content, arrayName, entry, marker) {
   }
 
   const emptyPattern = new RegExp(
-    `export const ${arrayName}: DashboardNavItem\\[\\] = \\[\\];`,
+    `(export const ${arrayName}(?:: DashboardNavItem\\[\\])? = )\\[\\];`,
   );
   if (emptyPattern.test(content)) {
     return content.replace(
       emptyPattern,
-      `export const ${arrayName}: DashboardNavItem[] = [\n${entry}\n];`,
+      (match, declaration) => `${declaration}[\n${entry}\n];`,
     );
   }
 
   const filledPattern = new RegExp(
-    `(export const ${arrayName}: DashboardNavItem\\[\\] = \\[)([\\s\\S]*?)(\\n\\];)`,
+    `(export const ${arrayName}(?:: DashboardNavItem\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
   );
   return content.replace(filledPattern, (match, open, inner, close) => {
     const body = inner.replace(/\s+$/, '');

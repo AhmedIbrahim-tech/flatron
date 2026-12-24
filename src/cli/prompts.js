@@ -6,7 +6,8 @@ import { GenerationError } from '../utils/errors.js';
 import { defaultFrontendSelection, resolveFrontendSelection } from '../models/frontend.js';
 import { defaultBackendSelection, assertBackendCompatibility } from '../models/backend.js';
 import { loadUserPreferences, saveUserPreferences } from '../utils/user-preferences.js';
-import { validateCompatibility } from './validate-options.js';
+import { validateCompatibility, validateFlagUsage } from './validate-options.js';
+import { assertModulesCompatible, resolveProjectModules } from '../module-generator/project-modules.js';
 import { normalizeBackendOptions, normalizeFrontendOptions } from './normalize-options.js';
 
 /**
@@ -64,6 +65,7 @@ export async function resolveOptions(parsed) {
 
   // Pre-validate any explicitly supplied CLI flag combinations
   const preCheckMode = parsed.mode ?? (parsed.backend === false ? 'frontend-only' : parsed.frontendEnabled === false ? 'backend-only' : 'fullstack');
+  validateFlagUsage(parsed, preCheckMode);
   const preCheckBackend = normalizeBackendOptions(parsed, preCheckMode);
   const preCheckFrontend = normalizeFrontendOptions(parsed);
   validateCompatibility({
@@ -160,18 +162,12 @@ export async function resolveOptions(parsed) {
     : (parsed.packageManager ?? DEFAULT_OPTIONS.packageManager);
 
   // V4 module options compatibility
-  const modules = {
-    auth: Boolean(parsed.authFlag ?? (backend?.authentication && backend.authentication !== 'none')),
-    users: Boolean(parsed.users),
-    permissions: Boolean(parsed.permissions),
-    audit: Boolean(parsed.audit),
-    notifications: Boolean(parsed.notifications),
-    localization: Boolean(parsed.localization ?? frontend.localization),
-    richText: Boolean(parsed.richText),
-    dashboard: Boolean(parsed.dashboard ?? frontend.enabled),
-    defaultRole: 'User',
-    roles: ['Admin', 'Editor', 'User'],
-  };
+  const { modules, skipped: skippedModules } = resolveProjectModules({
+    parsed,
+    mode,
+    backend: backend ? { ...backend, enabled: true } : { enabled: false },
+    frontend,
+  });
 
   const options = {
     ...names,
@@ -188,11 +184,17 @@ export async function resolveOptions(parsed) {
     dashboard: Boolean(frontend.enabled),
     realtime: backend?.realtime === 'signalr' || frontend?.realtime === 'signalr',
     modules,
+    skippedModules,
     defaultRole: 'User',
     roles: ['Admin', 'Editor', 'User'],
     saveDefaults: parsed.saveDefaults,
     verbose: Boolean(parsed.verbose),
   };
+
+  if (options.backend.enabled) {
+    options.backend.swagger = parsed.swagger !== false;
+    options.backend.healthChecks = parsed.healthChecks !== false;
+  }
 
   // Final compatibility validation
   validateCompatibility({
@@ -204,6 +206,7 @@ export async function resolveOptions(parsed) {
   if (options.backend?.enabled) {
     assertBackendCompatibility(options.backend);
   }
+  assertModulesCompatible(options);
 
   // Final confirmation summary before generation
   if (!parsed.yes) {
@@ -489,14 +492,7 @@ async function resolveCustomFrontend(parsed, baseFrontend) {
         { name: 'None', value: 'none' },
       ],
     }));
-    const componentSystem = norm.componentSystem ?? (parsed.yes ? 'none' : await select({
-      message: 'UI Library:',
-      choices: [
-        { name: 'Angular Material', value: 'angular-material' },
-        { name: 'Ant Design Angular', value: 'antd-angular' },
-        { name: 'None', value: 'none' },
-      ],
-    }));
+    const componentSystem = norm.componentSystem ?? 'none';
     const localization = norm.localization !== undefined ? norm.localization : (parsed.yes ? true : await confirm({
       message: 'Include UI localization foundation (en/ar, RTL/LTR)?',
       default: true,

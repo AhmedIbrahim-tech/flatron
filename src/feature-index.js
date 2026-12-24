@@ -59,7 +59,7 @@ export async function runFeatureCli(argv = process.argv) {
       hasBackend: manifest.backend?.enabled !== false && manifest.mode !== 'frontend-only',
       hasFrontend: manifest.frontend?.enabled !== false && manifest.mode !== 'backend-only' && Boolean(strategy.library),
       architecture: manifest.backend?.architecture === 'services' ? 'Services' : 'CQRS + MediatR',
-      orm: manifest.backend?.orm === 'dapper' ? 'Dapper' : manifest.backend?.orm === 'hybrid' ? 'Hybrid (EF Core + Dapper)' : 'EF Core',
+      orm: manifest.backend?.orm === 'dapper' ? 'Dapper' : manifest.backend?.orm === 'efcore-dapper' ? 'Hybrid (EF Core + Dapper)' : 'EF Core',
       database: manifest.backend?.database ?? 'sqlserver',
       presentation: manifest.backend?.presentation ?? 'controllers',
       frontendStrategy: strategy,

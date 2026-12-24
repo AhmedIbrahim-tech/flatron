@@ -57,14 +57,12 @@ export function normalizeBackendOptions(raw, mode) {
 export function normalizeFrontendOptions(raw) {
   const library = raw.frontend ?? raw.frontendLibrary;
   let framework = raw.frontendTooling ?? raw.reactFramework;
-  if (library === 'angular') {
+  if (library === 'angular' && framework === 'angular-cli') {
     framework = null;
   }
 
-  let language = raw.language;
-  if (library === 'angular') {
-    language = 'typescript';
-  }
+  // Unsupported Angular values are kept as-is so validateCompatibility can reject them.
+  const language = raw.language;
 
   const styling = raw.styling;
   const state = raw.state;

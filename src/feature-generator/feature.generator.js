@@ -2,7 +2,7 @@ import { FEATURE_GENERATOR_VERSION } from './feature.arguments.js';
 import { registerFeaturePermissions } from '../module-generator/permissions/permissions.generator.js';
 import { pathExists, ensureDir, writeFile } from '../utils/filesystem.js';
 import { logger } from '../utils/logger.js';
-import { runCommand } from '../utils/command.js';
+import { createEfMigration, describeMigrationCommand } from '../utils/ef-migrations.js';
 import { buildFeatureConfig } from './feature.config.js';
 import { planBackendFeature, backendConflictPaths, planBackendRegistryUpdates } from './backend/backend-feature.generator.js';
 import {
@@ -18,6 +18,7 @@ import {
 } from './utils/manifest.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
 import { setModuleManifestContext } from '../module-generator/modules-orchestrator-helpers.js';
+import { withProjectRollback } from '../utils/project-transaction.js';
 import { isDapperOnly } from './backend/architecture.js';
 import { usesPermissionAttributes } from './backend/authorization.js';
 import { promises as fs } from 'node:fs';
@@ -95,6 +96,16 @@ export async function generateFeature(resolvedOptions) {
     );
   }
 
+  return withProjectRollback(projectRoot, () =>
+    writeFeature({ projectRoot, manifest, config, backendFiles, frontendFiles, registryUpdates }),
+  );
+}
+
+/**
+ * @param {object} context
+ */
+async function writeFeature(context) {
+  const { projectRoot, manifest, config, backendFiles, frontendFiles, registryUpdates } = context;
   const written = new Set();
   for (const file of [...backendFiles, ...frontendFiles]) {
     const key = file.relativePath.replaceAll('\\', '/');
@@ -118,11 +129,22 @@ export async function generateFeature(resolvedOptions) {
   await maybeWriteLocalization(projectRoot, config);
   await maybeRegisterFeaturePermissions(projectRoot, manifest, config);
 
-  logger.success(`Feature ${config.feature.singularName} generated.`);
-  logger.info('Feature generated. Run migration when ready.');
+  const usesEfMigrations = config.generation.backend && !isDapperOnly(config.orm);
+  if (config.migration && usesEfMigrations) {
+    await createEfMigration(projectRoot, manifest, migrationName(config));
+  }
 
-  if (config.migration && config.generation.backend && !isDapperOnly(config.orm)) {
-    await generateMigration(projectRoot, config);
+  logger.success(`Feature ${config.feature.singularName} generated.`);
+  if (config.migration && !usesEfMigrations) {
+    logger.info(
+      config.generation.backend
+        ? 'No EF migration was created because this project uses Dapper-only data access.'
+        : 'No EF migration was created because no backend code was generated.',
+    );
+  } else if (!config.migration && usesEfMigrations) {
+    logger.info(
+      `Create the EF migration when ready: ${describeMigrationCommand(migrationName(config), manifest)} (run in the backend directory).`,
+    );
   }
 
   return { dryRun: false, files: allFiles, config };
@@ -431,43 +453,10 @@ async function mergeJsonMessages(filePath, keyBase, value) {
 }
 
 /**
- * @param {string} projectRoot
  * @param {object} config
  */
-async function generateMigration(projectRoot, config) {
-  if (isDapperOnly(config.orm)) {
-    logger.info('Skipping EF migration because this project uses Dapper-only data access.');
-    return;
-  }
-  const backendDir = getBackendDirectory(projectRoot, config) ?? projectRoot;
-  const name = `Add${config.feature.pluralName}Feature`;
-  logger.step(`Generating EF migration ${name}...`);
-  try {
-    runCommand(
-      'dotnet',
-      [
-        'ef',
-        'migrations',
-        'add',
-        name,
-        '--project',
-        'Infrastructure',
-        '--startup-project',
-        'API',
-        '--output-dir',
-        'Persistence/Migrations',
-      ],
-      {
-        cwd: backendDir,
-        step: `EF migration ${name}`,
-      },
-    );
-    logger.success(`Migration ${name} created (database was not updated).`);
-  } catch (error) {
-    logger.error(
-      `Could not generate migration. Install EF tools (dotnet tool install -g dotnet-ef) and ensure SQL provider is configured. ${error instanceof Error ? error.message : error}`,
-    );
-  }
+function migrationName(config) {
+  return `Add${config.feature.pluralName}Feature`;
 }
 
 /**

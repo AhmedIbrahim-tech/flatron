@@ -7,7 +7,7 @@
  *
  * It applies four changes when missing:
  *   1. `using <ProjectName>.Infrastructure.DependencyInjection;` (AddAuthModule)
- *   2. `builder.Services.AddAuthModule(builder.Configuration);`
+ *   2. `builder.Services.AddAuthModule(builder.Configuration, builder.Environment);`
  *   3. `app.UseAuthentication(); app.UseAuthorization();` before `MapControllers`
  *   4. `await app.Services.SeedAuthModuleAsync();` before `app.Run();`
  */
@@ -110,7 +110,7 @@ function insertUsing(contents, applied, skipped) {
 }
 
 /**
- * Insert `builder.Services.AddAuthModule(builder.Configuration);` right after
+ * Insert `builder.Services.AddAuthModule(builder.Configuration, builder.Environment);` right after
  * `AddInfrastructure`, or after `AddApplication` as a fallback.
  *
  * @param {string} contents
@@ -119,12 +119,17 @@ function insertUsing(contents, applied, skipped) {
  * @returns {string}
  */
 function insertServiceRegistration(contents, applied, skipped) {
+  const registration = 'builder.Services.AddAuthModule(builder.Configuration, builder.Environment);';
+  const legacyRegistration = 'builder.Services.AddAuthModule(builder.Configuration);';
+  if (contents.includes(legacyRegistration)) {
+    applied.push(registration);
+    return contents.replace(legacyRegistration, registration);
+  }
   if (contents.includes(SERVICE_MARKER)) {
-    skipped.push('builder.Services.AddAuthModule(builder.Configuration);');
+    skipped.push(registration);
     return contents;
   }
 
-  const registration = 'builder.Services.AddAuthModule(builder.Configuration);';
   const anchors = [
     /^([ \t]*)builder\.Services\.AddInfrastructure\([^;]*\);[ \t]*$/m,
     /^([ \t]*)builder\.Services\.AddApplication\([^;]*\);[ \t]*$/m,

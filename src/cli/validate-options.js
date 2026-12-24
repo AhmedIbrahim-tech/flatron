@@ -1,5 +1,5 @@
 import { OPTION_DEFINITIONS } from './option-definitions.js';
-import { identityRequiresEfCore, isJwtAuthMode } from '../models/backend.js';
+import { identityRequiresEfCore, isJwtAuthMode, normalizeAuthenticationMode } from '../models/backend.js';
 
 /**
  * Validates a single CLI option against allowed values.
@@ -24,6 +24,10 @@ export function validateAndNormalizeOption(key, value, flagName) {
 
   if (raw in def.aliases) {
     return def.aliases[raw];
+  }
+
+  if (def.notImplemented?.includes(raw)) {
+    return raw;
   }
 
   throw new Error(
@@ -107,10 +111,29 @@ export function validateCompatibility(config) {
         throw new Error(`Angular does not support --http ${httpClient}. Use angular-http.`);
       }
       if (forms === 'rhf-zod' || forms === 'react-hook-form-zod') {
-        throw new Error('Angular does not support --forms rhf-zod. Use angular-reactive or none.');
+        throw new Error('Angular does not support --forms rhf-zod. Use angular-reactive.');
+      }
+      if (forms === 'none') {
+        throw new Error('Angular projects always use Reactive Forms. Use --forms angular-reactive.');
       }
       if (componentSystem === 'shadcn' || componentSystem === 'mui' || componentSystem === 'antd') {
-        throw new Error(`Angular does not support --ui ${componentSystem}. Use angular-material, antd-angular, or none.`);
+        throw new Error(`Angular does not support --ui ${componentSystem}. Use none.`);
+      }
+      if (componentSystem === 'angular-material' || componentSystem === 'antd-angular') {
+        throw new Error(
+          `--ui ${componentSystem} is not implemented for Angular projects yet. Use --ui none and add the library after generation.`,
+        );
+      }
+      if (
+        state === 'none' &&
+        mode === 'fullstack' &&
+        backend?.enabled &&
+        backend.authentication !== undefined &&
+        normalizeAuthenticationMode(backend.authentication) !== 'none'
+      ) {
+        throw new Error(
+          'Angular authentication requires NgRx. Use --state ngrx, or set --auth none to keep --state none.',
+        );
       }
     }
 
@@ -138,5 +161,69 @@ export function validateCompatibility(config) {
     if (styling === 'bootstrap' && componentSystem === 'shadcn') {
       throw new Error('shadcn/ui requires Tailwind CSS. It cannot be used with Bootstrap.');
     }
+  }
+}
+
+const BACKEND_ONLY_FLAGS = [
+  '--backend-type',
+  '--architecture',
+  '--mapping',
+  '--orm',
+  '--db',
+  '--auth',
+  '--no-auth',
+  '--logging',
+  '--background-jobs',
+  '--hangfire',
+  '--sql-server',
+  '--no-sql-server',
+  '--swagger',
+  '--no-swagger',
+  '--health-checks',
+  '--no-health-checks',
+  '--users',
+  '--permissions',
+  '--audit',
+  '--notifications',
+  '--domain-localization',
+];
+
+const FRONTEND_ONLY_FLAGS = [
+  '--frontend',
+  '--frontend-tooling',
+  '--language',
+  '--styling',
+  '--state',
+  '--http',
+  '--forms',
+  '--ui',
+  '--rich-text',
+  '--dashboard',
+];
+
+/**
+ * Reject flags that would otherwise be ignored without telling the user.
+ *
+ * @param {Record<string, unknown>} parsed
+ * @param {string} mode
+ */
+export function validateFlagUsage(parsed, mode) {
+  if (parsed.fluentValidation === false) {
+    throw new Error('--no-fluent-validation is not supported. Generated features rely on FluentValidation validators.');
+  }
+  if (parsed.globalUsings === false) {
+    throw new Error('--no-global-usings is not supported. Generated code relies on GlobalUsings.cs.');
+  }
+
+  const flags = parsed._explicitFlags instanceof Set ? parsed._explicitFlags : new Set();
+  const [ignored, projectKind] =
+    mode === 'frontend-only'
+      ? [BACKEND_ONLY_FLAGS, 'frontend-only']
+      : mode === 'backend-only'
+        ? [FRONTEND_ONLY_FLAGS, 'backend-only']
+        : [[], ''];
+  const unused = ignored.filter((flag) => flags.has(flag));
+  if (unused.length > 0) {
+    throw new Error(`${unused.join(', ')} cannot be used with a ${projectKind} project.`);
   }
 }

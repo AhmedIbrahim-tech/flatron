@@ -8,28 +8,30 @@ import { CURRENT_TARGET_FRAMEWORK, detectTargetFramework } from './dotnet.js';
  */
 export const NET10_NUGET_PACKAGE_VERSIONS = Object.freeze({
   // EF Core 10.0.x servicing line (net10.0)
-  'Microsoft.EntityFrameworkCore': '10.0.15',
-  'Microsoft.EntityFrameworkCore.Design': '10.0.15',
-  'Microsoft.EntityFrameworkCore.Tools': '10.0.15',
-  'Microsoft.EntityFrameworkCore.SqlServer': '10.0.15',
-  'Microsoft.EntityFrameworkCore.Sqlite': '10.0.15',
+  'Microsoft.EntityFrameworkCore': '10.0.16',
+  'Microsoft.EntityFrameworkCore.Design': '10.0.16',
+  'Microsoft.EntityFrameworkCore.Tools': '10.0.16',
+  'Microsoft.EntityFrameworkCore.SqlServer': '10.0.16',
+  'Microsoft.EntityFrameworkCore.Sqlite': '10.0.16',
   // Npgsql EF Core 10 provider (requires EF Core [10.0.15, 11.0.0) and Npgsql 10.0.4)
   'Npgsql.EntityFrameworkCore.PostgreSQL': '10.0.4',
 
   // ASP.NET Core Identity & JWT authentication (net10.0)
-  'Microsoft.AspNetCore.Identity.EntityFrameworkCore': '10.0.15',
-  'Microsoft.AspNetCore.Authentication.JwtBearer': '10.0.15',
-  'System.IdentityModel.Tokens.Jwt': '8.23.0',
+  'Microsoft.AspNetCore.Identity.EntityFrameworkCore': '10.0.16',
+  'Microsoft.AspNetCore.Authentication.JwtBearer': '10.0.16',
+  // 8.26.0 is the first release that pulls the patched Microsoft.Bcl.Cryptography 10.0.16
+  // (GHSA-jhxf-6qff-p2jg).
+  'System.IdentityModel.Tokens.Jwt': '8.26.0',
 
   // Microsoft.Extensions abstractions aligned with .NET 10
-  'Microsoft.Extensions.Logging.Abstractions': '10.0.15',
-  'Microsoft.Extensions.DependencyInjection.Abstractions': '10.0.15',
-  'Microsoft.Extensions.Configuration.Abstractions': '10.0.15',
+  'Microsoft.Extensions.Logging.Abstractions': '10.0.16',
+  'Microsoft.Extensions.DependencyInjection.Abstractions': '10.0.16',
+  'Microsoft.Extensions.Configuration.Abstractions': '10.0.16',
 
   // Data providers & Dapper
   'Dapper': '2.1.100',
   'Microsoft.Data.SqlClient': '6.1.7',
-  'Microsoft.Data.Sqlite': '10.0.15',
+  'Microsoft.Data.Sqlite': '10.0.16',
   'Npgsql': '10.0.4',
 
   // Application layer libraries
