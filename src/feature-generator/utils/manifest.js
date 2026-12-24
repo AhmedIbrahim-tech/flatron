@@ -48,7 +48,7 @@ export async function readManifest(projectRoot) {
   }
   const raw = await fs.readFile(manifestPath, 'utf8');
   try {
-    const manifest = JSON.parse(raw);
+    const manifest = JSON.parse(raw.replace(/^\uFEFF/, ''));
     if (!manifest || typeof manifest !== 'object') {
       throw new Error(`Invalid manifest format in "${manifestPath}". Expected a JSON object.`);
     }

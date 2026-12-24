@@ -239,7 +239,8 @@ async function applyModulePlans(context) {
   if (manifest?.backend?.enabled !== false && manifest?.mode !== 'frontend-only' && allRegistrations.length > 0) {
     await syncInfrastructureRegistrations(projectRoot, projectName, allRegistrations, manifest);
   }
-  manifest.generatorVersion = MODULE_GENERATOR_VERSION;
+  // Each module records its own version. This one belongs to the CLI that created the project.
+  manifest.generatorVersion = manifest.generatorVersion ?? MODULE_GENERATOR_VERSION;
   await writeManifest(projectRoot, manifest);
 
   if (options.migration) {

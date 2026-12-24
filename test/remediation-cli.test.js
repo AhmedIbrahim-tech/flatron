@@ -26,6 +26,7 @@ import { describeMigrationCommand, presentationProject } from '../src/utils/ef-m
 import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
 import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
+import { readManifest } from '../src/feature-generator/utils/manifest.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'flatron.js');
@@ -277,6 +278,12 @@ test('notifications are pushed only when the project uses SignalR', () => {
 test('package pins satisfy each other', () => {
   assert.equal(getNuGetPackageVersion('Microsoft.Data.SqlClient'), '6.1.8');
   assert.equal(getNuGetPackageVersion('Newtonsoft.Json'), '13.0.4');
+});
+
+test('a manifest saved with a byte order mark is readable', async (t) => {
+  const root = tempProject(t);
+  fs.writeFileSync(path.join(root, '.fullstack-app.json'), '\uFEFF{"projectName":"Demo"}');
+  assert.equal((await readManifest(root)).projectName, 'Demo');
 });
 
 test('the contract exposes every module and option', () => {
