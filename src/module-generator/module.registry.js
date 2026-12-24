@@ -109,8 +109,8 @@ export const MODULES = {
     includes: [
       'Notification entity, repository, and persistence models',
       'In-app notification dispatch service (INotificationService)',
-      'User notification query, mark-read, and dismiss endpoints',
-      'Optional SignalR real-time notification push (when realtime is enabled)',
+      'User notification query, unread count, and mark-read endpoints',
+      'Authenticated SignalR push to the recipient (when the project uses SignalR)',
       'Frontend notification bell, unread badge, and notification center list',
     ],
     requires: ['auth'],

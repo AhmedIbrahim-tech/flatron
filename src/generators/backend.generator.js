@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runCommand } from '../utils/command.js';
@@ -189,10 +190,15 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
   addPackages(cwd, path.join('Application', 'Application.csproj'), applicationPackages, targetFramework);
 
   // 2. Infrastructure Layer Packages
-  const infrastructurePackages = [
-    'Microsoft.Extensions.Configuration.Abstractions',
-    'Microsoft.Extensions.DependencyInjection.Abstractions',
-  ];
+  // Identity projects reference the ASP.NET Core shared framework, which already has these.
+  const usesSharedFramework =
+    shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper';
+  const infrastructurePackages = usesSharedFramework
+    ? []
+    : [
+        'Microsoft.Extensions.Configuration.Abstractions',
+        'Microsoft.Extensions.DependencyInjection.Abstractions',
+      ];
 
   if (config.orm === 'efcore' || config.orm === 'efcore-dapper') {
     infrastructurePackages.push(
@@ -230,7 +236,7 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
   }
 
   if (config.backgroundJobs === 'hangfire') {
-    infrastructurePackages.push('Hangfire.Core', 'Hangfire.AspNetCore');
+    infrastructurePackages.push('Hangfire.Core', 'Hangfire.AspNetCore', 'Newtonsoft.Json');
     if (config.database === 'sqlserver') {
       infrastructurePackages.push('Hangfire.SqlServer');
     } else if (config.database === 'postgresql') {
@@ -262,6 +268,30 @@ function addBackendPackages(cwd, config, presentationFolder = 'API', targetFrame
 
   if (presentationPackages.length > 0) {
     addPackages(cwd, path.join(presentationFolder, `${presentationFolder}.csproj`), presentationPackages, targetFramework);
+  }
+}
+
+/**
+ * Local credentials belong in user secrets, which ASP.NET Core only reads in Development.
+ *
+ * @param {string} backendDir
+ * @param {string} pascalName
+ * @param {string} presentationFolder
+ */
+async function enableUserSecrets(backendDir, pascalName, presentationFolder) {
+  const csprojPath = path.join(backendDir, presentationFolder, `${presentationFolder}.csproj`);
+  if (!(await pathExists(csprojPath))) {
+    return;
+  }
+  const xml = await fs.readFile(csprojPath, 'utf8');
+  if (!xml.includes('<UserSecretsId>')) {
+    await writeFile(
+      csprojPath,
+      xml.replace(
+        '</PropertyGroup>',
+        `  <UserSecretsId>${pascalName}-${randomUUID()}</UserSecretsId>\n  </PropertyGroup>`,
+      ),
+    );
   }
 }
 
@@ -375,7 +405,8 @@ async function overlayBackendTemplates(options, config, backendDir) {
   if (config.database === 'sqlserver') {
     connectionString = `Server=(localdb)\\\\mssqllocaldb;Database=${pascalName}Db;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True`;
   } else if (config.database === 'postgresql') {
-    connectionString = `Host=localhost;Port=5432;Database=${pascalName}Db;Username=postgres;Password=postgres`;
+    // No password here: appsettings.json is committed. The README explains user secrets.
+    connectionString = `Host=localhost;Port=5432;Database=${pascalName}Db;Username=postgres`;
   } else if (config.database === 'sqlite') {
     connectionString = `Data Source=${pascalName}.db`;
   }
@@ -451,6 +482,8 @@ async function overlayBackendTemplates(options, config, backendDir) {
       }
     }
   }
+
+  await enableUserSecrets(backendDir, pascalName, presentationFolder);
 
   // Write tailored appsettings.json
   await writeAppSettings(backendDir, pascalName, connectionString, config, presentationFolder);
@@ -612,7 +645,7 @@ export function renderInfrastructureDi(pascalName, config) {
     let storageMethod = 'UseSqlServerStorage(connectionString)';
     if (config.database === 'postgresql') {
       usings.push('using Hangfire.PostgreSql;');
-      storageMethod = 'UsePostgreSqlStorage(connectionString)';
+      storageMethod = 'UsePostgreSqlStorage(storage => storage.UseNpgsqlConnection(connectionString))';
     }
     if (config.database === 'sqlite') {
       usings.push('using Hangfire.MemoryStorage;');

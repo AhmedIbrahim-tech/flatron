@@ -20,7 +20,7 @@ import {
 } from '../feature-generator/utils/manifest.js';
 import { pathExists, writeFile, ensureDir } from '../utils/filesystem.js';
 import { runCommand } from '../utils/command.js';
-import { createEfMigration, describeMigrationCommand } from '../utils/ef-migrations.js';
+import { createEfMigration, describeMigrationCommand, presentationProject } from '../utils/ef-migrations.js';
 import { detectTargetFramework } from '../utils/dotnet.js';
 import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { add as installNpmPackages } from '../utils/package-manager.js';
@@ -403,9 +403,33 @@ async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy
   await patchIdentityDbContext(projectRoot, projectName, manifest);
   await patchPresentationAuthDi(projectRoot, projectName, manifest);
   await patchProgramCs(projectRoot, projectName, manifest);
+  await protectAppHub(projectRoot, manifest);
   await mergeAuthAppsettings(projectRoot, frontendStrategy, manifest);
   await ensureAuthPackages(projectRoot, manifest);
   await ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest);
+}
+
+/**
+ * The starter hub lets a caller broadcast to every connection, so it must not stay
+ * anonymous once the project has authentication.
+ *
+ * @param {string} projectRoot
+ * @param {object} [manifest]
+ */
+async function protectAppHub(projectRoot, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const hubPath = path.join(backendDir, presentationProject(manifest), 'Hubs', 'AppHub.cs');
+  if (!(await pathExists(hubPath))) {
+    return;
+  }
+  const contents = await fs.readFile(hubPath, 'utf8');
+  if (/\[(Authorize|AllowAnonymous)/.test(contents)) {
+    return;
+  }
+  const updated = contents.replace(/^public (?:sealed )?class AppHub\b/m, '[Authorize]\n$&');
+  if (updated !== contents) {
+    await writeFile(hubPath, upsertUsing(updated, 'using Microsoft.AspNetCore.Authorization;'));
+  }
 }
 
 /**

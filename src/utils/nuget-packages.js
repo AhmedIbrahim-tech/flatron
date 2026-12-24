@@ -30,7 +30,8 @@ export const NET10_NUGET_PACKAGE_VERSIONS = Object.freeze({
 
   // Data providers & Dapper
   'Dapper': '2.1.100',
-  'Microsoft.Data.SqlClient': '6.1.7',
+  // Must not be lower than the version EF Core SqlServer depends on (NU1605).
+  'Microsoft.Data.SqlClient': '6.1.8',
   'Microsoft.Data.Sqlite': '10.0.16',
   'Npgsql': '10.0.4',
 
@@ -50,6 +51,8 @@ export const NET10_NUGET_PACKAGE_VERSIONS = Object.freeze({
   'Hangfire.SqlServer': '1.8.25',
   'Hangfire.PostgreSql': '1.21.1',
   'Hangfire.MemoryStorage': '1.8.1.2',
+  // Hangfire.Core depends on 11.0.1, which has a known vulnerability (GHSA-5crp-9r3c-p9vr).
+  'Newtonsoft.Json': '13.0.4',
 });
 
 /**

@@ -82,7 +82,11 @@ export function planNotificationsModule(config) {
   }
 
   // Backend ---------------------------------------------------------
-  files.push(...planNotificationsBackend(ns, { servicesArch, minimalApi }));
+  const realtime = isRealtime(config);
+  files.push(...planNotificationsBackend(ns, { servicesArch, minimalApi, realtime }));
+  if (realtime) {
+    registryUpdates.push(realtimeProgramUpdate(ns));
+  }
   const { file: registrationFile, registration } = moduleRegistrationFile({
     projectName: ns,
     moduleName: 'Notifications',
@@ -150,6 +154,9 @@ export function planNotificationsModule(config) {
     notes: [
       'My-notification queries/commands always use ICurrentUser.UserId; client-provided user ids are ignored.',
       'Only SendNotificationToUser targets another user, and it requires the Notifications.Send permission.',
+      ...(isRealtime(config)
+        ? ['New notifications are pushed to the recipient over the authenticated hub at /hubs/notifications.']
+        : []),
     ],
   });
 }
@@ -160,10 +167,13 @@ export function planNotificationsModule(config) {
 
 /**
  * @param {string} ns
- * @param {{ servicesArch?: boolean, minimalApi?: boolean }} [opts]
+ * @param {{ servicesArch?: boolean, minimalApi?: boolean, realtime?: boolean }} [opts]
  * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
  */
-function planNotificationsBackend(ns, { servicesArch = false, minimalApi = false } = {}) {
+function planNotificationsBackend(
+  ns,
+  { servicesArch = false, minimalApi = false, realtime = false } = {},
+) {
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
 
@@ -194,9 +204,13 @@ function planNotificationsBackend(ns, { servicesArch = false, minimalApi = false
     },
     {
       relativePath: paths.infrastructure('Notifications', 'Services', 'NotificationService.cs'),
-      contents: renderNotificationServiceImplementation(ns),
+      contents: renderNotificationServiceImplementation(ns, realtime),
     },
   );
+
+  if (realtime) {
+    files.push(...planRealtimeBackend(ns));
+  }
 
   if (servicesArch) {
     const mod = (...segments) => paths.application('Modules', 'Notifications', ...segments);
@@ -396,8 +410,38 @@ public interface INotificationService
 
 /**
  * @param {string} ns
+ * @param {boolean} realtime
  */
-function renderNotificationServiceImplementation(ns) {
+function renderNotificationServiceImplementation(ns, realtime) {
+  const field = realtime ? '\n    private readonly INotificationPushService _pushService;' : '';
+  const constructor = realtime
+    ? `    public NotificationService(
+        IApplicationDbContext dbContext,
+        INotificationPushService pushService)
+    {
+        _dbContext = dbContext;
+        _pushService = pushService;
+    }`
+    : `    public NotificationService(IApplicationDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }`;
+  const publish = realtime
+    ? `
+
+        // The notification is already stored, so the push never throws on delivery problems.
+        await _pushService.PushAsync(
+            notification.UserId,
+            new NotificationMessage(
+                notification.Id,
+                notification.Type,
+                notification.Title,
+                notification.Message,
+                notification.TargetUrl,
+                notification.CreatedAtUtc),
+            cancellationToken);`
+    : '';
+
   return `using ${ns}.Application.Abstractions.Notifications;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Domain.Entities;
@@ -406,12 +450,9 @@ namespace ${ns}.Infrastructure.Notifications.Services;
 
 public sealed class NotificationService : INotificationService
 {
-    private readonly IApplicationDbContext _dbContext;
+    private readonly IApplicationDbContext _dbContext;${field}
 
-    public NotificationService(IApplicationDbContext dbContext)
-    {
-        _dbContext = dbContext;
-    }
+${constructor}
 
     public async Task SendAsync(
         NotificationRequest request,
@@ -429,10 +470,184 @@ public sealed class NotificationService : INotificationService
         };
 
         _dbContext.Notifications.Add(notification);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await _dbContext.SaveChangesAsync(cancellationToken);${publish}
     }
 }
 `;
+}
+
+/**
+ * @param {string} ns
+ */
+function planRealtimeBackend(ns) {
+  return [
+    {
+      relativePath: paths.application('Abstractions', 'Notifications', 'INotificationPushService.cs'),
+      contents: `namespace ${ns}.Application.Abstractions.Notifications;
+
+public sealed record NotificationMessage(
+    Guid Id,
+    string Type,
+    string Title,
+    string Message,
+    string? TargetUrl,
+    DateTime CreatedAtUtc);
+
+/// <summary>
+/// Delivers a stored notification to the recipient's open sessions.
+/// </summary>
+public interface INotificationPushService
+{
+    Task PushAsync(
+        Guid userId,
+        NotificationMessage message,
+        CancellationToken cancellationToken = default);
+}
+`,
+    },
+    {
+      relativePath: paths.api('Hubs', 'NotificationHub.cs'),
+      contents: `using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
+
+namespace ${ns}.API.Hubs;
+
+/// <summary>
+/// Server-to-client only. Clients cannot invoke anything here, so one user can never
+/// push a notification to another through the hub.
+/// </summary>
+[Authorize]
+public sealed class NotificationHub : Hub
+{
+    public const string Route = "/hubs/notifications";
+    public const string NotificationReceived = "notificationReceived";
+}
+`,
+    },
+    {
+      relativePath: paths.api('Realtime', 'SignalRNotificationPushService.cs'),
+      contents: `using Microsoft.AspNetCore.SignalR;
+using ${ns}.API.Hubs;
+using ${ns}.Application.Abstractions.Notifications;
+
+namespace ${ns}.API.Realtime;
+
+public sealed class SignalRNotificationPushService : INotificationPushService
+{
+    private readonly IHubContext<NotificationHub> _hub;
+    private readonly ILogger<SignalRNotificationPushService> _logger;
+
+    public SignalRNotificationPushService(
+        IHubContext<NotificationHub> hub,
+        ILogger<SignalRNotificationPushService> logger)
+    {
+        _hub = hub;
+        _logger = logger;
+    }
+
+    public async Task PushAsync(
+        Guid userId,
+        NotificationMessage message,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await _hub.Clients
+                .User(userId.ToString())
+                .SendAsync(NotificationHub.NotificationReceived, message, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                exception,
+                "Notification {NotificationId} was stored but could not be pushed",
+                message.Id);
+        }
+    }
+}
+`,
+    },
+    {
+      relativePath: paths.api('Realtime', 'SubjectUserIdProvider.cs'),
+      contents: `using System.Security.Claims;
+using Microsoft.AspNetCore.SignalR;
+
+namespace ${ns}.API.Realtime;
+
+/// <summary>
+/// Access tokens carry the user id in "sub"; cookies carry it in NameIdentifier.
+/// </summary>
+public sealed class SubjectUserIdProvider : IUserIdProvider
+{
+    public string? GetUserId(HubConnectionContext connection) =>
+        connection.User?.FindFirstValue("sub")
+        ?? connection.User?.FindFirstValue(ClaimTypes.NameIdentifier);
+}
+`,
+    },
+    {
+      relativePath: paths.api('DependencyInjection', 'NotificationsRealtimeExtensions.cs'),
+      contents: `using Microsoft.AspNetCore.SignalR;
+using ${ns}.API.Hubs;
+using ${ns}.API.Realtime;
+using ${ns}.Application.Abstractions.Notifications;
+
+namespace ${ns}.API.DependencyInjection;
+
+public static class NotificationsRealtimeExtensions
+{
+    public static IServiceCollection AddNotificationsRealtime(this IServiceCollection services)
+    {
+        services.AddSignalR();
+        services.AddSingleton<IUserIdProvider, SubjectUserIdProvider>();
+        services.AddSingleton<INotificationPushService, SignalRNotificationPushService>();
+
+        return services;
+    }
+
+    public static WebApplication MapNotificationsRealtime(this WebApplication app)
+    {
+        app.MapHub<NotificationHub>(NotificationHub.Route);
+
+        return app;
+    }
+}
+`,
+    },
+  ];
+}
+
+/**
+ * @param {string} ns
+ */
+function realtimeProgramUpdate(ns) {
+  return {
+    relativePath: paths.api('Program.cs'),
+    update: (/** @type {string} */ existing) => {
+      let content = existing ?? '';
+      const usingLine = `using ${ns}.API.DependencyInjection;`;
+      if (!content.includes(usingLine)) {
+        content = `${usingLine}\n${content}`;
+      }
+      if (!content.includes('AddNotificationsRealtime')) {
+        content = content.replace(
+          /^([ \t]*)var\s+app\s*=\s*builder\.Build\(\);/m,
+          '$1builder.Services.AddNotificationsRealtime();\n\n$&',
+        );
+      }
+      if (!content.includes('MapNotificationsRealtime')) {
+        content = content.replace(/^([ \t]*)app\.Run\(\);/m, '$1app.MapNotificationsRealtime();\n$&');
+      }
+      return content;
+    },
+  };
+}
+
+/**
+ * @param {object} config
+ */
+function isRealtime(config) {
+  return config.manifest?.backend?.realtime === 'signalr';
 }
 
 /**

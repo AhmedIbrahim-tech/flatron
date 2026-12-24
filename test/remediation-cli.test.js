@@ -23,6 +23,9 @@ import {
   withProjectRollback,
 } from '../src/utils/project-transaction.js';
 import { describeMigrationCommand, presentationProject } from '../src/utils/ef-migrations.js';
+import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
+import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
+import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'flatron.js');
@@ -243,6 +246,37 @@ test('the auth module has no built-in signing key', () => {
   assert.match(text, /RandomNumberGenerator/);
   assert.match(text, /IsDevelopment\(\)/);
   assert.match(text, /PermissionConstants\.All/, 'feature permissions are granted to Admin');
+});
+
+test('notifications are pushed only when the project uses SignalR', () => {
+  const plan = (realtime) => {
+    const manifest = {
+      mode: 'backend-only',
+      backend: { enabled: true, presentation: 'controllers', architecture: 'cqrs-mediatr', realtime },
+      frontend: { enabled: false },
+    };
+    setModuleManifestContext(manifest);
+    return planNotificationsModule({ projectName: 'Demo', manifest });
+  };
+
+  const push = plan('signalr');
+  const hub = push.files.find((file) => file.relativePath.endsWith('NotificationHub.cs'));
+  assert.match(hub.contents, /\[Authorize\]/);
+  assert.doesNotMatch(hub.contents, /public .*Task/, 'clients cannot push to other users');
+
+  const program = push.registryUpdates.find((update) => update.relativePath.endsWith('Program.cs'));
+  const once = program.update('var app = builder.Build();\napp.Run();\n');
+  assert.match(once, /AddNotificationsRealtime\(\);\s+var app/);
+  assert.match(once, /MapNotificationsRealtime\(\);\s+app\.Run/);
+  assert.equal(program.update(once), once, 'patching twice changes nothing');
+
+  const stored = plan('none').files.map((file) => file.contents).join('\n');
+  assert.doesNotMatch(stored, /SignalR|INotificationPushService/);
+});
+
+test('package pins satisfy each other', () => {
+  assert.equal(getNuGetPackageVersion('Microsoft.Data.SqlClient'), '6.1.8');
+  assert.equal(getNuGetPackageVersion('Newtonsoft.Json'), '13.0.4');
 });
 
 test('the contract exposes every module and option', () => {
