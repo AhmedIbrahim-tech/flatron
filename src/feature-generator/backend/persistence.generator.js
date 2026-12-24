@@ -205,10 +205,14 @@ function toManyConfig(singularName, field) {
  * @param {object} field
  */
 function mediaSingleConfig(field) {
-  return `        builder.HasOne<StoredFile>()
+  const isRequired = field.required && !field.nullable;
+  const deleteBehavior = isRequired ? 'DeleteBehavior.Restrict' : 'DeleteBehavior.SetNull';
+  const requiredCall = isRequired ? '\n            .IsRequired()' : '';
+
+  return `        builder.HasOne(entity => entity.${field.name})
             .WithMany()
             .HasForeignKey(entity => entity.${field.foreignKeyName})
-            .OnDelete(DeleteBehavior.SetNull);
+            .OnDelete(${deleteBehavior})${requiredCall};
 
         builder.HasIndex(entity => entity.${field.foreignKeyName});`;
 }

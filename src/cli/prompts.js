@@ -15,20 +15,43 @@ import { normalizeBackendOptions, normalizeFrontendOptions } from './normalize-o
  */
 function hasExplicitConfig(parsed) {
   const flags = parsed._explicitFlags;
-  if (!flags || !(flags instanceof Set)) return false;
-  for (const flag of flags) {
-    if (
-      flag !== '--output' &&
-      flag !== '--save-defaults' &&
-      flag !== '--package-manager' &&
-      flag !== '-p' &&
-      flag !== '-o' &&
-      flag !== '--verbose'
-    ) {
-      return true;
+  if (flags && flags instanceof Set) {
+    for (const flag of flags) {
+      if (
+        flag !== '--output' &&
+        flag !== '--save-defaults' &&
+        flag !== '--package-manager' &&
+        flag !== '-p' &&
+        flag !== '-o' &&
+        flag !== '--verbose'
+      ) {
+        return true;
+      }
     }
+    return false;
   }
-  return false;
+
+  return Boolean(
+    parsed.mode !== undefined ||
+    parsed.backendType !== undefined ||
+    parsed.presentation !== undefined ||
+    parsed.architecture !== undefined ||
+    parsed.mapping !== undefined ||
+    parsed.orm !== undefined ||
+    parsed.database !== undefined ||
+    parsed.db !== undefined ||
+    parsed.auth !== undefined ||
+    parsed.authMode !== undefined ||
+    parsed.logging !== undefined ||
+    parsed.backgroundJobs !== undefined ||
+    parsed.realtime !== undefined ||
+    parsed.frontend !== undefined ||
+    parsed.frontendLibrary !== undefined ||
+    parsed.frontendTooling !== undefined ||
+    parsed.reactFramework !== undefined ||
+    parsed.backend !== undefined ||
+    parsed.frontendEnabled !== undefined
+  );
 }
 
 
@@ -40,10 +63,11 @@ export async function resolveOptions(parsed) {
   const names = projectNameResult.names;
 
   // Pre-validate any explicitly supplied CLI flag combinations
-  const preCheckBackend = normalizeBackendOptions(parsed, parsed.mode ?? 'fullstack');
+  const preCheckMode = parsed.mode ?? (parsed.backend === false ? 'frontend-only' : parsed.frontendEnabled === false ? 'backend-only' : 'fullstack');
+  const preCheckBackend = normalizeBackendOptions(parsed, preCheckMode);
   const preCheckFrontend = normalizeFrontendOptions(parsed);
   validateCompatibility({
-    mode: parsed.mode ?? (parsed.backend === false ? 'frontend-only' : parsed.frontendEnabled === false ? 'backend-only' : 'fullstack'),
+    mode: preCheckMode,
     backend: { ...preCheckBackend, enabled: parsed.backend !== false },
     frontend: { ...preCheckFrontend, enabled: parsed.frontendEnabled !== false },
   });
@@ -310,9 +334,7 @@ async function resolveCustomBackend(parsed, mode = 'backend-only', savedPreferen
   const norm = normalizeBackendOptions(parsed, mode);
 
   if (parsed.yes) {
-    const presentation = mode === 'fullstack'
-      ? 'controllers'
-      : (norm.presentation ?? DEFAULT_OPTIONS.presentation);
+    const presentation = norm.presentation ?? DEFAULT_OPTIONS.presentation;
 
     const defaultAuth = (presentation === 'mvc' || presentation === 'razor-pages')
       ? 'identity'

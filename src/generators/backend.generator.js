@@ -2,9 +2,15 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runCommand } from '../utils/command.js';
 import { copyTemplate, ensureDir, pathExists, removeFilesMatching, templatesRoot, upsertCsprojProperties, writeFile } from '../utils/filesystem.js';
-import { assertDotnetAvailable, detectTargetFramework } from '../utils/dotnet.js';
+import { assertDotnetAvailable, CURRENT_TARGET_FRAMEWORK, detectTargetFramework } from '../utils/dotnet.js';
+import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { logger } from '../utils/logger.js';
-import { assertBackendCompatibility, shouldGenerateIdentityArtifacts } from '../models/backend.js';
+import {
+  assertBackendCompatibility,
+  isJwtAuthMode,
+  normalizeAuthenticationMode,
+  shouldGenerateIdentityArtifacts,
+} from '../models/backend.js';
 import {
   renderApplicationServiceExtensions,
   renderApiServiceExtensions,
@@ -32,7 +38,10 @@ export async function generateBackend(options) {
   const logging = backend.logging ?? options.logging ?? 'serilog';
   const backgroundJobs = backend.backgroundJobs ?? options.backgroundJobs ?? 'none';
   const realtime = backend.realtime ?? options.realtime ?? 'none';
-  const authMode = backend.authentication ?? options.authMode ?? (options.auth ? 'identity-jwt' : 'none');
+  const authMode = normalizeAuthenticationMode(
+    backend.authentication ?? options.authMode ?? (options.auth ? 'identity-jwt' : 'none'),
+    'none',
+  );
 
   const isWebProject = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationFolder = isWebProject ? 'Web' : 'API';
@@ -106,7 +115,7 @@ export async function generateBackend(options) {
   addProjectReferences(backendDir, presentationFolder);
   logger.success('Project references configured');
 
-  addBackendPackages(backendDir, backendConfig, presentationFolder);
+  addBackendPackages(backendDir, backendConfig, presentationFolder, targetFramework);
   await configureToolingPrivateAssets(backendDir);
   logger.success('Backend packages installed');
 
@@ -153,8 +162,10 @@ function addProjectReferences(cwd, presentationFolder) {
 /**
  * @param {string} cwd
  * @param {object} config
+ * @param {string} [presentationFolder]
+ * @param {string} [targetFramework]
  */
-function addBackendPackages(cwd, config, presentationFolder = 'API') {
+function addBackendPackages(cwd, config, presentationFolder = 'API', targetFramework = CURRENT_TARGET_FRAMEWORK) {
   // 1. Application Layer Packages
   const applicationPackages = [
     'FluentValidation',
@@ -175,7 +186,7 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
     applicationPackages.push('Microsoft.EntityFrameworkCore');
   }
 
-  addPackages(cwd, path.join('Application', 'Application.csproj'), applicationPackages);
+  addPackages(cwd, path.join('Application', 'Application.csproj'), applicationPackages, targetFramework);
 
   // 2. Infrastructure Layer Packages
   const infrastructurePackages = [
@@ -213,7 +224,7 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
 
   if (shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper') {
     infrastructurePackages.push('Microsoft.AspNetCore.Identity.EntityFrameworkCore');
-    if (config.authMode === 'identity-jwt') {
+    if (isJwtAuthMode(config.authMode)) {
       infrastructurePackages.push('Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt');
     }
   }
@@ -229,14 +240,14 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
     }
   }
 
-  addPackages(cwd, path.join('Infrastructure', 'Infrastructure.csproj'), infrastructurePackages);
+  addPackages(cwd, path.join('Infrastructure', 'Infrastructure.csproj'), infrastructurePackages, targetFramework);
 
   // 3. Presentation Layer Packages
   const presentationPackages = [];
 
   if (presentationFolder === 'API') {
     presentationPackages.push('Swashbuckle.AspNetCore');
-    if (config.authMode === 'identity-jwt') {
+    if (isJwtAuthMode(config.authMode)) {
       presentationPackages.push('Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt');
     }
   }
@@ -250,7 +261,7 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
   }
 
   if (presentationPackages.length > 0) {
-    addPackages(cwd, path.join(presentationFolder, `${presentationFolder}.csproj`), presentationPackages);
+    addPackages(cwd, path.join(presentationFolder, `${presentationFolder}.csproj`), presentationPackages, targetFramework);
   }
 }
 
@@ -286,13 +297,21 @@ async function configureToolingPrivateAssets(backendDir) {
  * @param {string} cwd
  * @param {string} csproj
  * @param {string[]} packages
+ * @param {string} [targetFramework]
  */
-function addPackages(cwd, csproj, packages) {
+function addPackages(cwd, csproj, packages, targetFramework = CURRENT_TARGET_FRAMEWORK) {
   for (const packageName of packages) {
-    runCommand('dotnet', ['add', csproj, 'package', packageName, '--no-restore'], {
-      cwd,
-      step: `Add package ${packageName}`,
-    });
+    runCommand(
+      'dotnet',
+      buildDotnetAddPackageArgs(csproj, packageName, {
+        targetFramework,
+        noRestore: true,
+      }),
+      {
+        cwd,
+        step: `Add package ${packageName}`,
+      },
+    );
   }
 }
 
@@ -678,8 +697,9 @@ async function writeApplicationDi(targetDir, pascalName, config) {
  * @param {string} presentationFolder
  */
 async function writePresentationDi(targetDir, pascalName, config, presentationFolder) {
-  const hasAuth = shouldGenerateIdentityArtifacts(config.authMode);
-  const isJwt = hasAuth && (config.authMode === 'jwt' || config.authentication === 'identity-jwt' || (!config.authMode && !config.authentication));
+  const authMode = normalizeAuthenticationMode(config.authMode ?? config.authentication, 'none');
+  const hasAuth = shouldGenerateIdentityArtifacts(authMode);
+  const isJwt = isJwtAuthMode(authMode);
   if (presentationFolder === 'Web') {
     await writeFile(
       path.join(targetDir, 'Web', 'DependencyInjection', 'WebServiceExtensions.cs'),
@@ -813,8 +833,9 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     presentationUsings.push('global using Serilog;');
   }
 
-  if (shouldGenerateIdentityArtifacts(config.authMode)) {
-    const isJwt = config.authMode === 'jwt' || config.authentication === 'identity-jwt' || (!config.authMode && !config.authentication);
+  const authMode = normalizeAuthenticationMode(config.authMode ?? config.authentication, 'none');
+  if (shouldGenerateIdentityArtifacts(authMode)) {
+    const isJwt = isJwtAuthMode(authMode);
     presentationUsings.push(
       'global using Microsoft.AspNetCore.Authorization;',
       `global using ${pascalName}.${presentationFolder}.Attributes;`,

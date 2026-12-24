@@ -1,3 +1,5 @@
+import { normalizeAuthenticationMode } from '../models/backend.js';
+
 /**
  * Resolves backend and frontend profile values from `.fullstack-app.json`.
  * Planners must read these fields instead of inventing stack defaults.
@@ -24,10 +26,7 @@ export function resolveBackendAuthentication(input = {}) {
     input.authentication
     ?? input.manifest?.backend?.authentication
     ?? 'none';
-  if (value === 'identity' || value === 'identity-jwt') {
-    return value;
-  }
-  return 'none';
+  return normalizeAuthenticationMode(value, 'none');
 }
 
 /**
@@ -163,7 +162,7 @@ export function usesFetchClient(config) {
  */
 export function usesIdentityAuth(config) {
   const value = config.authentication ?? config.backend?.authentication ?? 'none';
-  return value === 'identity' || value === 'identity-jwt';
+  return normalizeAuthenticationMode(value, 'none') !== 'none';
 }
 
 /**

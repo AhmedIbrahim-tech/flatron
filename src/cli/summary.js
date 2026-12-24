@@ -2,6 +2,7 @@ import { describeFrontend } from '../models/frontend.js';
 import { describeBackend } from '../models/backend.js';
 import { logger } from '../utils/logger.js';
 import { CURRENT_DOTNET_VERSION } from '../utils/dotnet.js';
+import { isCookieAuthMode, shouldGenerateIdentityArtifacts } from '../models/backend.js';
 
 /**
  * @param {object} options
@@ -31,7 +32,7 @@ export function printGenerationSummary(options) {
       `  • Data Access:      ${backend.orm === 'dapper' ? 'Dapper' : backend.orm === 'efcore-dapper' ? 'EF Core + Dapper' : 'Entity Framework Core'}`,
       `  • Database:         ${backend.database === 'postgresql' ? 'PostgreSQL' : backend.database === 'sqlite' ? 'SQLite' : 'SQL Server'}`,
       `  • Mapping:          ${backend.mapping === 'automapper' ? 'AutoMapper' : 'Manual Mapping'}`,
-      `  • Authentication:   ${backend.authentication === 'none' ? 'None' : backend.authentication === 'identity' || backend.authentication === 'identity-cookie' ? 'Identity + Cookies' : 'Identity + JWT'}`,
+      `  • Authentication:   ${!shouldGenerateIdentityArtifacts(backend.authentication) ? 'None' : isCookieAuthMode(backend.authentication) ? 'Identity + Cookies' : 'Identity + JWT'}`,
       `  • Logging:          ${backend.logging === 'ilogger' ? 'Built-in ILogger' : 'Serilog'}`,
       `  • Background Jobs:  ${backend.backgroundJobs === 'hangfire' ? 'Hangfire' : 'None'}`,
       `  • Real Time:        ${backend.realtime === 'signalr' ? 'SignalR Hubs' : 'None'}`,

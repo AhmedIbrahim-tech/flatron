@@ -19,6 +19,7 @@ import {
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
 import { setModuleManifestContext } from '../module-generator/modules-orchestrator-helpers.js';
 import { isDapperOnly } from './backend/architecture.js';
+import { usesPermissionAttributes } from './backend/authorization.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -133,7 +134,7 @@ export async function generateFeature(resolvedOptions) {
  * @param {object} config
  */
 async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
-  if (!config.permissions) {
+  if (!usesPermissionAttributes(config)) {
     return;
   }
 

@@ -18,6 +18,11 @@ import {
   isReact,
   isAngular,
   isNext,
+  isServicesArchitecture,
+  isMinimalApi,
+  getReactStateMode,
+  minimalApiProgramUpdate,
+  applicationServiceRegistrationUpdate,
   dbSetUpdates,
   currentUserAbstraction,
   moduleRegistrationFile,
@@ -37,6 +42,9 @@ import { registerFeaturePermissions } from '../permissions/permissions.generator
  */
 export function planNotificationsModule(config) {
   const ns = config.projectName;
+  const servicesArch = isServicesArchitecture(config);
+  const minimalApi = isMinimalApi(config);
+  const reactState = getReactStateMode(config);
 
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
@@ -56,14 +64,31 @@ export function planNotificationsModule(config) {
     ]),
   );
 
+  if (servicesArch) {
+    registryUpdates.push(
+      applicationServiceRegistrationUpdate(
+        ns,
+        'Notifications',
+        'Notifications',
+        config.manifest?.backend?.mapping ?? 'manual',
+      ),
+    );
+  }
+
+  if (minimalApi) {
+    registryUpdates.push(
+      minimalApiProgramUpdate(ns, 'Notifications', 'app.MapNotificationEndpoints();'),
+    );
+  }
+
   // Backend ---------------------------------------------------------
-  files.push(...planNotificationsBackend(ns));
+  files.push(...planNotificationsBackend(ns, { servicesArch, minimalApi }));
   const { file: registrationFile, registration } = moduleRegistrationFile({
     projectName: ns,
     moduleName: 'Notifications',
     usings: [
       `using ${ns}.Application.Abstractions.Notifications;`,
-      `using ${ns}.Infrastructure.Notifications;`,
+      `using ${ns}.Infrastructure.Notifications.Services;`,
     ],
     body: ['        services.AddScoped<INotificationService, NotificationService>();'],
   });
@@ -71,15 +96,17 @@ export function planNotificationsModule(config) {
 
   // Frontend --------------------------------------------------------
   if (isReact(config)) {
-    files.push(...planNotificationsReact(config));
-    registryUpdates.push({
-      relativePath: paths.client('store', 'generated-reducers.ts'),
-      update: reactReducerUpdate({
-        reducerKey: 'notifications',
-        importName: 'notificationsReducer',
-        importPath: '@/modules/notifications/slices/notifications.slice',
-      }),
-    });
+    files.push(...planNotificationsReact(config, reactState));
+    if (reactState === 'redux') {
+      registryUpdates.push({
+        relativePath: paths.client('store', 'generated-reducers.ts'),
+        update: reactReducerUpdate({
+          reducerKey: 'notifications',
+          importName: 'notificationsReducer',
+          importPath: '@/modules/notifications/slices/notifications.slice',
+        }),
+      });
+    }
     registryUpdates.push({
       relativePath: paths.client('navigation', 'generated-dashboard-nav.ts'),
       update: reactDashboardNavUpdate({
@@ -133,12 +160,10 @@ export function planNotificationsModule(config) {
 
 /**
  * @param {string} ns
+ * @param {{ servicesArch?: boolean, minimalApi?: boolean }} [opts]
  * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
  */
-function planNotificationsBackend(ns) {
-  const feature = (...segments) =>
-    paths.application('Features', 'Notifications', ...segments);
-
+function planNotificationsBackend(ns, { servicesArch = false, minimalApi = false } = {}) {
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
 
@@ -173,61 +198,105 @@ function planNotificationsBackend(ns) {
     },
   );
 
-  files.push(
-    { relativePath: feature('DTOs', 'NotificationDto.cs'), contents: renderNotificationDto(ns) },
-    {
-      relativePath: feature('Mapping', 'NotificationMappings.cs'),
-      contents: renderNotificationMappings(ns),
-    },
-    {
-      relativePath: feature('Queries', 'GetMy', 'GetMyNotificationsQuery.cs'),
-      contents: renderGetMyQuery(ns),
-    },
-    {
-      relativePath: feature('Queries', 'GetMy', 'GetMyNotificationsQueryHandler.cs'),
-      contents: renderGetMyHandler(ns),
-    },
-    {
-      relativePath: feature('Queries', 'GetUnreadCount', 'GetUnreadCountQuery.cs'),
-      contents: renderUnreadCountQuery(ns),
-    },
-    {
-      relativePath: feature('Queries', 'GetUnreadCount', 'GetUnreadCountQueryHandler.cs'),
-      contents: renderUnreadCountHandler(ns),
-    },
-    {
-      relativePath: feature('Commands', 'MarkAsRead', 'MarkAsReadCommand.cs'),
-      contents: renderMarkAsReadCommand(ns),
-    },
-    {
-      relativePath: feature('Commands', 'MarkAsRead', 'MarkAsReadCommandHandler.cs'),
-      contents: renderMarkAsReadHandler(ns),
-    },
-    {
-      relativePath: feature('Commands', 'MarkAllAsRead', 'MarkAllAsReadCommand.cs'),
-      contents: renderMarkAllAsReadCommand(ns),
-    },
-    {
-      relativePath: feature('Commands', 'MarkAllAsRead', 'MarkAllAsReadCommandHandler.cs'),
-      contents: renderMarkAllAsReadHandler(ns),
-    },
-    {
-      relativePath: feature('Commands', 'Send', 'SendNotificationToUserCommand.cs'),
-      contents: renderSendCommand(ns),
-    },
-    {
-      relativePath: feature('Commands', 'Send', 'SendNotificationToUserCommandHandler.cs'),
-      contents: renderSendHandler(ns),
-    },
-    {
-      relativePath: feature('Commands', 'Send', 'SendNotificationToUserCommandValidator.cs'),
-      contents: renderSendValidator(ns),
-    },
-    {
+  if (servicesArch) {
+    const mod = (...segments) => paths.application('Modules', 'Notifications', ...segments);
+    files.push(
+      {
+        relativePath: mod('DTOs', 'NotificationDto.cs'),
+        contents: renderNotificationDto(ns, `${ns}.Application.Modules.Notifications.DTOs`),
+      },
+      {
+        relativePath: mod('DTOs', 'NotificationRequests.cs'),
+        contents: renderNotificationsServiceRequests(ns),
+      },
+      {
+        relativePath: mod('Mapping', 'NotificationMappings.cs'),
+        contents: renderNotificationMappings(
+          ns,
+          `${ns}.Application.Modules.Notifications.DTOs`,
+          `${ns}.Application.Modules.Notifications.Mapping`,
+        ),
+      },
+      {
+        relativePath: mod('Validators', 'SendNotificationToUserRequestValidator.cs'),
+        contents: renderNotificationsServiceValidator(ns),
+      },
+      {
+        relativePath: mod('Interfaces', 'INotificationsService.cs'),
+        contents: renderNotificationsServiceInterface(ns),
+      },
+      {
+        relativePath: mod('Services', 'NotificationsService.cs'),
+        contents: renderNotificationsServiceImplementation(ns),
+      },
+    );
+  } else {
+    const feature = (...segments) =>
+      paths.application('Features', 'Notifications', ...segments);
+    files.push(
+      { relativePath: feature('DTOs', 'NotificationDto.cs'), contents: renderNotificationDto(ns) },
+      {
+        relativePath: feature('Mapping', 'NotificationMappings.cs'),
+        contents: renderNotificationMappings(ns),
+      },
+      {
+        relativePath: feature('Queries', 'GetMy', 'GetMyNotificationsQuery.cs'),
+        contents: renderGetMyQuery(ns),
+      },
+      {
+        relativePath: feature('Queries', 'GetMy', 'GetMyNotificationsQueryHandler.cs'),
+        contents: renderGetMyHandler(ns),
+      },
+      {
+        relativePath: feature('Queries', 'GetUnreadCount', 'GetUnreadCountQuery.cs'),
+        contents: renderUnreadCountQuery(ns),
+      },
+      {
+        relativePath: feature('Queries', 'GetUnreadCount', 'GetUnreadCountQueryHandler.cs'),
+        contents: renderUnreadCountHandler(ns),
+      },
+      {
+        relativePath: feature('Commands', 'MarkAsRead', 'MarkAsReadCommand.cs'),
+        contents: renderMarkAsReadCommand(ns),
+      },
+      {
+        relativePath: feature('Commands', 'MarkAsRead', 'MarkAsReadCommandHandler.cs'),
+        contents: renderMarkAsReadHandler(ns),
+      },
+      {
+        relativePath: feature('Commands', 'MarkAllAsRead', 'MarkAllAsReadCommand.cs'),
+        contents: renderMarkAllAsReadCommand(ns),
+      },
+      {
+        relativePath: feature('Commands', 'MarkAllAsRead', 'MarkAllAsReadCommandHandler.cs'),
+        contents: renderMarkAllAsReadHandler(ns),
+      },
+      {
+        relativePath: feature('Commands', 'Send', 'SendNotificationToUserCommand.cs'),
+        contents: renderSendCommand(ns),
+      },
+      {
+        relativePath: feature('Commands', 'Send', 'SendNotificationToUserCommandHandler.cs'),
+        contents: renderSendHandler(ns),
+      },
+      {
+        relativePath: feature('Commands', 'Send', 'SendNotificationToUserCommandValidator.cs'),
+        contents: renderSendValidator(ns),
+      },
+    );
+  }
+
+  if (minimalApi) {
+    files.push({
+      relativePath: paths.api('Endpoints', 'Notifications', 'NotificationEndpoints.cs'),
+      contents: renderMinimalApiEndpoints(ns, servicesArch),
+    });
+  } else {
+    files.push({
       relativePath: paths.api('Controllers', 'NotificationsController.cs'),
-      contents: renderController(ns),
-    },
-  );
+      contents: renderController(ns, servicesArch),
+    });
+  }
 
   return files;
 }
@@ -368,9 +437,10 @@ public sealed class NotificationService : INotificationService
 
 /**
  * @param {string} ns
+ * @param {string} [dtoNamespace]
  */
-function renderNotificationDto(ns) {
-  return `namespace ${ns}.Application.Features.Notifications.DTOs;
+function renderNotificationDto(ns, dtoNamespace = `${ns}.Application.Features.Notifications.DTOs`) {
+  return `namespace ${dtoNamespace};
 
 public sealed record NotificationDto
 {
@@ -395,12 +465,18 @@ public sealed record NotificationDto
 
 /**
  * @param {string} ns
+ * @param {string} [dtoNamespace]
+ * @param {string} [mappingNamespace]
  */
-function renderNotificationMappings(ns) {
+function renderNotificationMappings(
+  ns,
+  dtoNamespace = `${ns}.Application.Features.Notifications.DTOs`,
+  mappingNamespace = `${ns}.Application.Features.Notifications.Mapping`,
+) {
   return `using ${ns}.Domain.Entities;
-using ${ns}.Application.Features.Notifications.DTOs;
+using ${dtoNamespace};
 
-namespace ${ns}.Application.Features.Notifications.Mapping;
+namespace ${mappingNamespace};
 
 public static class NotificationMappings
 {
@@ -451,7 +527,7 @@ public sealed class GetMyNotificationsQuery
 function renderGetMyHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
-using ${ns}.Application.Abstractions;
+using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
@@ -538,7 +614,7 @@ public sealed record GetUnreadCountQuery : IRequest<Result<int>>;
 function renderUnreadCountHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
-using ${ns}.Application.Abstractions;
+using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
 
@@ -602,7 +678,7 @@ public sealed record MarkAsReadCommand(Guid Id) : IRequest<Result>;
 function renderMarkAsReadHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
-using ${ns}.Application.Abstractions;
+using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
 
@@ -681,7 +757,7 @@ public sealed record MarkAllAsReadCommand : IRequest<Result<int>>;
 function renderMarkAllAsReadHandler(ns) {
   return `using MediatR;
 using Microsoft.EntityFrameworkCore;
-using ${ns}.Application.Abstractions;
+using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
 
@@ -864,10 +940,335 @@ public static partial class Router
 /**
  * @param {string} ns
  */
-function renderController(ns) {
+function renderNotificationsServiceRequests(ns) {
+  return `using ${ns}.Application.Common.Models;
+
+namespace ${ns}.Application.Modules.Notifications.DTOs;
+
+public sealed class GetMyNotificationsRequest : PaginationRequest
+{
+    public bool UnreadOnly { get; init; }
+}
+
+public sealed record SendNotificationToUserRequest
+{
+    public Guid TargetUserId { get; init; }
+
+    public string Type { get; init; } = "info";
+
+    public string Title { get; init; } = string.Empty;
+
+    public string Message { get; init; } = string.Empty;
+
+    public string? TargetUrl { get; init; }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderNotificationsServiceValidator(ns) {
+  return `using FluentValidation;
+using ${ns}.Application.Modules.Notifications.DTOs;
+
+namespace ${ns}.Application.Modules.Notifications.Validators;
+
+public sealed class SendNotificationToUserRequestValidator
+    : AbstractValidator<SendNotificationToUserRequest>
+{
+    public SendNotificationToUserRequestValidator()
+    {
+        RuleFor(command => command.TargetUserId).NotEmpty();
+        RuleFor(command => command.Type).NotEmpty().MaximumLength(100);
+        RuleFor(command => command.Title).NotEmpty().MaximumLength(200);
+        RuleFor(command => command.Message).NotEmpty().MaximumLength(2000);
+        RuleFor(command => command.TargetUrl)
+            .MaximumLength(2048)
+            .When(command => command.TargetUrl is not null);
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderNotificationsServiceInterface(ns) {
+  return `using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Modules.Notifications.DTOs;
+
+namespace ${ns}.Application.Modules.Notifications.Interfaces;
+
+public interface INotificationsService
+{
+    Task<Result<PaginationResult<NotificationDto>>> GetMineAsync(
+        GetMyNotificationsRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<int>> GetUnreadCountAsync(CancellationToken cancellationToken = default);
+
+    Task<Result> MarkAsReadAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<Result<int>> MarkAllAsReadAsync(CancellationToken cancellationToken = default);
+
+    Task<Result> SendAsync(
+        SendNotificationToUserRequest request,
+        CancellationToken cancellationToken = default);
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderNotificationsServiceImplementation(ns) {
+  return `using Microsoft.EntityFrameworkCore;
+using ${ns}.Application.Abstractions.Identity;
+using ${ns}.Application.Abstractions.Notifications;
+using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Modules.Notifications.DTOs;
+using ${ns}.Application.Modules.Notifications.Interfaces;
+using ${ns}.Application.Modules.Notifications.Mapping;
+using ${ns}.Domain.Entities;
+
+namespace ${ns}.Application.Modules.Notifications.Services;
+
+public sealed class NotificationsService : INotificationsService
+{
+    private readonly IApplicationDbContext _dbContext;
+    private readonly ICurrentUser _currentUser;
+    private readonly INotificationService _notificationService;
+
+    public NotificationsService(
+        IApplicationDbContext dbContext,
+        ICurrentUser currentUser,
+        INotificationService notificationService)
+    {
+        _dbContext = dbContext;
+        _currentUser = currentUser;
+        _notificationService = notificationService;
+    }
+
+    public async Task<Result<PaginationResult<NotificationDto>>> GetMineAsync(
+        GetMyNotificationsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserId;
+        if (userId is null)
+        {
+            return Result.Failure<PaginationResult<NotificationDto>>(
+                Error.Unauthorized(
+                    "Notification.Unauthorized",
+                    "You must be signed in to view notifications."));
+        }
+
+        IQueryable<Notification> query = _dbContext.Notifications
+            .AsNoTracking()
+            .Where(entity => entity.UserId == userId.Value);
+
+        if (request.UnreadOnly)
+        {
+            query = query.Where(entity => !entity.IsRead);
+        }
+
+        query = query.OrderByDescending(entity => entity.CreatedAtUtc);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var page = await query
+            .Skip((request.Page - 1) * request.PageSize)
+            .Take(request.PageSize)
+            .ToListAsync(cancellationToken);
+
+        var data = page.Select(NotificationMappings.ToDto).ToList();
+        return Result.Success(PaginationResult<NotificationDto>.Create(
+            data,
+            totalCount,
+            request.Page,
+            request.PageSize));
+    }
+
+    public async Task<Result<int>> GetUnreadCountAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserId;
+        if (userId is null)
+        {
+            return Result.Failure<int>(
+                Error.Unauthorized(
+                    "Notification.Unauthorized",
+                    "You must be signed in to view notifications."));
+        }
+
+        var count = await _dbContext.Notifications
+            .AsNoTracking()
+            .CountAsync(
+                entity => entity.UserId == userId.Value && !entity.IsRead,
+                cancellationToken);
+
+        return Result.Success(count);
+    }
+
+    public async Task<Result> MarkAsReadAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserId;
+        if (userId is null)
+        {
+            return Result.Failure(
+                Error.Unauthorized(
+                    "Notification.Unauthorized",
+                    "You must be signed in to update notifications."));
+        }
+
+        var notification = await _dbContext.Notifications
+            .FirstOrDefaultAsync(
+                entity => entity.Id == id && entity.UserId == userId.Value,
+                cancellationToken);
+
+        if (notification is null)
+        {
+            return Result.Failure(
+                Error.NotFound(
+                    "Notification.NotFound",
+                    $"Notification '{id}' was not found."));
+        }
+
+        if (!notification.IsRead)
+        {
+            notification.IsRead = true;
+            notification.ReadAtUtc = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+
+        return Result.Success();
+    }
+
+    public async Task<Result<int>> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.UserId;
+        if (userId is null)
+        {
+            return Result.Failure<int>(
+                Error.Unauthorized(
+                    "Notification.Unauthorized",
+                    "You must be signed in to update notifications."));
+        }
+
+        var unread = await _dbContext.Notifications
+            .Where(entity => entity.UserId == userId.Value && !entity.IsRead)
+            .ToListAsync(cancellationToken);
+
+        if (unread.Count == 0)
+        {
+            return Result.Success(0);
+        }
+
+        var now = DateTime.UtcNow;
+        foreach (var notification in unread)
+        {
+            notification.IsRead = true;
+            notification.ReadAtUtc = now;
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return Result.Success(unread.Count);
+    }
+
+    public async Task<Result> SendAsync(
+        SendNotificationToUserRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        await _notificationService.SendAsync(
+            new NotificationRequest(
+                request.TargetUserId,
+                request.Type,
+                request.Title,
+                request.Message,
+                request.TargetUrl),
+            cancellationToken);
+
+        return Result.Success();
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ * @param {boolean} [servicesArch]
+ */
+function renderController(ns, servicesArch = false) {
+  if (servicesArch) {
+    return `using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using ${ns}.API.Attributes;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Common.Authorization;
+using ${ns}.Application.Modules.Notifications.DTOs;
+using ${ns}.Application.Modules.Notifications.Interfaces;
+
+namespace ${ns}.API.Controllers;
+
+[ApiController]
+[Authorize]
+public sealed class NotificationsController : ApiControllerBase
+{
+    private readonly INotificationsService _notificationsService;
+
+    public NotificationsController(INotificationsService notificationsService)
+    {
+        _notificationsService = notificationsService;
+    }
+
+    [HttpGet(Router.Notifications.Mine)]
+    public async Task<IActionResult> GetMine(
+        [FromQuery] GetMyNotificationsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _notificationsService.GetMineAsync(request, cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HttpGet(Router.Notifications.UnreadCount)]
+    public async Task<IActionResult> GetUnreadCount(CancellationToken cancellationToken)
+    {
+        var result = await _notificationsService.GetUnreadCountAsync(cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HttpPost(Router.Notifications.Read)]
+    public async Task<IActionResult> MarkAsRead(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _notificationsService.MarkAsReadAsync(id, cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HttpPost(Router.Notifications.ReadAll)]
+    public async Task<IActionResult> MarkAllAsRead(CancellationToken cancellationToken)
+    {
+        var result = await _notificationsService.MarkAllAsReadAsync(cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HasPermission(PermissionConstants.NotificationsSend)]
+    [HttpPost(Router.Notifications.Send)]
+    public async Task<IActionResult> Send(
+        [FromBody] SendNotificationToUserRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _notificationsService.SendAsync(request, cancellationToken);
+        return ToActionResult(result);
+    }
+}
+`;
+  }
+
   return `using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ${ns}.API.Attributes;
 using ${ns}.Application.Common.Authorization;
 using ${ns}.API.Contracts;
 using ${ns}.Application.Features.Notifications.Queries.GetMy;
@@ -932,43 +1333,227 @@ public sealed class NotificationsController : ApiControllerBase
 `;
 }
 
+/**
+ * @param {string} ns
+ * @param {boolean} servicesArch
+ */
+function renderMinimalApiEndpoints(ns, servicesArch) {
+  if (servicesArch) {
+    return `using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using ${ns}.API.Authorization;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Common.Authorization;
+using ${ns}.Application.Modules.Notifications.DTOs;
+using ${ns}.Application.Modules.Notifications.Interfaces;
+
+namespace ${ns}.API.Endpoints.Notifications;
+
+public static class NotificationEndpoints
+{
+    public static IEndpointRouteBuilder MapNotificationEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet(Router.Notifications.Mine, async (
+            INotificationsService notificationsService,
+            CancellationToken cancellationToken,
+            int page = 1,
+            int pageSize = 20,
+            bool unreadOnly = false) =>
+        {
+            var result = await notificationsService.GetMineAsync(
+                new GetMyNotificationsRequest { Page = page, PageSize = pageSize, UnreadOnly = unreadOnly },
+                cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapGet(Router.Notifications.UnreadCount, async (
+            INotificationsService notificationsService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await notificationsService.GetUnreadCountAsync(cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapPost(Router.Notifications.Read, async (
+            Guid id,
+            INotificationsService notificationsService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await notificationsService.MarkAsReadAsync(id, cancellationToken);
+            return result.IsSuccess ? Results.NoContent() : Results.NotFound(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapPost(Router.Notifications.ReadAll, async (
+            INotificationsService notificationsService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await notificationsService.MarkAllAsReadAsync(cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapPost(Router.Notifications.Send, async (
+            SendNotificationToUserRequest request,
+            INotificationsService notificationsService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await notificationsService.SendAsync(request, cancellationToken);
+            return result.IsSuccess ? Results.NoContent() : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.NotificationsSend)
+        .WithTags("Notifications");
+
+        return app;
+    }
+}
+`;
+  }
+
+  return `using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using ${ns}.API.Authorization;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Common.Authorization;
+using ${ns}.Application.Features.Notifications.Commands.MarkAllAsRead;
+using ${ns}.Application.Features.Notifications.Commands.MarkAsRead;
+using ${ns}.Application.Features.Notifications.Commands.Send;
+using ${ns}.Application.Features.Notifications.Queries.GetMy;
+using ${ns}.Application.Features.Notifications.Queries.GetUnreadCount;
+
+namespace ${ns}.API.Endpoints.Notifications;
+
+public static class NotificationEndpoints
+{
+    public static IEndpointRouteBuilder MapNotificationEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet(Router.Notifications.Mine, async (
+            ISender sender,
+            CancellationToken cancellationToken,
+            int page = 1,
+            int pageSize = 20,
+            bool unreadOnly = false) =>
+        {
+            var result = await sender.Send(
+                new GetMyNotificationsQuery { Page = page, PageSize = pageSize, UnreadOnly = unreadOnly },
+                cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapGet(Router.Notifications.UnreadCount, async (
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new GetUnreadCountQuery(), cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapPost(Router.Notifications.Read, async (
+            Guid id,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new MarkAsReadCommand(id), cancellationToken);
+            return result.IsSuccess ? Results.NoContent() : Results.NotFound(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapPost(Router.Notifications.ReadAll, async (
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new MarkAllAsReadCommand(), cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization()
+        .WithTags("Notifications");
+
+        app.MapPost(Router.Notifications.Send, async (
+            SendNotificationToUserCommand command,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(command, cancellationToken);
+            return result.IsSuccess ? Results.NoContent() : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.NotificationsSend)
+        .WithTags("Notifications");
+
+        return app;
+    }
+}
+`;
+}
+
 /* ================================================================== */
 /* React frontend                                                     */
 /* ================================================================== */
 
 /**
  * @param {object} config
+ * @param {'redux' | 'zustand' | 'none'} [reactState]
  * @returns {{ relativePath: string, contents: string }[]}
  */
-function planNotificationsReact(config) {
+function planNotificationsReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('notifications', ...segments);
   /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'notification.types.ts'), contents: reactTypes() },
     { relativePath: mod('services', 'notifications.routes.ts'), contents: reactRoutes() },
     { relativePath: mod('services', 'notifications.service.ts'), contents: reactService() },
-    {
-      relativePath: mod('slices', 'thunks', 'getMyNotifications.thunk.ts'),
-      contents: reactGetMyThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'getUnreadCount.thunk.ts'),
-      contents: reactUnreadThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'markAsRead.thunk.ts'),
-      contents: reactMarkAsReadThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'markAllAsRead.thunk.ts'),
-      contents: reactMarkAllThunk(),
-    },
-    { relativePath: mod('slices', 'notifications.slice.ts'), contents: reactSlice() },
-    { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactHook() },
+  ];
+
+  if (reactState === 'redux') {
+    files.push(
+      {
+        relativePath: mod('slices', 'thunks', 'getMyNotifications.thunk.ts'),
+        contents: reactGetMyThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'getUnreadCount.thunk.ts'),
+        contents: reactUnreadThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'markAsRead.thunk.ts'),
+        contents: reactMarkAsReadThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'markAllAsRead.thunk.ts'),
+        contents: reactMarkAllThunk(),
+      },
+      { relativePath: mod('slices', 'notifications.slice.ts'), contents: reactSlice() },
+      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactHook() },
+    );
+  } else if (reactState === 'zustand') {
+    files.push(
+      { relativePath: mod('store', 'useNotificationsStore.ts'), contents: reactZustandStore() },
+      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactZustandHook() },
+    );
+  } else {
+    files.push(
+      { relativePath: mod('hooks', 'useNotifications.ts'), contents: reactLocalHook() },
+    );
+  }
+
+  files.push(
     { relativePath: mod('components', 'NotificationBell.tsx'), contents: reactBell() },
     { relativePath: mod('pages', 'NotificationsPage.tsx'), contents: reactPage() },
-    { relativePath: mod('index.ts'), contents: reactIndex() },
-  ];
+    { relativePath: mod('index.ts'), contents: reactIndex(reactState) },
+  );
 
   if (isNext(config)) {
     files.push({
@@ -1476,9 +2061,236 @@ export default function NotificationsPage() {
 `;
 }
 
-function reactIndex() {
-  return `export { default as notificationsReducer } from "./slices/notifications.slice";
-export { default as NotificationsPage } from "./pages/NotificationsPage";
+function reactZustandStore() {
+  return `import { create } from "zustand";
+import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import type { AppNotification } from "../types/notification.types";
+
+type NotificationsStoreState = {
+  items: AppNotification[];
+  pagination: PaginationResult<AppNotification> | null;
+  unreadCount: number;
+  isLoading: boolean;
+  error: string | null;
+  setPageResult: (result: PaginationResult<AppNotification>) => void;
+  setUnreadCount: (count: number) => void;
+  markReadLocal: (id: string) => void;
+  markAllReadLocal: () => void;
+  setLoading: (loading: boolean) => void;
+  setError: (error: string | null) => void;
+};
+
+export const useNotificationsStore = create<NotificationsStoreState>((set) => ({
+  items: [],
+  pagination: null,
+  unreadCount: 0,
+  isLoading: false,
+  error: null,
+  setPageResult: (result) =>
+    set({ items: result.data, pagination: result, isLoading: false, error: null }),
+  setUnreadCount: (unreadCount) => set({ unreadCount }),
+  markReadLocal: (id) =>
+    set((state) => ({
+      items: state.items.map((item) =>
+        item.id === id
+          ? { ...item, isRead: true, readAtUtc: new Date().toISOString() }
+          : item,
+      ),
+      unreadCount: Math.max(0, state.unreadCount - 1),
+    })),
+  markAllReadLocal: () =>
+    set((state) => ({
+      items: state.items.map((item) => ({
+        ...item,
+        isRead: true,
+        readAtUtc: item.readAtUtc ?? new Date().toISOString(),
+      })),
+      unreadCount: 0,
+    })),
+  setLoading: (isLoading) => set({ isLoading }),
+  setError: (error) => set({ error, isLoading: false }),
+}));
+`;
+}
+
+function reactZustandHook() {
+  return `"use client";
+
+import { useCallback, useEffect } from "react";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import { notificationsService } from "../services/notifications.service";
+import { useNotificationsStore } from "../store/useNotificationsStore";
+
+export function useNotifications(options?: { pollUnread?: boolean }) {
+  const items = useNotificationsStore((s) => s.items);
+  const pagination = useNotificationsStore((s) => s.pagination);
+  const unreadCount = useNotificationsStore((s) => s.unreadCount);
+  const isLoading = useNotificationsStore((s) => s.isLoading);
+  const error = useNotificationsStore((s) => s.error);
+  const setPageResult = useNotificationsStore((s) => s.setPageResult);
+  const setUnreadCount = useNotificationsStore((s) => s.setUnreadCount);
+  const markReadLocal = useNotificationsStore((s) => s.markReadLocal);
+  const markAllReadLocal = useNotificationsStore((s) => s.markAllReadLocal);
+  const setLoading = useNotificationsStore((s) => s.setLoading);
+  const setError = useNotificationsStore((s) => s.setError);
+
+  const load = useCallback(
+    async (page = 1, unreadOnly = false) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await notificationsService.getMine({ page, pageSize: 20, unreadOnly });
+        setPageResult(result);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      }
+    },
+    [setError, setLoading, setPageResult],
+  );
+
+  const refreshUnread = useCallback(async () => {
+    try {
+      const count = await notificationsService.getUnreadCount();
+      setUnreadCount(count);
+    } catch {
+      // Ignore background unread polling errors
+    }
+  }, [setUnreadCount]);
+
+  const read = useCallback(
+    async (id: string) => {
+      try {
+        await notificationsService.markAsRead(id);
+        markReadLocal(id);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      }
+    },
+    [markReadLocal, setError],
+  );
+
+  const readAll = useCallback(async () => {
+    try {
+      await notificationsService.markAllAsRead();
+      markAllReadLocal();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  }, [markAllReadLocal, setError]);
+
+  useEffect(() => {
+    if (!options?.pollUnread) {
+      return;
+    }
+
+    void refreshUnread();
+    const interval = window.setInterval(() => {
+      void refreshUnread();
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [options?.pollUnread, refreshUnread]);
+
+  return { items, pagination, unreadCount, isLoading, error, load, refreshUnread, read, readAll };
+}
+`;
+}
+
+function reactLocalHook() {
+  return `"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import { notificationsService } from "../services/notifications.service";
+import type { AppNotification } from "../types/notification.types";
+
+export function useNotifications(options?: { pollUnread?: boolean }) {
+  const [items, setItems] = useState<AppNotification[]>([]);
+  const [pagination, setPagination] = useState<PaginationResult<AppNotification> | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async (page = 1, unreadOnly = false) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await notificationsService.getMine({ page, pageSize: 20, unreadOnly });
+      setItems(result.data);
+      setPagination(result);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const refreshUnread = useCallback(async () => {
+    try {
+      const count = await notificationsService.getUnreadCount();
+      setUnreadCount(count);
+    } catch {
+      // Ignore background unread polling errors
+    }
+  }, []);
+
+  const read = useCallback(async (id: string) => {
+    try {
+      await notificationsService.markAsRead(id);
+      setItems((current) =>
+        current.map((item) =>
+          item.id === id
+            ? { ...item, isRead: true, readAtUtc: new Date().toISOString() }
+            : item,
+        ),
+      );
+      setUnreadCount((count) => Math.max(0, count - 1));
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  }, []);
+
+  const readAll = useCallback(async () => {
+    try {
+      await notificationsService.markAllAsRead();
+      setItems((current) =>
+        current.map((item) => ({
+          ...item,
+          isRead: true,
+          readAtUtc: item.readAtUtc ?? new Date().toISOString(),
+        })),
+      );
+      setUnreadCount(0);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!options?.pollUnread) {
+      return;
+    }
+
+    void refreshUnread();
+    const interval = window.setInterval(() => {
+      void refreshUnread();
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [options?.pollUnread, refreshUnread]);
+
+  return { items, pagination, unreadCount, isLoading, error, load, refreshUnread, read, readAll };
+}
+`;
+}
+
+function reactIndex(reactState = 'redux') {
+  const stateExport =
+    reactState === 'redux'
+      ? 'export { default as notificationsReducer } from "./slices/notifications.slice";\n'
+      : reactState === 'zustand'
+        ? 'export { useNotificationsStore } from "./store/useNotificationsStore";\n'
+        : '';
+  return `${stateExport}export { default as NotificationsPage } from "./pages/NotificationsPage";
 export { NotificationBell } from "./components/NotificationBell";
 export { useNotifications } from "./hooks/useNotifications";
 export { notificationsService } from "./services/notifications.service";

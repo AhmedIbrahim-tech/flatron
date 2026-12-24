@@ -1,4 +1,5 @@
 import { OPTION_DEFINITIONS } from './option-definitions.js';
+import { identityRequiresEfCore, isJwtAuthMode } from '../models/backend.js';
 
 /**
  * Validates a single CLI option against allowed values.
@@ -76,13 +77,13 @@ export function validateCompatibility(config) {
   if (backend?.enabled) {
     const { presentation, orm, authentication } = backend;
 
-    if (orm === 'dapper' && (authentication === 'identity-jwt' || authentication === 'identity' || authentication === 'identity-cookie' || authentication === 'identity-cookies' || authentication === 'jwt' || authentication === 'cookies')) {
+    if (orm === 'dapper' && identityRequiresEfCore(authentication)) {
       throw new Error(
         'Dapper-only cannot be combined with ASP.NET Identity. Identity requires EF Core. Use --orm efcore or --orm hybrid, or set --auth none.',
       );
     }
 
-    if ((presentation === 'mvc' || presentation === 'razor-pages') && (authentication === 'identity-jwt' || authentication === 'jwt')) {
+    if ((presentation === 'mvc' || presentation === 'razor-pages') && isJwtAuthMode(authentication)) {
       throw new Error(
         'MVC and Razor Pages support cookie authentication (Identity + Cookies), not JWT-only.',
       );

@@ -20,9 +20,19 @@ import {
 } from '../feature-generator/utils/manifest.js';
 import { pathExists, writeFile, ensureDir } from '../utils/filesystem.js';
 import { runCommand } from '../utils/command.js';
+import { detectTargetFramework } from '../utils/dotnet.js';
+import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { add as installNpmPackages } from '../utils/package-manager.js';
 import { logger } from '../utils/logger.js';
-import { planAuthBackend, planAuthRegistryUpdates, getAuthAppsettingsPatch, AUTH_BACKEND_ORCHESTRATION_NOTES, authBackendConflictPaths } from './auth/auth-backend.generator.js';
+import {
+  planAuthBackend,
+  planAuthRegistryUpdates,
+  getAuthAppsettingsPatch,
+  AUTH_BACKEND_ORCHESTRATION_NOTES,
+  authBackendConflictPaths,
+  resolveEffectiveAuthMode,
+  isCookieAuthMode,
+} from './auth/auth-backend.generator.js';
 import { assertBackendCompatibility } from '../models/backend.js';
 import { planAuthFrontend } from './auth/auth-frontend.generator.js';
 import { patchProgramForAuth } from './auth/auth-program-patch.js';
@@ -177,11 +187,17 @@ export async function generateModule(options) {
       await applyAuthOrchestration(projectRoot, projectName, frontendStrategy, manifest);
     }
 
+    if (plan.id === 'localization' && manifest?.backend?.enabled !== false) {
+      await ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest);
+    }
+
     await installPlanPackages(projectRoot, plan, manifest.packageManager ?? 'npm', frontendStrategy, manifest);
     markModuleEnabled(manifest, plan.id);
   }
 
-  await syncInfrastructureRegistrations(projectRoot, projectName, allRegistrations, manifest);
+  if (manifest?.backend?.enabled !== false && manifest?.mode !== 'frontend-only' && allRegistrations.length > 0) {
+    await syncInfrastructureRegistrations(projectRoot, projectName, allRegistrations, manifest);
+  }
   manifest.generatorVersion = MODULE_GENERATOR_VERSION;
   await writeManifest(projectRoot, manifest);
 
@@ -266,9 +282,11 @@ async function planModule(moduleId, config) {
  */
 function planAuthCombined(config) {
   const orm = config.manifest?.backend?.orm ?? 'efcore';
+  const effectiveAuthMode = resolveEffectiveAuthMode(config.manifest);
   assertBackendCompatibility({
     orm,
-    authentication: config.manifest?.backend?.authentication ?? 'identity-jwt',
+    presentation: config.manifest?.backend?.presentation,
+    authentication: effectiveAuthMode,
   });
   if (orm === 'dapper') {
     throw new Error(
@@ -350,10 +368,85 @@ async function applyRegistryUpdates(projectRoot, plan) {
  */
 async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy, manifest) {
   await patchIdentityDbContext(projectRoot, projectName, manifest);
+  await patchPresentationAuthDi(projectRoot, projectName, manifest);
   await patchProgramCs(projectRoot, projectName, manifest);
   await mergeAuthAppsettings(projectRoot, frontendStrategy, manifest);
   await ensureAuthPackages(projectRoot, manifest);
   await ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest);
+}
+
+/**
+ * Idempotently ensure presentation-layer auth/authorization services are registered
+ * in ApiServiceExtensions.cs or WebServiceExtensions.cs (needed when installing the
+ * Auth module onto a project originally scaffolded with `--auth none`).
+ *
+ * @param {string} projectRoot
+ * @param {string} projectName
+ * @param {object} [manifest]
+ */
+async function patchPresentationAuthDi(projectRoot, projectName, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const presentation = manifest?.backend?.presentation ?? 'controllers';
+  const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
+  const presentationFolder = isWeb ? 'Web' : 'API';
+  const diFileName = isWeb ? 'WebServiceExtensions.cs' : 'ApiServiceExtensions.cs';
+  const diPath = path.join(backendDir, presentationFolder, 'DependencyInjection', diFileName);
+  if (!(await pathExists(diPath))) {
+    return;
+  }
+
+  const effectiveAuthMode = resolveEffectiveAuthMode(manifest);
+  const isJwt = !isCookieAuthMode(effectiveAuthMode);
+
+  const requiredUsings = [
+    'using Microsoft.AspNetCore.Authorization;',
+    `using ${projectName}.Application.Abstractions.Identity;`,
+    `using ${projectName}.${presentationFolder}.Authorization;`,
+    `using ${projectName}.${presentationFolder}.Services;`,
+    ...(isJwt
+      ? [
+          `using ${projectName}.Application.Abstractions.Authentication;`,
+          `using ${projectName}.${presentationFolder}.Authentication.Services;`,
+          `using ${projectName}.${presentationFolder}.Authentication.Options;`,
+        ]
+      : []),
+  ];
+
+  const requiredStatements = [
+    'services.AddHttpContextAccessor();',
+    'services.AddScoped<ICurrentUser, CurrentUserService>();',
+    ...(isJwt
+      ? [
+          'services.Configure<RefreshTokenCookieOptions>(configuration.GetSection(RefreshTokenCookieOptions.SectionName));',
+          'services.AddScoped<IRefreshTokenCookieManager, RefreshTokenCookieManager>();',
+          'services.AddScoped<IAuthCookieService, AuthCookieService>();',
+        ]
+      : []),
+    'services.AddAuthorization();',
+    'services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();',
+    'services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();',
+  ];
+
+  let contents = await fs.readFile(diPath, 'utf8');
+  const original = contents;
+
+  for (const usingLine of requiredUsings) {
+    contents = upsertUsing(contents, usingLine);
+  }
+
+  const missingStatements = requiredStatements.filter((stmt) => !contents.includes(stmt));
+  if (missingStatements.length > 0 && /return\s+services\s*;/.test(contents)) {
+    const block = missingStatements.map((stmt) => `        ${stmt}`).join('\n');
+    contents = contents.replace(
+      /^([ \t]*)return\s+services\s*;/m,
+      `${block}\n\n$1return services;`,
+    );
+  }
+
+  if (contents !== original) {
+    await writeFile(diPath, contents);
+    logger.success(`${diFileName} updated with authentication services`);
+  }
 }
 
 /**
@@ -497,53 +590,100 @@ function defaultOrigin(frontendStrategy) {
 }
 
 /**
- * @param {string} projectRoot
- * @param {object} [manifest]
+ * Determine whether a `.csproj` XML string already declares a `<PackageReference>`
+ * for the given package name.
+ *
+ * @param {string} xml
+ * @param {string} packageName
+ * @returns {boolean}
  */
-async function ensureAuthPackages(projectRoot, manifest) {
-  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+export function csprojHasPackageReference(xml, packageName) {
+  const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`<PackageReference\\s+[^>]*Include="${escaped}"`, 'i').test(xml);
+}
+
+/**
+ * Resolve the NuGet packages required by the Auth module for each backend `.csproj`
+ * based on the effective authentication mode and presentation layer.
+ *
+ * @param {string} backendDir
+ * @param {object} [manifest]
+ * @returns {{ project: string, packages: string[] }[]}
+ */
+export function getRequiredAuthPackages(backendDir, manifest) {
   const presentation = manifest?.backend?.presentation ?? 'controllers';
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationFolder = isWeb ? 'Web' : 'API';
-  const authMode = manifest?.backend?.authentication ?? 'identity-jwt';
-  const isJwt = authMode === 'identity-jwt';
+  const effectiveAuthMode = resolveEffectiveAuthMode(manifest);
+  const isJwt = !isCookieAuthMode(effectiveAuthMode);
   const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
   const presentationCsproj = path.join(backendDir, presentationFolder, `${presentationFolder}.csproj`);
-  const appCsproj = path.join(backendDir, 'Application', 'Application.csproj');
 
-  const packages = [
+  return [
     {
       project: infraCsproj,
       packages: [
         'Microsoft.AspNetCore.Identity.EntityFrameworkCore',
-        ...(isJwt ? ['Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt'] : []),
+        ...(isJwt
+          ? ['Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt']
+          : []),
       ],
     },
     ...(isJwt && presentationFolder === 'API'
       ? [
           {
             project: presentationCsproj,
-            packages: ['Microsoft.AspNetCore.Authentication.JwtBearer'],
+            packages: [
+              'Microsoft.AspNetCore.Authentication.JwtBearer',
+              'System.IdentityModel.Tokens.Jwt',
+            ],
           },
         ]
       : []),
   ];
+}
 
+/**
+ * @param {string} projectRoot
+ * @param {object} [manifest]
+ */
+async function ensureAuthPackages(projectRoot, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
+  const packages = getRequiredAuthPackages(backendDir, manifest);
+
+  const targetFramework = detectTargetFramework(
+    manifest?.backend?.targetFramework ?? manifest?.backend?.dotnet,
+  );
   for (const entry of packages) {
     if (!(await pathExists(entry.project))) continue;
     for (const pkg of entry.packages) {
       const contents = await fs.readFile(entry.project, 'utf8');
-      if (contents.includes(pkg)) continue;
-      runCommand('dotnet', ['add', entry.project, 'package', pkg], {
+      if (csprojHasPackageReference(contents, pkg)) continue;
+      runCommand('dotnet', buildDotnetAddPackageArgs(entry.project, pkg, { targetFramework }), {
         cwd: backendDir,
         step: `Add ${pkg}`,
       });
     }
   }
 
+  await ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest);
+}
+
+/**
+ * Idempotently add `<FrameworkReference Include="Microsoft.AspNetCore.App" />`
+ * to Infrastructure.csproj for modules that reference ASP.NET Core types in
+ * Infrastructure (e.g., Auth Identity/HttpContext, Localization CurrentLanguageContext).
+ *
+ * @param {string} projectRoot
+ * @param {object} [manifest]
+ */
+async function ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
   if (await pathExists(infraCsproj)) {
     let contents = await fs.readFile(infraCsproj, 'utf8');
-    if (!contents.includes('Microsoft.AspNetCore.App')) {
+    if (!/<FrameworkReference\s+[^>]*Include="Microsoft\.AspNetCore\.App"/i.test(contents)) {
       contents = contents.replace(
         /<\/Project>/,
         `  <ItemGroup>\n    <FrameworkReference Include="Microsoft.AspNetCore.App" />\n  </ItemGroup>\n</Project>`,
@@ -717,6 +857,13 @@ function markModuleEnabled(manifest, moduleId) {
     enabled: true,
     version: MODULE_GENERATOR_VERSION,
   };
+
+  if (moduleId === 'auth' && manifest.backend?.enabled !== false) {
+    manifest.backend = manifest.backend ?? { enabled: true };
+    if (!manifest.backend.authentication || manifest.backend.authentication === 'none') {
+      manifest.backend.authentication = resolveEffectiveAuthMode(manifest);
+    }
+  }
 }
 
 /**
@@ -732,9 +879,11 @@ async function createModuleMigration(projectRoot, projectName, moduleId, manifes
   }
   const name = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const presentation = manifest?.backend?.presentation ?? 'controllers';
+  const presentationFolder = (presentation === 'mvc' || presentation === 'razor-pages') ? 'Web' : 'API';
   const infra = path.join(backendDir, 'Infrastructure');
-  const api = path.join(backendDir, 'API');
-  if (!(await pathExists(infra)) || !(await pathExists(api))) {
+  const startup = path.join(backendDir, presentationFolder);
+  if (!(await pathExists(infra)) || !(await pathExists(startup))) {
     logger.info('Skipping migration — backend projects not found.');
     return;
   }
@@ -749,7 +898,7 @@ async function createModuleMigration(projectRoot, projectName, moduleId, manifes
       '--project',
       infra,
       '--startup-project',
-      api,
+      startup,
       '--output-dir',
       'Persistence/Migrations',
     ],

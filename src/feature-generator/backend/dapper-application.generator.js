@@ -1,6 +1,6 @@
 import { groupFields } from '../fields/field-mappers.js';
 import { dapperReadRepositoryName, usesDapper } from './architecture.js';
-import { entityClrName } from './clean-architecture.js';
+import { applicationFeatureNamespace, entityClrName } from './clean-architecture.js';
 import {
   mappingCtorAssign,
   mappingCtorParam,
@@ -21,10 +21,10 @@ export function renderDapperSearchHandler(config) {
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Queries.Search;
+namespace ${applicationFeatureNamespace(config, 'Queries', 'Search')};
 
 public sealed class Search${pluralName}QueryHandler
     : IRequestHandler<Search${pluralName}Query, Result<PaginationResult<${singularName}Dto>>>
@@ -63,10 +63,10 @@ export function renderDapperGetByIdHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Queries.GetById;
+namespace ${applicationFeatureNamespace(config, 'Queries', 'GetById')};
 
 public sealed class Get${singularName}ByIdQueryHandler
     : IRequestHandler<Get${singularName}ByIdQuery, Result<${singularName}Dto>>
@@ -120,11 +120,11 @@ export function renderDapperCreateHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 using ${ns}.Domain.Entities;
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Create;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Create')};
 
 public sealed class Create${singularName}CommandHandler
     : IRequestHandler<Create${singularName}Command, Result<${singularName}Dto>>
@@ -175,10 +175,10 @@ export function renderDapperUpdateHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Update;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Update')};
 
 public sealed class Update${singularName}CommandHandler
     : IRequestHandler<Update${singularName}Command, Result<${singularName}Dto>>
@@ -223,7 +223,7 @@ export function renderDapperDeleteHandler(config) {
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Delete;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Delete')};
 
 public sealed class Delete${singularName}CommandHandler
     : IRequestHandler<Delete${singularName}Command, Result>
@@ -265,10 +265,10 @@ export function renderDapperRestoreHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Restore;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Restore')};
 
 public sealed class Restore${singularName}CommandHandler
     : IRequestHandler<Restore${singularName}Command, Result<${singularName}Dto>>
@@ -316,7 +316,7 @@ using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
 
-namespace ${ns}.Application.Features.${singularName}.Queries.Lookup;
+namespace ${applicationFeatureNamespace(config, 'Queries', 'Lookup')};
 
 public sealed class Lookup${pluralName}QueryHandler
     : IRequestHandler<Lookup${pluralName}Query, Result<IReadOnlyList<LookupItemDto>>>

@@ -1,7 +1,7 @@
-import path from 'node:path';
 import {
   finalizePlan,
   paths,
+  hasBackend,
   isReact,
   isAngular,
   moduleRegistrationFile,
@@ -17,10 +17,11 @@ export function planRichTextModule(config) {
   /** @type {{ method: string, namespace: string }[]} */
   const registrations = [];
 
-  files.push({
-    relativePath: paths.application('Abstractions', 'Content', 'IContentDocumentProcessor.cs'),
-    writeMode: 'ifMissing',
-    contents: `namespace ${ns}.Application.Abstractions.Content;
+  if (hasBackend(config)) {
+    files.push({
+      relativePath: paths.application('Abstractions', 'Content', 'IContentDocumentProcessor.cs'),
+      writeMode: 'ifMissing',
+      contents: `namespace ${ns}.Application.Abstractions.Content;
 
 public interface IContentDocumentProcessor
 {
@@ -30,11 +31,11 @@ public interface IContentDocumentProcessor
 
 public sealed record ContentValidationResult(bool IsValid, string? ErrorMessage);
 `,
-  });
+    });
 
-  files.push({
-    relativePath: paths.application('Content', 'ContentDocumentProcessor.cs'),
-    contents: `using System.Text.Json;
+    files.push({
+      relativePath: paths.application('Content', 'ContentDocumentProcessor.cs'),
+      contents: `using System.Text.Json;
 using ${ns}.Application.Abstractions.Content;
 
 namespace ${ns}.Application.Content;
@@ -167,27 +168,30 @@ public sealed class ContentDocumentProcessor : IContentDocumentProcessor
     }
 }
 `,
-  });
+    });
 
-  const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
-    moduleName: 'RichText',
-    usings: [
-      `using ${ns}.Application.Abstractions.Content;`,
-      `using ${ns}.Application.Content;`,
-    ],
-    body: [
-      '        services.AddSingleton<IContentDocumentProcessor, ContentDocumentProcessor>();',
-    ],
-  });
-  files.push(registrationFile);
-  registrations.push(registration);
+    const { file: registrationFile, registration } = moduleRegistrationFile({
+      projectName: ns,
+      moduleName: 'RichText',
+      usings: [
+        `using ${ns}.Application.Abstractions.Content;`,
+        `using ${ns}.Application.Content;`,
+      ],
+      body: [
+        '        services.AddSingleton<IContentDocumentProcessor, ContentDocumentProcessor>();',
+      ],
+    });
+    files.push(registrationFile);
+    registrations.push(registration);
+  }
 
   if (isReact(config)) {
     files.push({
       relativePath: paths.client('shared', 'components', 'rich-text', 'RichTextRenderer.tsx'),
       writeMode: 'ifMissing',
       contents: `"use client";
+
+import type { ReactNode } from "react";
 
 type TipTapNode = {
   type?: string;
@@ -203,9 +207,9 @@ function safeHref(href: string | undefined): string | undefined {
   return undefined;
 }
 
-function renderNode(node: TipTapNode, key: number): React.ReactNode {
+function renderNode(node: TipTapNode, key: number): ReactNode {
   if (node.type === "text") {
-    let el: React.ReactNode = node.text ?? "";
+    let el: ReactNode = node.text ?? "";
     for (const mark of node.marks ?? []) {
       if (mark.type === "bold") el = <strong key={\`b-\${key}\`}>{el}</strong>;
       if (mark.type === "italic") el = <em key={\`i-\${key}\`}>{el}</em>;

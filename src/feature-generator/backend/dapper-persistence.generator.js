@@ -8,6 +8,8 @@ import {
   isServicesArchitecture,
 } from './architecture.js';
 import {
+  applicationFeatureNamespace,
+  applicationModuleNamespace,
   infrastructureDiPath,
   upsertInfrastructureRegistration as upsertInfraRegistrations,
 } from './clean-architecture.js';
@@ -76,6 +78,39 @@ export function upsertInfrastructureRegistration(existing, ns, usingA, usingB, r
 }
 
 /**
+ * Resolve query/DTO namespaces referenced by Dapper repository interfaces and
+ * implementations so they always match the canonical CQRS (`Features.{Singular}`)
+ * or Application Services (`Modules.{Plural}`) namespace model.
+ *
+ * @param {object} config
+ * @returns {string[]}
+ */
+export function dapperQueryUsings(config) {
+  const ns = config.projectName;
+  const ops = config.operations;
+  const isServices = isServicesArchitecture(config.architecture);
+  /** @type {string[]} */
+  const usings = [];
+
+  if (ops.search) {
+    usings.push(
+      isServices
+        ? `using ${applicationModuleNamespace(config, 'DTOs')};`
+        : `using ${applicationFeatureNamespace(config, 'Queries', 'Search')};`,
+    );
+  }
+
+  if (canBeLookupTarget(config)) {
+    usings.push(`using ${ns}.Application.Common.Models;`);
+    if (!isServices) {
+      usings.push(`using ${applicationFeatureNamespace(config, 'Queries', 'Lookup')};`);
+    }
+  }
+
+  return usings;
+}
+
+/**
  * @param {object} config
  */
 function renderRepositoryInterface(config) {
@@ -129,20 +164,8 @@ function renderRepositoryInterface(config) {
 
   const usings = [
     `using ${ns}.Domain.Entities;`,
+    ...dapperQueryUsings(config),
   ];
-  if (ops.search) {
-    if (isServices) {
-      usings.push(`using ${ns}.Application.Modules.${pluralName}.DTOs;`);
-    } else {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Search;`);
-    }
-  }
-  if (canBeLookupTarget(config)) {
-    usings.push(`using ${ns}.Application.Common.Models;`);
-    if (!isServices) {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Lookup;`);
-    }
-  }
 
   return `${[...new Set(usings)].join('\n')}
 
@@ -176,20 +199,8 @@ function renderRepositoryImplementation(config) {
     'using Dapper;',
     `using ${ns}.Application.Abstractions.Persistence;`,
     `using ${ns}.Domain.Entities;`,
+    ...dapperQueryUsings(config),
   ];
-  if (ops.search) {
-    if (isServices) {
-      usings.push(`using ${ns}.Application.Modules.${pluralName}.DTOs;`);
-    } else {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Search;`);
-    }
-  }
-  if (canBeLookupTarget(config)) {
-    usings.push(`using ${ns}.Application.Common.Models;`);
-    if (!isServices) {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Lookup;`);
-    }
-  }
 
   const methods = [];
   if (ops.search) {
@@ -236,7 +247,7 @@ ${methods.join('\n\n')}
 }
 
 function quoteIdent(database, name) {
-  return database === 'sqlserver' ? `[${name}]` : `"${name}"`;
+  return database === 'sqlserver' ? `[${name}]` : `\\"${name}\\"`;
 }
 
 function sqlFalse(database) {

@@ -18,6 +18,11 @@ import {
   isReact,
   isAngular,
   isNext,
+  isServicesArchitecture,
+  isMinimalApi,
+  getReactStateMode,
+  minimalApiProgramUpdate,
+  applicationServiceRegistrationUpdate,
   moduleRegistrationFile,
   reactReducerUpdate,
   reactDashboardNavUpdate,
@@ -35,6 +40,9 @@ import { registerFeaturePermissions } from '../permissions/permissions.generator
  */
 export function planUsersModule(config) {
   const ns = config.projectName;
+  const servicesArch = isServicesArchitecture(config);
+  const minimalApi = isMinimalApi(config);
+  const reactState = getReactStateMode(config);
 
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
@@ -47,7 +55,7 @@ export function planUsersModule(config) {
   registryUpdates.push(registerFeaturePermissions(config, 'Users', ['View', 'Manage']));
 
   // Backend ---------------------------------------------------------
-  files.push(...planUsersBackend(ns));
+  files.push(...planUsersBackend(ns, { servicesArch, minimalApi }));
   registryUpdates.push(
     routerUpdate(ns, 'Users', 'Users', [
       { name: 'Root' },
@@ -58,12 +66,30 @@ export function planUsersModule(config) {
       { name: 'ChangeRoles', suffix: '/{id:guid}/Roles' },
     ]),
   );
+
+  if (servicesArch) {
+    registryUpdates.push(
+      applicationServiceRegistrationUpdate(
+        ns,
+        'Users',
+        'Users',
+        config.manifest?.backend?.mapping ?? 'manual',
+      ),
+    );
+  }
+
+  if (minimalApi) {
+    registryUpdates.push(
+      minimalApiProgramUpdate(ns, 'Users', 'app.MapUserEndpoints();'),
+    );
+  }
+
   const { file: registrationFile, registration } = moduleRegistrationFile({
     projectName: ns,
     moduleName: 'Users',
     usings: [
       `using ${ns}.Application.Abstractions.Identity;`,
-      `using ${ns}.Infrastructure.Identity;`,
+      `using ${ns}.Infrastructure.Identity.Services;`,
     ],
     body: ['        services.AddScoped<IUserDirectory, UserDirectory>();'],
   });
@@ -72,15 +98,17 @@ export function planUsersModule(config) {
 
   // Frontend --------------------------------------------------------
   if (isReact(config)) {
-    files.push(...planUsersReact(config));
-    registryUpdates.push({
-      relativePath: paths.client('store', 'generated-reducers.ts'),
-      update: reactReducerUpdate({
-        reducerKey: 'users',
-        importName: 'usersReducer',
-        importPath: '@/modules/users/slices/users.slice',
-      }),
-    });
+    files.push(...planUsersReact(config, reactState));
+    if (reactState === 'redux') {
+      registryUpdates.push({
+        relativePath: paths.client('store', 'generated-reducers.ts'),
+        update: reactReducerUpdate({
+          reducerKey: 'users',
+          importName: 'usersReducer',
+          importPath: '@/modules/users/slices/users.slice',
+        }),
+      });
+    }
     registryUpdates.push({
       relativePath: paths.client('navigation', 'generated-dashboard-nav.ts'),
       update: reactDashboardNavUpdate({
@@ -117,12 +145,12 @@ export function planUsersModule(config) {
 
   return finalizePlan({
     id: 'users',
-    requires: ['auth', 'permissions'],
+    requires: ['auth'],
     files,
     registryUpdates,
     registrations,
     notes: [
-      'UsersController is protected: reads require Users.View, writes require Users.Manage.',
+      'Users endpoints are protected: reads require Users.View, writes require Users.Manage.',
       'UserDto is intentionally minimal and never exposes password hashes or security stamps.',
       'IUserDirectory is implemented in Infrastructure over UserManager/RoleManager from the auth module.',
     ],
@@ -135,77 +163,107 @@ export function planUsersModule(config) {
 
 /**
  * @param {string} ns
+ * @param {{ servicesArch?: boolean, minimalApi?: boolean }} [opts]
  * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
  */
-function planUsersBackend(ns) {
-  const base = (...segments) => paths.application('Features', 'Users', ...segments);
+function planUsersBackend(ns, { servicesArch = false, minimalApi = false } = {}) {
+  const dtoNamespace = servicesArch
+    ? `${ns}.Application.Modules.Users.DTOs`
+    : `${ns}.Application.Features.Users.DTOs`;
 
-  return [
-    { relativePath: base('DTOs', 'UserDto.cs'), contents: renderUserDto(ns) },
+  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
+  const files = [
     {
       relativePath: paths.application('Abstractions', 'Identity', 'IUserDirectory.cs'),
-      contents: renderUserDirectoryAbstraction(ns),
-    },
-    { relativePath: base('Queries', 'Search', 'SearchUsersQuery.cs'), contents: renderSearchQuery(ns) },
-    {
-      relativePath: base('Queries', 'Search', 'SearchUsersQueryHandler.cs'),
-      contents: renderSearchHandler(ns),
-    },
-    {
-      relativePath: base('Queries', 'Search', 'SearchUsersQueryValidator.cs'),
-      contents: renderSearchValidator(ns),
-    },
-    { relativePath: base('Queries', 'GetById', 'GetUserByIdQuery.cs'), contents: renderGetByIdQuery(ns) },
-    {
-      relativePath: base('Queries', 'GetById', 'GetUserByIdQueryHandler.cs'),
-      contents: renderGetByIdHandler(ns),
-    },
-    { relativePath: base('Commands', 'Create', 'CreateUserCommand.cs'), contents: renderCreateCommand(ns) },
-    {
-      relativePath: base('Commands', 'Create', 'CreateUserCommandHandler.cs'),
-      contents: renderCreateHandler(ns),
-    },
-    {
-      relativePath: base('Commands', 'Create', 'CreateUserCommandValidator.cs'),
-      contents: renderCreateValidator(ns),
-    },
-    { relativePath: base('Commands', 'Update', 'UpdateUserCommand.cs'), contents: renderUpdateCommand(ns) },
-    {
-      relativePath: base('Commands', 'Update', 'UpdateUserCommandHandler.cs'),
-      contents: renderUpdateHandler(ns),
-    },
-    {
-      relativePath: base('Commands', 'Update', 'UpdateUserCommandValidator.cs'),
-      contents: renderUpdateValidator(ns),
-    },
-    {
-      relativePath: base('Commands', 'ChangeRoles', 'ChangeUserRolesCommand.cs'),
-      contents: renderChangeRolesCommand(ns),
-    },
-    {
-      relativePath: base('Commands', 'ChangeRoles', 'ChangeUserRolesCommandHandler.cs'),
-      contents: renderChangeRolesHandler(ns),
-    },
-    {
-      relativePath: base('Commands', 'ChangeRoles', 'ChangeUserRolesCommandValidator.cs'),
-      contents: renderChangeRolesValidator(ns),
-    },
-    {
-      relativePath: paths.api('Controllers', 'UsersController.cs'),
-      contents: renderController(ns),
+      contents: renderUserDirectoryAbstraction(ns, dtoNamespace),
     },
     {
       relativePath: paths.infrastructure('Identity', 'Services', 'UserDirectory.cs'),
-      contents: renderUserDirectoryImplementation(ns),
+      contents: renderUserDirectoryImplementation(ns, dtoNamespace),
     },
   ];
+
+  if (servicesArch) {
+    const mod = (...segments) => paths.application('Modules', 'Users', ...segments);
+    files.push(
+      { relativePath: mod('DTOs', 'UserDto.cs'), contents: renderUserDto(ns, dtoNamespace) },
+      { relativePath: mod('DTOs', 'UserRequests.cs'), contents: renderUsersServiceRequests(ns) },
+      { relativePath: mod('Validators', 'UserRequestValidators.cs'), contents: renderUsersServiceValidators(ns) },
+      { relativePath: mod('Interfaces', 'IUsersService.cs'), contents: renderUsersServiceInterface(ns) },
+      { relativePath: mod('Services', 'UsersService.cs'), contents: renderUsersServiceImplementation(ns) },
+    );
+  } else {
+    const base = (...segments) => paths.application('Features', 'Users', ...segments);
+    files.push(
+      { relativePath: base('DTOs', 'UserDto.cs'), contents: renderUserDto(ns, dtoNamespace) },
+      { relativePath: base('Queries', 'Search', 'SearchUsersQuery.cs'), contents: renderSearchQuery(ns) },
+      {
+        relativePath: base('Queries', 'Search', 'SearchUsersQueryHandler.cs'),
+        contents: renderSearchHandler(ns),
+      },
+      {
+        relativePath: base('Queries', 'Search', 'SearchUsersQueryValidator.cs'),
+        contents: renderSearchValidator(ns),
+      },
+      { relativePath: base('Queries', 'GetById', 'GetUserByIdQuery.cs'), contents: renderGetByIdQuery(ns) },
+      {
+        relativePath: base('Queries', 'GetById', 'GetUserByIdQueryHandler.cs'),
+        contents: renderGetByIdHandler(ns),
+      },
+      { relativePath: base('Commands', 'Create', 'CreateUserCommand.cs'), contents: renderCreateCommand(ns) },
+      {
+        relativePath: base('Commands', 'Create', 'CreateUserCommandHandler.cs'),
+        contents: renderCreateHandler(ns),
+      },
+      {
+        relativePath: base('Commands', 'Create', 'CreateUserCommandValidator.cs'),
+        contents: renderCreateValidator(ns),
+      },
+      { relativePath: base('Commands', 'Update', 'UpdateUserCommand.cs'), contents: renderUpdateCommand(ns) },
+      {
+        relativePath: base('Commands', 'Update', 'UpdateUserCommandHandler.cs'),
+        contents: renderUpdateHandler(ns),
+      },
+      {
+        relativePath: base('Commands', 'Update', 'UpdateUserCommandValidator.cs'),
+        contents: renderUpdateValidator(ns),
+      },
+      {
+        relativePath: base('Commands', 'ChangeRoles', 'ChangeUserRolesCommand.cs'),
+        contents: renderChangeRolesCommand(ns),
+      },
+      {
+        relativePath: base('Commands', 'ChangeRoles', 'ChangeUserRolesCommandHandler.cs'),
+        contents: renderChangeRolesHandler(ns),
+      },
+      {
+        relativePath: base('Commands', 'ChangeRoles', 'ChangeUserRolesCommandValidator.cs'),
+        contents: renderChangeRolesValidator(ns),
+      },
+    );
+  }
+
+  if (minimalApi) {
+    files.push({
+      relativePath: paths.api('Endpoints', 'Users', 'UserEndpoints.cs'),
+      contents: renderMinimalApiEndpoints(ns, servicesArch),
+    });
+  } else {
+    files.push({
+      relativePath: paths.api('Controllers', 'UsersController.cs'),
+      contents: renderController(ns, servicesArch),
+    });
+  }
+
+  return files;
 }
 
 /**
  * @param {string} ns
+ * @param {string} [dtoNamespace]
  */
-function renderUserDto(ns) {
-  return `namespace ${ns}.Application.Features.Users.DTOs;
+function renderUserDto(ns, dtoNamespace = `${ns}.Application.Features.Users.DTOs`) {
+  return `namespace ${dtoNamespace};
 
 /// <summary>
 /// Safe projection of an identity user. Never includes password hashes,
@@ -232,11 +290,12 @@ public sealed record UserDto
 
 /**
  * @param {string} ns
+ * @param {string} [dtoNamespace]
  */
-function renderUserDirectoryAbstraction(ns) {
+function renderUserDirectoryAbstraction(ns, dtoNamespace = `${ns}.Application.Features.Users.DTOs`) {
   return `using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.Users.DTOs;
+using ${dtoNamespace};
 
 namespace ${ns}.Application.Abstractions.Identity;
 
@@ -701,10 +760,306 @@ public static partial class Router
 /**
  * @param {string} ns
  */
-function renderController(ns) {
+function renderUsersServiceRequests(ns) {
+  return `using ${ns}.Application.Common.Models;
+
+namespace ${ns}.Application.Modules.Users.DTOs;
+
+public sealed class SearchUsersRequest : SearchRequest
+{
+    public string? Role { get; init; }
+
+    public bool? IsActive { get; init; }
+}
+
+public sealed record CreateUserRequest
+{
+    public string UserName { get; init; } = string.Empty;
+
+    public string Email { get; init; } = string.Empty;
+
+    public string Password { get; init; } = string.Empty;
+
+    public IReadOnlyList<string> Roles { get; init; } = Array.Empty<string>();
+}
+
+public sealed record UpdateUserRequest
+{
+    public Guid Id { get; init; }
+
+    public string Email { get; init; } = string.Empty;
+
+    public bool EmailConfirmed { get; init; }
+
+    public bool IsActive { get; init; }
+}
+
+public sealed record ChangeUserRolesRequest
+{
+    public Guid Id { get; init; }
+
+    public IReadOnlyList<string> Roles { get; init; } = Array.Empty<string>();
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderUsersServiceValidators(ns) {
+  return `using FluentValidation;
+using ${ns}.Application.Common.Models;
+using ${ns}.Application.Modules.Users.DTOs;
+
+namespace ${ns}.Application.Modules.Users.Validators;
+
+public sealed class SearchUsersRequestValidator : AbstractValidator<SearchUsersRequest>
+{
+    public SearchUsersRequestValidator()
+    {
+        RuleFor(request => request.Page).GreaterThanOrEqualTo(1);
+        RuleFor(request => request.PageSize).InclusiveBetween(1, PaginationRequest.MaxPageSize);
+    }
+}
+
+public sealed class CreateUserRequestValidator : AbstractValidator<CreateUserRequest>
+{
+    public CreateUserRequestValidator()
+    {
+        RuleFor(request => request.UserName).NotEmpty().MaximumLength(256);
+        RuleFor(request => request.Email).NotEmpty().EmailAddress().MaximumLength(256);
+        RuleFor(request => request.Password).NotEmpty().MinimumLength(8).MaximumLength(128);
+        RuleForEach(request => request.Roles).NotEmpty();
+    }
+}
+
+public sealed class UpdateUserRequestValidator : AbstractValidator<UpdateUserRequest>
+{
+    public UpdateUserRequestValidator()
+    {
+        RuleFor(request => request.Id).NotEmpty();
+        RuleFor(request => request.Email).NotEmpty().EmailAddress().MaximumLength(256);
+    }
+}
+
+public sealed class ChangeUserRolesRequestValidator : AbstractValidator<ChangeUserRolesRequest>
+{
+    public ChangeUserRolesRequestValidator()
+    {
+        RuleFor(request => request.Id).NotEmpty();
+        RuleForEach(request => request.Roles).NotEmpty();
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderUsersServiceInterface(ns) {
+  return `using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Modules.Users.DTOs;
+
+namespace ${ns}.Application.Modules.Users.Interfaces;
+
+public interface IUsersService
+{
+    Task<Result<PaginationResult<UserDto>>> SearchAsync(
+        SearchUsersRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<UserDto>> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<UserDto>> CreateAsync(
+        CreateUserRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<UserDto>> UpdateAsync(
+        UpdateUserRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<UserDto>> ChangeRolesAsync(
+        ChangeUserRolesRequest request,
+        CancellationToken cancellationToken = default);
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderUsersServiceImplementation(ns) {
+  return `using ${ns}.Application.Abstractions.Identity;
+using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Modules.Users.DTOs;
+using ${ns}.Application.Modules.Users.Interfaces;
+
+namespace ${ns}.Application.Modules.Users.Services;
+
+public sealed class UsersService : IUsersService
+{
+    private readonly IUserDirectory _directory;
+
+    public UsersService(IUserDirectory directory)
+    {
+        _directory = directory;
+    }
+
+    public async Task<Result<PaginationResult<UserDto>>> SearchAsync(
+        SearchUsersRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var criteria = new UserSearchCriteria(
+            request.Page,
+            request.PageSize,
+            request.SearchTerm,
+            request.Role,
+            request.IsActive,
+            request.SortBy,
+            request.SortDirection);
+
+        var result = await _directory.SearchAsync(criteria, cancellationToken);
+        return Result.Success(result);
+    }
+
+    public async Task<Result<UserDto>> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await _directory.GetByIdAsync(id, cancellationToken);
+        if (user is null)
+        {
+            return Result.Failure<UserDto>(
+                Error.NotFound("User.NotFound", $"User '{id}' was not found."));
+        }
+
+        return Result.Success(user);
+    }
+
+    public Task<Result<UserDto>> CreateAsync(
+        CreateUserRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var input = new CreateUserInput(
+            request.UserName,
+            request.Email,
+            request.Password,
+            request.Roles);
+
+        return _directory.CreateAsync(input, cancellationToken);
+    }
+
+    public Task<Result<UserDto>> UpdateAsync(
+        UpdateUserRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var input = new UpdateUserInput(
+            request.Id,
+            request.Email,
+            request.EmailConfirmed,
+            request.IsActive);
+
+        return _directory.UpdateAsync(input, cancellationToken);
+    }
+
+    public Task<Result<UserDto>> ChangeRolesAsync(
+        ChangeUserRolesRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return _directory.ChangeRolesAsync(request.Id, request.Roles, cancellationToken);
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ * @param {boolean} [servicesArch]
+ */
+function renderController(ns, servicesArch = false) {
+  if (servicesArch) {
+    return `using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using ${ns}.API.Attributes;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Common.Authorization;
+using ${ns}.Application.Modules.Users.DTOs;
+using ${ns}.Application.Modules.Users.Interfaces;
+
+namespace ${ns}.API.Controllers;
+
+[ApiController]
+[Authorize]
+public sealed class UsersController : ApiControllerBase
+{
+    private readonly IUsersService _usersService;
+
+    public UsersController(IUsersService usersService)
+    {
+        _usersService = usersService;
+    }
+
+    [HasPermission(PermissionConstants.UsersView)]
+    [HttpPost(Router.Users.Search)]
+    public async Task<IActionResult> Search(
+        [FromBody] SearchUsersRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _usersService.SearchAsync(request, cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HasPermission(PermissionConstants.UsersView)]
+    [HttpGet(Router.Users.ById)]
+    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _usersService.GetByIdAsync(id, cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HasPermission(PermissionConstants.UsersManage)]
+    [HttpPost(Router.Users.Create)]
+    public async Task<IActionResult> Create(
+        [FromBody] CreateUserRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _usersService.CreateAsync(request, cancellationToken);
+        return ToCreatedResult(result);
+    }
+
+    [HasPermission(PermissionConstants.UsersManage)]
+    [HttpPut(Router.Users.Update)]
+    public async Task<IActionResult> Update(
+        Guid id,
+        [FromBody] UpdateUserRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _usersService.UpdateAsync(request with { Id = id }, cancellationToken);
+        return ToActionResult(result);
+    }
+
+    [HasPermission(PermissionConstants.UsersManage)]
+    [HttpPut(Router.Users.ChangeRoles)]
+    public async Task<IActionResult> ChangeRoles(
+        Guid id,
+        [FromBody] ChangeUserRolesRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _usersService.ChangeRolesAsync(request with { Id = id }, cancellationToken);
+        return ToActionResult(result);
+    }
+}
+`;
+  }
+
   return `using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ${ns}.API.Attributes;
 using ${ns}.Application.Common.Authorization;
 using ${ns}.API.Contracts;
 using ${ns}.Application.Features.Users.Commands.ChangeRoles;
@@ -780,17 +1135,188 @@ public sealed class UsersController : ApiControllerBase
 }
 
 /**
+ * @param {string} ns
+ * @param {boolean} servicesArch
+ */
+function renderMinimalApiEndpoints(ns, servicesArch) {
+  if (servicesArch) {
+    return `using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using ${ns}.API.Authorization;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Common.Authorization;
+using ${ns}.Application.Modules.Users.DTOs;
+using ${ns}.Application.Modules.Users.Interfaces;
+
+namespace ${ns}.API.Endpoints.Users;
+
+public static class UserEndpoints
+{
+    public static IEndpointRouteBuilder MapUserEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapPost(Router.Users.Search, async (
+            SearchUsersRequest request,
+            IUsersService usersService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await usersService.SearchAsync(request, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersView)
+        .WithTags("Users");
+
+        app.MapGet(Router.Users.ById, async (
+            Guid id,
+            IUsersService usersService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await usersService.GetByIdAsync(id, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.NotFound(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersView)
+        .WithTags("Users");
+
+        app.MapPost(Router.Users.Create, async (
+            CreateUserRequest request,
+            IUsersService usersService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await usersService.CreateAsync(request, cancellationToken);
+            return result.IsSuccess
+                ? Results.Created($"{Router.Users.Root}/{result.Value.Id}", result.Value)
+                : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersManage)
+        .WithTags("Users");
+
+        app.MapPut(Router.Users.Update, async (
+            Guid id,
+            UpdateUserRequest request,
+            IUsersService usersService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await usersService.UpdateAsync(request with { Id = id }, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersManage)
+        .WithTags("Users");
+
+        app.MapPut(Router.Users.ChangeRoles, async (
+            Guid id,
+            ChangeUserRolesRequest request,
+            IUsersService usersService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await usersService.ChangeRolesAsync(request with { Id = id }, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersManage)
+        .WithTags("Users");
+
+        return app;
+    }
+}
+`;
+  }
+
+  return `using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using ${ns}.API.Authorization;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Common.Authorization;
+using ${ns}.Application.Features.Users.Commands.ChangeRoles;
+using ${ns}.Application.Features.Users.Commands.Create;
+using ${ns}.Application.Features.Users.Commands.Update;
+using ${ns}.Application.Features.Users.Queries.GetById;
+using ${ns}.Application.Features.Users.Queries.Search;
+
+namespace ${ns}.API.Endpoints.Users;
+
+public static class UserEndpoints
+{
+    public static IEndpointRouteBuilder MapUserEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapPost(Router.Users.Search, async (
+            SearchUsersQuery query,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(query, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersView)
+        .WithTags("Users");
+
+        app.MapGet(Router.Users.ById, async (
+            Guid id,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new GetUserByIdQuery(id), cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.NotFound(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersView)
+        .WithTags("Users");
+
+        app.MapPost(Router.Users.Create, async (
+            CreateUserCommand command,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(command, cancellationToken);
+            return result.IsSuccess
+                ? Results.Created($"{Router.Users.Root}/{result.Value.Id}", result.Value)
+                : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersManage)
+        .WithTags("Users");
+
+        app.MapPut(Router.Users.Update, async (
+            Guid id,
+            UpdateUserCommand command,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(command with { Id = id }, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersManage)
+        .WithTags("Users");
+
+        app.MapPut(Router.Users.ChangeRoles, async (
+            Guid id,
+            ChangeUserRolesCommand command,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(command with { Id = id }, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })
+        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.UsersManage)
+        .WithTags("Users");
+
+        return app;
+    }
+}
+`;
+}
+
+/**
  * The Infrastructure adapter over ASP.NET Core Identity. Depends on the auth
  * module's ApplicationUser (IdentityUser&lt;Guid&gt;) and ApplicationRole types.
  * @param {string} ns
+ * @param {string} [dtoNamespace]
  */
-function renderUserDirectoryImplementation(ns) {
+function renderUserDirectoryImplementation(ns, dtoNamespace = `${ns}.Application.Features.Users.DTOs`) {
   return `using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Identity;
 using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.Users.DTOs;
+using ${dtoNamespace};
 using ${ns}.Infrastructure.Identity.Entities;
 
 namespace ${ns}.Infrastructure.Identity.Services;
@@ -1020,39 +1546,57 @@ public sealed class UserDirectory : IUserDirectory
 
 /**
  * @param {object} config
+ * @param {'redux' | 'zustand' | 'none'} [reactState]
  * @returns {{ relativePath: string, contents: string }[]}
  */
-function planUsersReact(config) {
+function planUsersReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('users', ...segments);
   /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'user.types.ts'), contents: reactTypes() },
     { relativePath: mod('services', 'users.routes.ts'), contents: reactRoutes() },
     { relativePath: mod('services', 'users.service.ts'), contents: reactService() },
-    { relativePath: mod('slices', 'thunks', 'getUsers.thunk.ts'), contents: reactGetUsersThunk() },
-    {
-      relativePath: mod('slices', 'thunks', 'getUserById.thunk.ts'),
-      contents: reactGetByIdThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'createUser.thunk.ts'),
-      contents: reactCreateThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'updateUser.thunk.ts'),
-      contents: reactUpdateThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'changeUserRoles.thunk.ts'),
-      contents: reactChangeRolesThunk(),
-    },
-    { relativePath: mod('slices', 'users.slice.ts'), contents: reactSlice() },
-    { relativePath: mod('hooks', 'useUsersController.ts'), contents: reactController() },
+  ];
+
+  if (reactState === 'redux') {
+    files.push(
+      { relativePath: mod('slices', 'thunks', 'getUsers.thunk.ts'), contents: reactGetUsersThunk() },
+      {
+        relativePath: mod('slices', 'thunks', 'getUserById.thunk.ts'),
+        contents: reactGetByIdThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'createUser.thunk.ts'),
+        contents: reactCreateThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'updateUser.thunk.ts'),
+        contents: reactUpdateThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'changeUserRoles.thunk.ts'),
+        contents: reactChangeRolesThunk(),
+      },
+      { relativePath: mod('slices', 'users.slice.ts'), contents: reactSlice() },
+      { relativePath: mod('hooks', 'useUsersController.ts'), contents: reactController() },
+    );
+  } else if (reactState === 'zustand') {
+    files.push(
+      { relativePath: mod('store', 'useUsersStore.ts'), contents: reactZustandStore() },
+      { relativePath: mod('hooks', 'useUsersController.ts'), contents: reactZustandController() },
+    );
+  } else {
+    files.push(
+      { relativePath: mod('hooks', 'useUsersController.ts'), contents: reactLocalController() },
+    );
+  }
+
+  files.push(
     { relativePath: mod('components', 'UserTable.tsx'), contents: reactTable() },
     { relativePath: mod('components', 'UserRolesDialog.tsx'), contents: reactRolesDialog() },
     { relativePath: mod('pages', 'UsersPage.tsx'), contents: reactListPage() },
-    { relativePath: mod('index.ts'), contents: reactIndex() },
-  ];
+    { relativePath: mod('index.ts'), contents: reactIndex(reactState) },
+  );
 
   if (isNext(config)) {
     files.push({
@@ -1772,9 +2316,301 @@ export const usersRoute = {
 `;
 }
 
-function reactIndex() {
-  return `export { default as usersReducer } from "./slices/users.slice";
-export { default as UsersPage } from "./pages/UsersPage";
+function reactZustandStore() {
+  return `import { create } from "zustand";
+import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import type { UserSummary } from "../types/user.types";
+
+type UsersStoreState = {
+  items: UserSummary[];
+  selected: UserSummary | null;
+  pagination: PaginationResult<UserSummary> | null;
+  isLoading: boolean;
+  isSubmitting: boolean;
+  error: string | null;
+  setPageResult: (result: PaginationResult<UserSummary>) => void;
+  setSelected: (user: UserSummary | null) => void;
+  upsertUser: (user: UserSummary) => void;
+  setLoading: (loading: boolean) => void;
+  setSubmitting: (submitting: boolean) => void;
+  setError: (error: string | null) => void;
+};
+
+export const useUsersStore = create<UsersStoreState>((set) => ({
+  items: [],
+  selected: null,
+  pagination: null,
+  isLoading: false,
+  isSubmitting: false,
+  error: null,
+  setPageResult: (result) =>
+    set({ items: result.data, pagination: result, isLoading: false, error: null }),
+  setSelected: (selected) => set({ selected }),
+  upsertUser: (user) =>
+    set((state) => ({
+      selected: user,
+      isSubmitting: false,
+      error: null,
+      items: state.items.some((item) => item.id === user.id)
+        ? state.items.map((item) => (item.id === user.id ? user : item))
+        : [user, ...state.items],
+    })),
+  setLoading: (isLoading) => set({ isLoading }),
+  setSubmitting: (isSubmitting) => set({ isSubmitting }),
+  setError: (error) => set({ error, isLoading: false, isSubmitting: false }),
+}));
+`;
+}
+
+function reactZustandController() {
+  return `"use client";
+
+import { useCallback } from "react";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import { notify } from "@/shared/utils/toast";
+import { usersService } from "../services/users.service";
+import { useUsersStore } from "../store/useUsersStore";
+import type {
+  ChangeUserRolesRequest,
+  CreateUserRequest,
+  UpdateUserRequest,
+  UserSearchRequest,
+} from "../types/user.types";
+
+export function useUsersController() {
+  const items = useUsersStore((s) => s.items);
+  const selected = useUsersStore((s) => s.selected);
+  const pagination = useUsersStore((s) => s.pagination);
+  const isLoading = useUsersStore((s) => s.isLoading);
+  const isSubmitting = useUsersStore((s) => s.isSubmitting);
+  const error = useUsersStore((s) => s.error);
+  const setPageResult = useUsersStore((s) => s.setPageResult);
+  const upsertUser = useUsersStore((s) => s.upsertUser);
+  const setLoading = useUsersStore((s) => s.setLoading);
+  const setSubmitting = useUsersStore((s) => s.setSubmitting);
+  const setError = useUsersStore((s) => s.setError);
+
+  const load = useCallback(
+    async (request: UserSearchRequest) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await usersService.search(request);
+        setPageResult(result);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      }
+    },
+    [setError, setLoading, setPageResult],
+  );
+
+  const create = useCallback(
+    async (input: CreateUserRequest) => {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const created = await usersService.create(input);
+        upsertUser(created);
+        notify.success("User created");
+        return created;
+      } catch (err) {
+        const message = getErrorMessage(err);
+        setError(message);
+        notify.error(message);
+        return null;
+      }
+    },
+    [setError, setSubmitting, upsertUser],
+  );
+
+  const update = useCallback(
+    async (input: UpdateUserRequest) => {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const updated = await usersService.update(input);
+        upsertUser(updated);
+        notify.success("User updated");
+        return updated;
+      } catch (err) {
+        const message = getErrorMessage(err);
+        setError(message);
+        notify.error(message);
+        return null;
+      }
+    },
+    [setError, setSubmitting, upsertUser],
+  );
+
+  const setRoles = useCallback(
+    async (input: ChangeUserRolesRequest) => {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const updated = await usersService.changeRoles(input);
+        upsertUser(updated);
+        notify.success("Roles updated");
+        return updated;
+      } catch (err) {
+        const message = getErrorMessage(err);
+        setError(message);
+        notify.error(message);
+        return null;
+      }
+    },
+    [setError, setSubmitting, upsertUser],
+  );
+
+  return {
+    items,
+    selected,
+    pagination,
+    isLoading,
+    isSubmitting,
+    error,
+    load,
+    create,
+    update,
+    setRoles,
+  };
+}
+`;
+}
+
+function reactLocalController() {
+  return `"use client";
+
+import { useCallback, useState } from "react";
+import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import { notify } from "@/shared/utils/toast";
+import { usersService } from "../services/users.service";
+import type {
+  ChangeUserRolesRequest,
+  CreateUserRequest,
+  UpdateUserRequest,
+  UserSearchRequest,
+  UserSummary,
+} from "../types/user.types";
+
+export function useUsersController() {
+  const [items, setItems] = useState<UserSummary[]>([]);
+  const [selected, setSelected] = useState<UserSummary | null>(null);
+  const [pagination, setPagination] = useState<PaginationResult<UserSummary> | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const upsert = useCallback((user: UserSummary) => {
+    setSelected(user);
+    setItems((current) =>
+      current.some((item) => item.id === user.id)
+        ? current.map((item) => (item.id === user.id ? user : item))
+        : [user, ...current],
+    );
+  }, []);
+
+  const load = useCallback(async (request: UserSearchRequest) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await usersService.search(request);
+      setItems(result.data);
+      setPagination(result);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const create = useCallback(
+    async (input: CreateUserRequest) => {
+      setIsSubmitting(true);
+      setError(null);
+      try {
+        const created = await usersService.create(input);
+        upsert(created);
+        notify.success("User created");
+        return created;
+      } catch (err) {
+        const message = getErrorMessage(err);
+        setError(message);
+        notify.error(message);
+        return null;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [upsert],
+  );
+
+  const update = useCallback(
+    async (input: UpdateUserRequest) => {
+      setIsSubmitting(true);
+      setError(null);
+      try {
+        const updated = await usersService.update(input);
+        upsert(updated);
+        notify.success("User updated");
+        return updated;
+      } catch (err) {
+        const message = getErrorMessage(err);
+        setError(message);
+        notify.error(message);
+        return null;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [upsert],
+  );
+
+  const setRoles = useCallback(
+    async (input: ChangeUserRolesRequest) => {
+      setIsSubmitting(true);
+      setError(null);
+      try {
+        const updated = await usersService.changeRoles(input);
+        upsert(updated);
+        notify.success("Roles updated");
+        return updated;
+      } catch (err) {
+        const message = getErrorMessage(err);
+        setError(message);
+        notify.error(message);
+        return null;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [upsert],
+  );
+
+  return {
+    items,
+    selected,
+    pagination,
+    isLoading,
+    isSubmitting,
+    error,
+    load,
+    create,
+    update,
+    setRoles,
+  };
+}
+`;
+}
+
+function reactIndex(reactState = 'redux') {
+  const stateExport =
+    reactState === 'redux'
+      ? 'export { default as usersReducer } from "./slices/users.slice";\n'
+      : reactState === 'zustand'
+        ? 'export { useUsersStore } from "./store/useUsersStore";\n'
+        : '';
+  return `${stateExport}export { default as UsersPage } from "./pages/UsersPage";
 export { useUsersController } from "./hooks/useUsersController";
 export { usersService } from "./services/users.service";
 export { usersApiRoutes, usersAppRoutes } from "./services/users.routes";

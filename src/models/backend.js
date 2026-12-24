@@ -41,7 +41,52 @@ export function defaultBackendSelection() {
   };
 }
 
-const IDENTITY_AUTHENTICATIONS = new Set(['identity-jwt', 'identity', 'identity-cookie', 'identity-cookies']);
+const JWT_AUTHENTICATIONS = new Set(['identity-jwt', 'jwt']);
+const COOKIE_AUTHENTICATIONS = new Set(['identity', 'identity-cookie', 'identity-cookies', 'cookies']);
+
+/**
+ * Normalize an authentication value (canonical or alias) to Flatron's canonical
+ * internal representation: `'identity-jwt' | 'identity' | 'none'`.
+ *
+ * @param {unknown} authentication
+ * @param {'identity-jwt' | 'identity' | 'none'} [fallback='none']
+ * @returns {'identity-jwt' | 'identity' | 'none'}
+ */
+export function normalizeAuthenticationMode(authentication, fallback = 'none') {
+  if (authentication == null || authentication === '') {
+    return fallback;
+  }
+
+  const normalized = String(authentication).trim().toLowerCase();
+  if (JWT_AUTHENTICATIONS.has(normalized)) {
+    return 'identity-jwt';
+  }
+  if (COOKIE_AUTHENTICATIONS.has(normalized)) {
+    return 'identity';
+  }
+  if (normalized === 'none') {
+    return 'none';
+  }
+  return fallback;
+}
+
+/**
+ * Returns true when the authentication mode represents Identity + JWT.
+ * @param {unknown} authentication
+ * @returns {boolean}
+ */
+export function isJwtAuthMode(authentication) {
+  return normalizeAuthenticationMode(authentication) === 'identity-jwt';
+}
+
+/**
+ * Returns true when the authentication mode represents Identity + Cookies.
+ * @param {unknown} authentication
+ * @returns {boolean}
+ */
+export function isCookieAuthMode(authentication) {
+  return normalizeAuthenticationMode(authentication) === 'identity';
+}
 
 /**
  * ASP.NET Identity stores (users, roles, claims) require EF Core.
@@ -49,7 +94,7 @@ const IDENTITY_AUTHENTICATIONS = new Set(['identity-jwt', 'identity', 'identity-
  * @param {string} [authentication]
  */
 export function identityRequiresEfCore(authentication) {
-  return IDENTITY_AUTHENTICATIONS.has(authentication);
+  return normalizeAuthenticationMode(authentication) !== 'none';
 }
 
 /**
@@ -58,7 +103,7 @@ export function identityRequiresEfCore(authentication) {
  * @param {string} [authentication]
  */
 export function shouldGenerateIdentityArtifacts(authentication) {
-  return Boolean(authentication) && authentication !== 'none';
+  return normalizeAuthenticationMode(authentication) !== 'none';
 }
 
 /**
@@ -68,7 +113,7 @@ export function shouldGenerateIdentityArtifacts(authentication) {
 export function assertBackendCompatibility(backend = {}) {
   const presentation = backend.presentation ?? 'controllers';
   const orm = backend.orm ?? 'efcore';
-  const authentication = backend.authentication ?? 'none';
+  const authentication = normalizeAuthenticationMode(backend.authentication, 'none');
 
   if (orm === 'dapper' && identityRequiresEfCore(authentication)) {
     throw new Error(
@@ -76,7 +121,7 @@ export function assertBackendCompatibility(backend = {}) {
     );
   }
 
-  if ((presentation === 'mvc' || presentation === 'razor-pages') && authentication === 'identity-jwt') {
+  if ((presentation === 'mvc' || presentation === 'razor-pages') && isJwtAuthMode(authentication)) {
     throw new Error(
       'MVC and Razor Pages support cookie authentication (Identity + Cookies), not JWT-only.',
     );
@@ -125,9 +170,9 @@ export function describeBackend(backend) {
     parts.push('SQLite');
   }
 
-  if (backend.authentication === 'identity-jwt') {
+  if (isJwtAuthMode(backend.authentication)) {
     parts.push('Identity + JWT');
-  } else if (backend.authentication === 'identity' || backend.authentication === 'identity-cookie') {
+  } else if (isCookieAuthMode(backend.authentication)) {
     parts.push('Identity + Cookies');
   }
 

@@ -2,6 +2,8 @@ import {
   finalizePlan,
   paths,
   isReact,
+  isMinimalApi,
+  minimalApiProgramUpdate,
   dbSetUpdates,
   moduleRegistrationFile,
   reactDashboardNavUpdate,
@@ -136,9 +138,58 @@ public static class LanguageSeeder
 `,
   });
 
-  files.push({
-    relativePath: paths.api('Controllers', 'LanguagesController.cs'),
-    contents: `using Microsoft.AspNetCore.Mvc;
+  if (isMinimalApi(config)) {
+    files.push({
+      relativePath: paths.api('Endpoints', 'Languages', 'LanguageEndpoints.cs'),
+      contents: `using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Application.Common.Models;
+using ${ns}.Domain.Entities;
+
+namespace ${ns}.API.Endpoints.Languages;
+
+public static class LanguageEndpoints
+{
+    public static IEndpointRouteBuilder MapLanguageEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet(Router.Languages.Lookup, async (IApplicationDbContext db, CancellationToken ct) =>
+        {
+            var items = await db.Set<Language>().AsNoTracking()
+                .Where(l => l.IsActive)
+                .OrderBy(l => l.SortOrder)
+                .Select(l => new LookupItemDto { Id = l.Id, DisplayName = l.NativeName })
+                .Take(100)
+                .ToListAsync(ct);
+            return Results.Ok(items);
+        })
+        .WithTags("Languages");
+
+        app.MapGet(Router.Languages.Root, async (IApplicationDbContext db, CancellationToken ct) =>
+        {
+            var items = await db.Set<Language>().AsNoTracking()
+                .OrderBy(l => l.SortOrder)
+                .ToListAsync(ct);
+            return Results.Ok(items);
+        })
+        .WithTags("Languages");
+
+        return app;
+    }
+}
+`,
+    });
+
+    registryUpdates.push(
+      minimalApiProgramUpdate(ns, 'Languages', 'app.MapLanguageEndpoints();'),
+    );
+  } else {
+    files.push({
+      relativePath: paths.api('Controllers', 'LanguagesController.cs'),
+      contents: `using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.API.Contracts;
 using ${ns}.Application.Abstractions.Persistence;
@@ -176,7 +227,8 @@ public sealed class LanguagesController : ApiControllerBase
     }
 }
 `,
-  });
+    });
+  }
 
   files.push({
     relativePath: paths.application('Common', 'Models', 'LookupItemDto.cs'),

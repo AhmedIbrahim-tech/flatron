@@ -21,6 +21,8 @@ import {
 import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { validateCompatibility } from '../src/cli/validate-options.js';
 import { normalizeBackendOptions } from '../src/cli/normalize-options.js';
+import { resolveOptions } from '../src/cli/prompts.js';
+import { planLocalizationModule } from '../src/module-generator/localization/localization.generator.js';
 
 function makeProductConfig(presentation, architecture) {
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
@@ -553,4 +555,128 @@ test('Full Stack + Minimal API: manifest output and feature planning for React a
   const plannedPaths = plannedBackend.map((f) => f.relativePath.replace(/\\/g, '/'));
   assert.ok(plannedPaths.some((p) => p.includes('API/Endpoints/Customers/CustomerEndpoints.cs')));
   assert.ok(!plannedPaths.some((p) => p.includes('API/Controllers')));
+});
+
+test('resolveOptions preserves explicit minimal-api in Full Stack + --yes and enforces presentation rules', async () => {
+  // 1. Full Stack + Minimal API + --yes via --backend-type
+  const fsMinimal = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'minimal-api', '--yes']),
+  );
+  assert.equal(fsMinimal.mode, 'fullstack');
+  assert.equal(fsMinimal.backend.enabled, true);
+  assert.equal(fsMinimal.backend.presentation, 'minimal-api');
+
+  // 2. Full Stack + Minimal API + --yes via --presentation alias
+  const fsMinimalAlias = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--presentation', 'minimal-api', '--yes']),
+  );
+  assert.equal(fsMinimalAlias.mode, 'fullstack');
+  assert.equal(fsMinimalAlias.backend.presentation, 'minimal-api');
+
+  // 3. Implicit Full Stack + Minimal API + --yes
+  const implicitFsMinimal = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--backend-type', 'minimal-api', '--yes']),
+  );
+  assert.equal(implicitFsMinimal.mode, 'fullstack');
+  assert.equal(implicitFsMinimal.backend.presentation, 'minimal-api');
+
+  // 4. Full Stack + Controllers + --yes
+  const fsControllers = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'controllers', '--yes']),
+  );
+  assert.equal(fsControllers.mode, 'fullstack');
+  assert.equal(fsControllers.backend.presentation, 'controllers');
+
+  // 5. Full Stack without --backend-type + --yes -> defaults to controllers
+  const fsDefault = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--yes']),
+  );
+  assert.equal(fsDefault.mode, 'fullstack');
+  assert.equal(fsDefault.backend.presentation, 'controllers');
+
+  // 6. Backend-Only + Minimal API + --yes
+  const beMinimal = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'backend', '--backend-type', 'minimal-api', '--yes']),
+  );
+  assert.equal(beMinimal.mode, 'backend-only');
+  assert.equal(beMinimal.backend.presentation, 'minimal-api');
+  assert.equal(beMinimal.frontend.enabled, false);
+
+  // 7. Backend-Only without --backend-type + --yes -> defaults to controllers
+  const beDefault = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'backend', '--yes']),
+  );
+  assert.equal(beDefault.mode, 'backend-only');
+  assert.equal(beDefault.backend.presentation, 'controllers');
+
+  // 8. Programmatic resolveOptions without _explicitFlags preserves minimal-api
+  const programmaticFsMinimal = await resolveOptions({
+    projectName: 'MyApp',
+    output: os.tmpdir(),
+    mode: 'fullstack',
+    backendType: 'minimal-api',
+    yes: true,
+  });
+  assert.equal(programmaticFsMinimal.mode, 'fullstack');
+  assert.equal(programmaticFsMinimal.backend.presentation, 'minimal-api');
+
+  // 9. Full Stack + MVC + --yes -> rejected
+  await assert.rejects(
+    () =>
+      resolveOptions(
+        parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'mvc', '--yes']),
+      ),
+    /Full Stack mode only supports Web API \(Controllers or Minimal API\)/,
+  );
+
+  // 10. Full Stack + Razor Pages + --yes -> rejected
+  await assert.rejects(
+    () =>
+      resolveOptions(
+        parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'razor-pages', '--yes']),
+      ),
+    /Full Stack mode only supports Web API \(Controllers or Minimal API\)/,
+  );
+});
+
+test('planLocalizationModule emits Minimal API endpoints when presentation is minimal-api', () => {
+  const minimalManifest = {
+    projectName: 'MinimalLocApp',
+    paths: { backend: 'Backend', frontend: 'Frontend' },
+    backend: { enabled: true, presentation: 'minimal-api', orm: 'efcore' },
+    frontend: { enabled: true, library: 'react', framework: 'next' },
+  };
+  setModuleManifestContext(minimalManifest);
+  const minimalPlan = planLocalizationModule({
+    projectName: 'MinimalLocApp',
+    manifest: minimalManifest,
+    frontendStrategy: { library: 'react', framework: 'next' },
+  });
+  const minimalPaths = minimalPlan.files.map((f) => f.relativePath.replace(/\\/g, '/'));
+  assert.ok(minimalPaths.some((p) => p.endsWith('API/Endpoints/Languages/LanguageEndpoints.cs')));
+  assert.ok(!minimalPaths.some((p) => p.includes('API/Controllers')));
+
+  const programUpdate = minimalPlan.registryUpdates.find((u) =>
+    u.relativePath.replace(/\\/g, '/').endsWith('API/Program.cs'),
+  );
+  assert.ok(programUpdate, 'Localization module should register LanguageEndpoints in Program.cs for minimal-api');
+  const patchedProgram = programUpdate.update('var app = builder.Build();\napp.Run();\n');
+  assert.match(patchedProgram, /using MinimalLocApp\.API\.Endpoints\.Languages;/);
+  assert.match(patchedProgram, /app\.MapLanguageEndpoints\(\);/);
+
+  const controllerManifest = {
+    projectName: 'CtrlLocApp',
+    paths: { backend: 'Backend', frontend: 'Frontend' },
+    backend: { enabled: true, presentation: 'controllers', orm: 'efcore' },
+    frontend: { enabled: true, library: 'react', framework: 'next' },
+  };
+  setModuleManifestContext(controllerManifest);
+  const controllerPlan = planLocalizationModule({
+    projectName: 'CtrlLocApp',
+    manifest: controllerManifest,
+    frontendStrategy: { library: 'react', framework: 'next' },
+  });
+  const controllerPaths = controllerPlan.files.map((f) => f.relativePath.replace(/\\/g, '/'));
+  assert.ok(controllerPaths.some((p) => p.endsWith('API/Controllers/LanguagesController.cs')));
+  assert.ok(!controllerPaths.some((p) => p.includes('API/Endpoints')));
 });

@@ -33,6 +33,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: true,
     changesDatabase: true,
     packages: {
       backend: [
@@ -57,6 +59,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: true,
     changesDatabase: true,
   },
   permissions: {
@@ -74,6 +78,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: false,
     changesDatabase: true,
   },
   audit: {
@@ -91,6 +97,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: true,
     changesDatabase: true,
   },
   notifications: {
@@ -109,6 +117,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: true,
     changesDatabase: true,
   },
   localization: {
@@ -126,6 +136,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: false,
     changesDatabase: true,
   },
   'rich-text': {
@@ -142,6 +154,8 @@ export const MODULES = {
     requiresBackend: false,
     requiresFrontend: true,
     requiresEfCore: false,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: false,
     changesDatabase: false,
     packages: {
       react: ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/extension-link'],
@@ -161,6 +175,8 @@ export const MODULES = {
     requiresBackend: false,
     requiresFrontend: true,
     requiresEfCore: false,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: false,
     changesDatabase: false,
   },
 };
@@ -312,6 +328,9 @@ export function validateModuleCompatibility(moduleId, manifest) {
   const isBackendOnly =
     manifest?.mode === 'backend-only' || manifest?.frontend?.enabled === false;
   const orm = manifest?.backend?.orm ?? 'efcore';
+  const presentation = manifest?.backend?.presentation ?? 'controllers';
+  const frontendLibrary = manifest?.frontend?.library ?? null;
+  const frontendState = manifest?.frontend?.state ?? null;
 
   if (mod.requiresBackend && isFrontendOnly) {
     return {
@@ -332,6 +351,42 @@ export function validateModuleCompatibility(moduleId, manifest) {
       compatible: false,
       reason: `The '${mod.name}' module requires EF Core persistence. The current project uses Dapper-only data access.`,
     };
+  }
+
+  if (
+    mod.requiresApiPresentation &&
+    !isFrontendOnly &&
+    (presentation === 'mvc' || presentation === 'razor-pages')
+  ) {
+    return {
+      compatible: false,
+      reason: `The '${mod.name}' module requires a Web API backend presentation (Controllers or Minimal API). The current project uses "${presentation}".`,
+    };
+  }
+
+  if (
+    mod.requiresAngularNgRx &&
+    !isBackendOnly &&
+    frontendLibrary === 'angular' &&
+    frontendState === 'none'
+  ) {
+    return {
+      compatible: false,
+      reason: `The '${mod.name}' module's Angular UI requires NgRx state management. The current project uses Angular with state "none".`,
+    };
+  }
+
+  // Validate transitive dependencies that are not yet installed
+  for (const depId of resolveModuleInstallOrder(/** @type {ModuleId} */ (moduleId))) {
+    if (depId === moduleId) continue;
+    if (isModuleEnabled(manifest, depId)) continue;
+    const depResult = validateModuleCompatibility(depId, manifest);
+    if (!depResult.compatible) {
+      return {
+        compatible: false,
+        reason: `The '${mod.name}' module depends on '${MODULES[depId].name}', which is incompatible: ${depResult.reason}`,
+      };
+    }
   }
 
   return { compatible: true };

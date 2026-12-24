@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { writeFile } from '../utils/filesystem.js';
 import { describeFrontend } from '../models/frontend.js';
-import { describeBackend } from '../models/backend.js';
+import { isCookieAuthMode, shouldGenerateIdentityArtifacts } from '../models/backend.js';
 import { readPackageMeta } from '../cli/arguments.js';
 import { resolveProjectPaths } from '../utils/project-paths.js';
 
@@ -36,7 +36,7 @@ export async function writeGeneratedReadme(options) {
       `- **Data Access**: ${backend.orm === 'dapper' ? 'Dapper' : backend.orm === 'efcore-dapper' ? 'EF Core + Dapper' : 'Entity Framework Core'}`,
       `- **Database**: ${backend.database === 'postgresql' ? 'PostgreSQL' : backend.database === 'sqlite' ? 'SQLite' : 'SQL Server'}`,
       `- **Logging**: ${backend.logging === 'ilogger' ? 'Built-in ILogger' : 'Serilog'}`,
-      `- **Authentication**: ${backend.authentication === 'none' ? 'None' : backend.authentication === 'identity' ? 'ASP.NET Core Identity' : 'ASP.NET Core Identity + JWT'}`,
+      `- **Authentication**: ${!shouldGenerateIdentityArtifacts(backend.authentication) ? 'None' : isCookieAuthMode(backend.authentication) ? 'ASP.NET Core Identity' : 'ASP.NET Core Identity + JWT'}`,
       backend.realtime === 'signalr' ? '- **Real Time**: SignalR Hubs (`/hubs/app`)' : '',
       backend.backgroundJobs === 'hangfire' ? '- **Background Jobs**: Hangfire Dashboard (`/hangfire`)' : '',
       '',

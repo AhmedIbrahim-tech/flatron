@@ -1,7 +1,9 @@
 import path from 'node:path';
 import { paths, routerUpdate } from '../modules-orchestrator-helpers.js';
 import { upsertContextDbSet } from '../../feature-generator/backend/clean-architecture.js';
-import { assertBackendCompatibility } from '../../models/backend.js';
+import { assertBackendCompatibility, isCookieAuthMode } from '../../models/backend.js';
+
+export { isCookieAuthMode };
 
 /**
  * V4 Authentication module — backend generator.
@@ -61,6 +63,35 @@ export const AUTH_BACKEND_ORCHESTRATION_NOTES = [
 ];
 
 /**
+ * Resolve the effective authentication mode when installing the Auth module.
+ *
+ * Projects created with `--auth none` do not yet have an active authentication mode
+ * in their manifest, so installing the Auth module defaults to `identity-jwt` for
+ * API presentations (controllers / minimal-api) and `identity` (Identity + Cookies)
+ * for server-rendered web presentations (mvc / razor-pages). Existing non-`none`
+ * modes are preserved verbatim.
+ *
+ * @param {object | null | undefined} manifest
+ * @param {string} [explicitAuthMode]
+ * @returns {string}
+ */
+export function resolveEffectiveAuthMode(manifest, explicitAuthMode) {
+  const presentation = manifest?.backend?.presentation ?? 'controllers';
+  const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
+  const configured = manifest?.backend?.authentication;
+
+  if (configured && configured !== 'none') {
+    return configured;
+  }
+
+  if (explicitAuthMode && explicitAuthMode !== 'none') {
+    return explicitAuthMode;
+  }
+
+  return isWeb ? 'identity' : 'identity-jwt';
+}
+
+/**
  * Plan every backend file required by the Authentication module.
  *
  * @param {AuthBackendConfig} config
@@ -75,8 +106,11 @@ export function planAuthBackend(config) {
   }
   const architecture = config?.manifest?.backend?.architecture ?? config?.architecture ?? 'cqrs-mediatr';
   const presentation = config?.manifest?.backend?.presentation ?? config?.presentation ?? 'controllers';
-  const authMode = config?.manifest?.backend?.authentication ?? config?.authMode ?? 'identity-jwt';
-  const isCookieAuth = authMode === 'identity-cookies' || authMode === 'identity-cookie' || authMode === 'identity' || authMode === 'cookies';
+  const authMode = resolveEffectiveAuthMode(
+    config?.manifest ?? { backend: { presentation } },
+    config?.authMode,
+  );
+  const isCookieAuth = isCookieAuthMode(authMode);
   const isJwt = !isCookieAuth;
 
   assertBackendCompatibility({
@@ -287,8 +321,11 @@ export function planAuthRegistryUpdates(config) {
   const ns = requireProjectName(config);
   const presentation = config?.manifest?.backend?.presentation ?? config?.presentation ?? 'controllers';
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
-  const authMode = config?.manifest?.backend?.authentication ?? config?.authMode ?? 'identity-jwt';
-  const isJwt = !(authMode === 'identity-cookies' || authMode === 'identity-cookie' || authMode === 'identity' || authMode === 'cookies');
+  const authMode = resolveEffectiveAuthMode(
+    config?.manifest ?? { backend: { presentation } },
+    config?.authMode,
+  );
+  const isJwt = !isCookieAuthMode(authMode);
   const updates = [];
 
   if (!isWeb) {

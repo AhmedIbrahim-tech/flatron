@@ -1,3 +1,5 @@
+import { normalizeAuthenticationMode } from '../models/backend.js';
+
 /**
  * Normalizes CLI options to internal generator models.
  */
@@ -21,9 +23,8 @@ export function normalizeBackendOptions(raw, mode) {
 
   let database = raw.db ?? raw.database;
 
-  let authentication = raw.auth ?? raw.authMode;
-  if (authentication === 'jwt') authentication = 'identity-jwt';
-  else if (authentication === 'cookies' || authentication === 'identity-cookie' || authentication === 'identity-cookies') authentication = 'identity';
+  const rawAuth = raw.auth ?? raw.authMode;
+  const authentication = rawAuth !== undefined ? normalizeAuthenticationMode(rawAuth, rawAuth) : undefined;
 
   let logging = raw.logging;
   if (logging === 'builtin') logging = 'ilogger';

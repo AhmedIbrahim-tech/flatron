@@ -244,7 +244,8 @@ export function renderDto(config) {
   }
 
   for (const field of groups.mediaSingle) {
-    lines.push(`    public Guid? ${field.foreignKeyName} { get; init; }`);
+    const idType = field.required && !field.nullable ? 'Guid' : 'Guid?';
+    lines.push(`    public ${idType} ${field.foreignKeyName} { get; init; }`);
   }
 
   for (const field of groups.mediaMultiple) {
@@ -677,7 +678,8 @@ export function commandPropertyLines(groups) {
   }
 
   for (const field of groups.mediaSingle) {
-    lines.push(`    public Guid? ${field.foreignKeyName} { get; init; }`);
+    const idType = field.required && !field.nullable ? 'Guid' : 'Guid?';
+    lines.push(`    public ${idType} ${field.foreignKeyName} { get; init; }`);
   }
 
   for (const field of groups.mediaMultiple) {
@@ -723,9 +725,20 @@ export function fkValidationBlocks(config, groups, dtoType) {
 
   if (groups.mediaSingle.length > 0) {
     for (const field of groups.mediaSingle) {
-      blocks.push(`        if (request.${field.foreignKeyName}.HasValue)
+      if (field.required && !field.nullable) {
+        blocks.push(`        var ${toCamelCase(field.name)}Exists = await _dbContext.StoredFiles
+            .AnyAsync(item => item.Id == request.${field.foreignKeyName}, cancellationToken);
+        if (!${toCamelCase(field.name)}Exists)
         {
-            var ${toCamelCase(field.name)}Exists = await _dbContext.Files
+            return Result.Failure<${dtoType}>(
+                Error.NotFound(
+                    "File.NotFound",
+                    $"File '{request.${field.foreignKeyName}}' was not found."));
+        }`);
+      } else {
+        blocks.push(`        if (request.${field.foreignKeyName}.HasValue)
+        {
+            var ${toCamelCase(field.name)}Exists = await _dbContext.StoredFiles
                 .AnyAsync(item => item.Id == request.${field.foreignKeyName}.Value, cancellationToken);
             if (!${toCamelCase(field.name)}Exists)
             {
@@ -735,6 +748,7 @@ export function fkValidationBlocks(config, groups, dtoType) {
                         $"File '{request.${field.foreignKeyName}}' was not found."));
             }
         }`);
+      }
     }
   }
 
@@ -765,7 +779,7 @@ export function collectionLoadBlocks(groups, dtoType) {
 
   for (const field of groups.mediaMultiple) {
     const varName = `${toCamelCase(field.collectionName)}Files`;
-    blocks.push(`        var ${varName} = await _dbContext.Files
+    blocks.push(`        var ${varName} = await _dbContext.StoredFiles
             .Where(item => request.${field.commandIdsName}.Contains(item.Id))
             .ToListAsync(cancellationToken);
         if (${varName}.Count != request.${field.commandIdsName}.Distinct().Count())
@@ -1069,7 +1083,12 @@ export function validationRulesForField(field, requestParam = 'command') {
   if (field.kind === 'file' || field.kind === 'image') {
     if (field.cardinality === 'single' && field.required && !field.nullable) {
       rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.foreignKeyName})
-            .NotNull();`);
+            .NotEmpty();`);
+    }
+    if (field.cardinality === 'multiple' && field.maxFiles != null) {
+      rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.commandIdsName})
+            .Must(ids => ids == null || ids.Count <= ${field.maxFiles})
+            .WithMessage("At most ${field.maxFiles} files are allowed.");`);
     }
     return rules.join('\n\n');
   }

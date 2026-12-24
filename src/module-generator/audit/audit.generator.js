@@ -26,6 +26,12 @@ import {
   isReact,
   isAngular,
   isNext,
+  isServicesArchitecture,
+  isMinimalApi,
+  getReactStateMode,
+  hasAuthConfigured,
+  minimalApiProgramUpdate,
+  applicationServiceRegistrationUpdate,
   dbSetUpdates,
   currentUserAbstraction,
   moduleRegistrationFile,
@@ -45,6 +51,10 @@ import { registerFeaturePermissions } from '../permissions/permissions.generator
  */
 export async function planAuditModule(config) {
   const ns = config.projectName;
+  const servicesArch = isServicesArchitecture(config);
+  const minimalApi = isMinimalApi(config);
+  const reactState = getReactStateMode(config);
+  const hasAuth = hasAuthConfigured(config);
 
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
@@ -62,6 +72,23 @@ export async function planAuditModule(config) {
       { name: 'ById', suffix: '/{id:guid}' },
     ]),
   );
+
+  if (servicesArch) {
+    registryUpdates.push(
+      applicationServiceRegistrationUpdate(
+        ns,
+        'AuditLogs',
+        'AuditLogs',
+        config.manifest?.backend?.mapping ?? 'manual',
+      ),
+    );
+  }
+
+  if (minimalApi) {
+    registryUpdates.push(
+      minimalApiProgramUpdate(ns, 'AuditLogs', 'app.MapAuditLogEndpoints();'),
+    );
+  }
 
   // Decide how to handle the BaseEntity audit-user columns ----------
   const baseEntity = await resolveBaseEntityUpgrade(config);
@@ -97,7 +124,7 @@ export async function planAuditModule(config) {
   });
 
   // Application feature (read-only) --------------------------------
-  files.push(...planAuditApplication(ns));
+  files.push(...planAuditApplication(ns, { servicesArch, minimalApi, hasAuth }));
 
   // DI registration -------------------------------------------------
   const { file: registrationFile, registration } = moduleRegistrationFile({
@@ -120,15 +147,17 @@ export async function planAuditModule(config) {
 
   // Frontend --------------------------------------------------------
   if (isReact(config)) {
-    files.push(...planAuditReact(config));
-    registryUpdates.push({
-      relativePath: paths.client('store', 'generated-reducers.ts'),
-      update: reactReducerUpdate({
-        reducerKey: 'auditLogs',
-        importName: 'auditLogsReducer',
-        importPath: '@/modules/audit/slices/auditLogs.slice',
-      }),
-    });
+    files.push(...planAuditReact(config, reactState));
+    if (reactState === 'redux') {
+      registryUpdates.push({
+        relativePath: paths.client('store', 'generated-reducers.ts'),
+        update: reactReducerUpdate({
+          reducerKey: 'auditLogs',
+          importName: 'auditLogsReducer',
+          importPath: '@/modules/audit/slices/auditLogs.slice',
+        }),
+      });
+    }
     registryUpdates.push({
       relativePath: paths.client('navigation', 'generated-dashboard-nav.ts'),
       update: reactDashboardNavUpdate({
@@ -363,7 +392,7 @@ function renderInterceptor(ns, hasAuditUserFields) {
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using ${ns}.Application.Abstractions;
+using ${ns}.Application.Abstractions.Identity;
 ${baseEntityUsing}using ${ns}.Domain.Entities;
 using ${ns}.Domain.Enums;
 
@@ -391,9 +420,9 @@ public sealed class AuditSaveChangesInterceptor : SaveChangesInterceptor
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never,
     };
 
-    private readonly ICurrentUser _currentUser;
+    private readonly ICurrentUser? _currentUser;
 
-    public AuditSaveChangesInterceptor(ICurrentUser currentUser)
+    public AuditSaveChangesInterceptor(ICurrentUser? currentUser = null)
     {
         _currentUser = currentUser;
     }
@@ -425,7 +454,7 @@ public sealed class AuditSaveChangesInterceptor : SaveChangesInterceptor
 
     private void Capture(DbContext context)
     {
-        var userId = _currentUser.UserId;
+        var userId = _currentUser?.UserId;
         var utcNow = DateTime.UtcNow;
         var logs = new List<AuditLog>();
 
@@ -564,40 +593,88 @@ ${stampBlock}
 
 /**
  * @param {string} ns
+ * @param {{ servicesArch?: boolean, minimalApi?: boolean, hasAuth?: boolean }} [opts]
  * @returns {{ relativePath: string, contents: string }[]}
  */
-function planAuditApplication(ns) {
-  const base = (...segments) => paths.application('Features', 'AuditLogs', ...segments);
+function planAuditApplication(ns, { servicesArch = false, minimalApi = false, hasAuth = true } = {}) {
+  /** @type {{ relativePath: string, contents: string }[]} */
+  const files = [];
 
-  return [
-    { relativePath: base('DTOs', 'AuditLogDto.cs'), contents: renderAuditDto(ns) },
-    { relativePath: base('Mapping', 'AuditLogMappings.cs'), contents: renderAuditMappings(ns) },
-    { relativePath: base('Queries', 'Search', 'SearchAuditLogsQuery.cs'), contents: renderAuditSearchQuery(ns) },
-    {
-      relativePath: base('Queries', 'Search', 'SearchAuditLogsQueryHandler.cs'),
-      contents: renderAuditSearchHandler(ns),
-    },
-    {
-      relativePath: base('Queries', 'Search', 'SearchAuditLogsQueryValidator.cs'),
-      contents: renderAuditSearchValidator(ns),
-    },
-    { relativePath: base('Queries', 'GetById', 'GetAuditLogByIdQuery.cs'), contents: renderAuditGetByIdQuery(ns) },
-    {
-      relativePath: base('Queries', 'GetById', 'GetAuditLogByIdQueryHandler.cs'),
-      contents: renderAuditGetByIdHandler(ns),
-    },
-    {
+  if (servicesArch) {
+    const mod = (...segments) => paths.application('Modules', 'AuditLogs', ...segments);
+    files.push(
+      {
+        relativePath: mod('DTOs', 'AuditLogDto.cs'),
+        contents: renderAuditDto(ns, `${ns}.Application.Modules.AuditLogs.DTOs`),
+      },
+      {
+        relativePath: mod('DTOs', 'AuditLogRequests.cs'),
+        contents: renderAuditServiceRequests(ns),
+      },
+      {
+        relativePath: mod('Mapping', 'AuditLogMappings.cs'),
+        contents: renderAuditMappings(
+          ns,
+          `${ns}.Application.Modules.AuditLogs.DTOs`,
+          `${ns}.Application.Modules.AuditLogs.Mapping`,
+        ),
+      },
+      {
+        relativePath: mod('Validators', 'SearchAuditLogsRequestValidator.cs'),
+        contents: renderAuditServiceValidator(ns),
+      },
+      {
+        relativePath: mod('Interfaces', 'IAuditLogsService.cs'),
+        contents: renderAuditServiceInterface(ns),
+      },
+      {
+        relativePath: mod('Services', 'AuditLogsService.cs'),
+        contents: renderAuditServiceImplementation(ns),
+      },
+    );
+  } else {
+    const base = (...segments) => paths.application('Features', 'AuditLogs', ...segments);
+    files.push(
+      { relativePath: base('DTOs', 'AuditLogDto.cs'), contents: renderAuditDto(ns) },
+      { relativePath: base('Mapping', 'AuditLogMappings.cs'), contents: renderAuditMappings(ns) },
+      { relativePath: base('Queries', 'Search', 'SearchAuditLogsQuery.cs'), contents: renderAuditSearchQuery(ns) },
+      {
+        relativePath: base('Queries', 'Search', 'SearchAuditLogsQueryHandler.cs'),
+        contents: renderAuditSearchHandler(ns),
+      },
+      {
+        relativePath: base('Queries', 'Search', 'SearchAuditLogsQueryValidator.cs'),
+        contents: renderAuditSearchValidator(ns),
+      },
+      { relativePath: base('Queries', 'GetById', 'GetAuditLogByIdQuery.cs'), contents: renderAuditGetByIdQuery(ns) },
+      {
+        relativePath: base('Queries', 'GetById', 'GetAuditLogByIdQueryHandler.cs'),
+        contents: renderAuditGetByIdHandler(ns),
+      },
+    );
+  }
+
+  if (minimalApi) {
+    files.push({
+      relativePath: paths.api('Endpoints', 'AuditLogs', 'AuditLogEndpoints.cs'),
+      contents: renderAuditMinimalApiEndpoints(ns, servicesArch, hasAuth),
+    });
+  } else {
+    files.push({
       relativePath: paths.api('Controllers', 'AuditLogsController.cs'),
-      contents: renderAuditController(ns),
-    },
-  ];
+      contents: renderAuditController(ns, servicesArch, hasAuth),
+    });
+  }
+
+  return files;
 }
 
 /**
  * @param {string} ns
+ * @param {string} [dtoNamespace]
  */
-function renderAuditDto(ns) {
-  return `namespace ${ns}.Application.Features.AuditLogs.DTOs;
+function renderAuditDto(ns, dtoNamespace = `${ns}.Application.Features.AuditLogs.DTOs`) {
+  return `namespace ${dtoNamespace};
 
 public sealed record AuditLogDto
 {
@@ -620,12 +697,18 @@ public sealed record AuditLogDto
 
 /**
  * @param {string} ns
+ * @param {string} [dtoNamespace]
+ * @param {string} [mappingNamespace]
  */
-function renderAuditMappings(ns) {
+function renderAuditMappings(
+  ns,
+  dtoNamespace = `${ns}.Application.Features.AuditLogs.DTOs`,
+  mappingNamespace = `${ns}.Application.Features.AuditLogs.Mapping`,
+) {
   return `using ${ns}.Domain.Entities;
-using ${ns}.Application.Features.AuditLogs.DTOs;
+using ${dtoNamespace};
 
-namespace ${ns}.Application.Features.AuditLogs.Mapping;
+namespace ${mappingNamespace};
 
 public static class AuditLogMappings
 {
@@ -863,11 +946,224 @@ public static partial class Router
 /**
  * @param {string} ns
  */
-function renderAuditController(ns) {
+function renderAuditServiceRequests(ns) {
+  return `using ${ns}.Application.Common.Models;
+using ${ns}.Domain.Enums;
+
+namespace ${ns}.Application.Modules.AuditLogs.DTOs;
+
+public sealed class SearchAuditLogsRequest : SearchRequest
+{
+    public string? EntityName { get; init; }
+
+    public AuditAction? Action { get; init; }
+
+    public Guid? UserId { get; init; }
+
+    public DateTime? FromUtc { get; init; }
+
+    public DateTime? ToUtc { get; init; }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderAuditServiceValidator(ns) {
+  return `using FluentValidation;
+using ${ns}.Application.Common.Models;
+using ${ns}.Application.Modules.AuditLogs.DTOs;
+
+namespace ${ns}.Application.Modules.AuditLogs.Validators;
+
+public sealed class SearchAuditLogsRequestValidator : AbstractValidator<SearchAuditLogsRequest>
+{
+    public SearchAuditLogsRequestValidator()
+    {
+        RuleFor(request => request.Page).GreaterThanOrEqualTo(1);
+        RuleFor(request => request.PageSize).InclusiveBetween(1, PaginationRequest.MaxPageSize);
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderAuditServiceInterface(ns) {
+  return `using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Modules.AuditLogs.DTOs;
+
+namespace ${ns}.Application.Modules.AuditLogs.Interfaces;
+
+public interface IAuditLogsService
+{
+    Task<Result<PaginationResult<AuditLogDto>>> SearchAsync(
+        SearchAuditLogsRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<Result<AuditLogDto>> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ */
+function renderAuditServiceImplementation(ns) {
+  return `using Microsoft.EntityFrameworkCore;
+using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Modules.AuditLogs.DTOs;
+using ${ns}.Application.Modules.AuditLogs.Interfaces;
+using ${ns}.Application.Modules.AuditLogs.Mapping;
+using ${ns}.Domain.Entities;
+
+namespace ${ns}.Application.Modules.AuditLogs.Services;
+
+public sealed class AuditLogsService : IAuditLogsService
+{
+    private readonly IApplicationDbContext _dbContext;
+
+    public AuditLogsService(IApplicationDbContext dbContext)
+    {
+        _dbContext = dbContext;
+    }
+
+    public async Task<Result<PaginationResult<AuditLogDto>>> SearchAsync(
+        SearchAuditLogsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<AuditLog> query = _dbContext.AuditLogs.AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(request.EntityName))
+        {
+            query = query.Where(entry => entry.EntityName == request.EntityName);
+        }
+
+        if (request.Action.HasValue)
+        {
+            query = query.Where(entry => entry.Action == request.Action.Value);
+        }
+
+        if (request.UserId.HasValue)
+        {
+            query = query.Where(entry => entry.UserId == request.UserId.Value);
+        }
+
+        if (request.FromUtc.HasValue)
+        {
+            query = query.Where(entry => entry.CreatedAtUtc >= request.FromUtc.Value);
+        }
+
+        if (request.ToUtc.HasValue)
+        {
+            query = query.Where(entry => entry.CreatedAtUtc <= request.ToUtc.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
+        {
+            var pattern = $"%{request.SearchTerm.Trim()}%";
+            query = query.Where(entry =>
+                EF.Functions.Like(entry.EntityName, pattern) ||
+                EF.Functions.Like(entry.EntityId, pattern));
+        }
+
+        query = query.OrderByDescending(entry => entry.CreatedAtUtc);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var page = await query
+            .Skip((request.Page - 1) * request.PageSize)
+            .Take(request.PageSize)
+            .ToListAsync(cancellationToken);
+
+        var data = page.Select(AuditLogMappings.ToDto).ToList();
+
+        return Result.Success(PaginationResult<AuditLogDto>.Create(
+            data,
+            totalCount,
+            request.Page,
+            request.PageSize));
+    }
+
+    public async Task<Result<AuditLogDto>> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        var entity = await _dbContext.AuditLogs
+            .AsNoTracking()
+            .FirstOrDefaultAsync(entry => entry.Id == id, cancellationToken);
+
+        if (entity is null)
+        {
+            return Result.Failure<AuditLogDto>(
+                Error.NotFound(
+                    "AuditLog.NotFound",
+                    $"Audit log '{id}' was not found."));
+        }
+
+        return Result.Success(AuditLogMappings.ToDto(entity));
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ * @param {boolean} [servicesArch]
+ * @param {boolean} [hasAuth]
+ */
+function renderAuditController(ns, servicesArch = false, hasAuth = true) {
+  const authUsings = hasAuth
+    ? `using Microsoft.AspNetCore.Authorization;\nusing ${ns}.API.Attributes;\nusing ${ns}.Application.Common.Authorization;\n`
+    : '';
+  const classAuthAttr = hasAuth ? '[Authorize]\n' : '';
+  const permAttr = hasAuth ? '    [HasPermission(PermissionConstants.AuditView)]\n' : '';
+
+  if (servicesArch) {
+    return `${authUsings}using Microsoft.AspNetCore.Mvc;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Modules.AuditLogs.DTOs;
+using ${ns}.Application.Modules.AuditLogs.Interfaces;
+
+namespace ${ns}.API.Controllers;
+
+[ApiController]
+${classAuthAttr}public sealed class AuditLogsController : ApiControllerBase
+{
+    private readonly IAuditLogsService _auditLogsService;
+
+    public AuditLogsController(IAuditLogsService auditLogsService)
+    {
+        _auditLogsService = auditLogsService;
+    }
+
+${permAttr}    [HttpPost(Router.AuditLogs.Search)]
+    public async Task<IActionResult> Search(
+        [FromBody] SearchAuditLogsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _auditLogsService.SearchAsync(request, cancellationToken);
+        return ToActionResult(result);
+    }
+
+${permAttr}    [HttpGet(Router.AuditLogs.ById)]
+    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _auditLogsService.GetByIdAsync(id, cancellationToken);
+        return ToActionResult(result);
+    }
+}
+`;
+  }
+
   return `using MediatR;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
-using ${ns}.Application.Common.Authorization;
+${authUsings}using Microsoft.AspNetCore.Mvc;
 using ${ns}.API.Contracts;
 using ${ns}.Application.Features.AuditLogs.Queries.GetById;
 using ${ns}.Application.Features.AuditLogs.Queries.Search;
@@ -875,8 +1171,7 @@ using ${ns}.Application.Features.AuditLogs.Queries.Search;
 namespace ${ns}.API.Controllers;
 
 [ApiController]
-[Authorize]
-public sealed class AuditLogsController : ApiControllerBase
+${classAuthAttr}public sealed class AuditLogsController : ApiControllerBase
 {
     private readonly ISender _sender;
 
@@ -885,8 +1180,7 @@ public sealed class AuditLogsController : ApiControllerBase
         _sender = sender;
     }
 
-    [HasPermission(PermissionConstants.AuditView)]
-    [HttpPost(Router.AuditLogs.Search)]
+${permAttr}    [HttpPost(Router.AuditLogs.Search)]
     public async Task<IActionResult> Search(
         [FromBody] SearchAuditLogsQuery query,
         CancellationToken cancellationToken)
@@ -895,12 +1189,104 @@ public sealed class AuditLogsController : ApiControllerBase
         return ToActionResult(result);
     }
 
-    [HasPermission(PermissionConstants.AuditView)]
-    [HttpGet(Router.AuditLogs.ById)]
+${permAttr}    [HttpGet(Router.AuditLogs.ById)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var result = await _sender.Send(new GetAuditLogByIdQuery(id), cancellationToken);
         return ToActionResult(result);
+    }
+}
+`;
+}
+
+/**
+ * @param {string} ns
+ * @param {boolean} servicesArch
+ * @param {boolean} hasAuth
+ */
+function renderAuditMinimalApiEndpoints(ns, servicesArch, hasAuth) {
+  const authUsings = hasAuth
+    ? `using ${ns}.API.Authorization;\nusing ${ns}.Application.Common.Authorization;\n`
+    : '';
+  const authChain = hasAuth
+    ? '\n        .RequireAuthorization(PermissionPolicyProvider.PolicyPrefix + PermissionConstants.AuditView)'
+    : '';
+
+  if (servicesArch) {
+    return `using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+${authUsings}using ${ns}.API.Contracts;
+using ${ns}.Application.Modules.AuditLogs.DTOs;
+using ${ns}.Application.Modules.AuditLogs.Interfaces;
+
+namespace ${ns}.API.Endpoints.AuditLogs;
+
+public static class AuditLogEndpoints
+{
+    public static IEndpointRouteBuilder MapAuditLogEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapPost(Router.AuditLogs.Search, async (
+            SearchAuditLogsRequest request,
+            IAuditLogsService auditLogsService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await auditLogsService.SearchAsync(request, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })${authChain}
+        .WithTags("AuditLogs");
+
+        app.MapGet(Router.AuditLogs.ById, async (
+            Guid id,
+            IAuditLogsService auditLogsService,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await auditLogsService.GetByIdAsync(id, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.NotFound(result.Error);
+        })${authChain}
+        .WithTags("AuditLogs");
+
+        return app;
+    }
+}
+`;
+  }
+
+  return `using MediatR;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+${authUsings}using ${ns}.API.Contracts;
+using ${ns}.Application.Features.AuditLogs.Queries.GetById;
+using ${ns}.Application.Features.AuditLogs.Queries.Search;
+
+namespace ${ns}.API.Endpoints.AuditLogs;
+
+public static class AuditLogEndpoints
+{
+    public static IEndpointRouteBuilder MapAuditLogEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapPost(Router.AuditLogs.Search, async (
+            SearchAuditLogsQuery query,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(query, cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.BadRequest(result.Error);
+        })${authChain}
+        .WithTags("AuditLogs");
+
+        app.MapGet(Router.AuditLogs.ById, async (
+            Guid id,
+            ISender sender,
+            CancellationToken cancellationToken) =>
+        {
+            var result = await sender.Send(new GetAuditLogByIdQuery(id), cancellationToken);
+            return result.IsSuccess ? Results.Ok(result.Value) : Results.NotFound(result.Error);
+        })${authChain}
+        .WithTags("AuditLogs");
+
+        return app;
     }
 }
 `;
@@ -912,28 +1298,46 @@ public sealed class AuditLogsController : ApiControllerBase
 
 /**
  * @param {object} config
+ * @param {'redux' | 'zustand' | 'none'} [reactState]
  * @returns {{ relativePath: string, contents: string }[]}
  */
-function planAuditReact(config) {
+function planAuditReact(config, reactState = 'redux') {
   const mod = (...segments) => paths.reactModule('audit', ...segments);
   /** @type {{ relativePath: string, contents: string }[]} */
   const files = [
     { relativePath: mod('types', 'auditLog.types.ts'), contents: reactAuditTypes() },
     { relativePath: mod('services', 'auditLogs.routes.ts'), contents: reactAuditRoutes() },
     { relativePath: mod('services', 'auditLogs.service.ts'), contents: reactAuditService() },
-    {
-      relativePath: mod('slices', 'thunks', 'getAuditLogs.thunk.ts'),
-      contents: reactAuditListThunk(),
-    },
-    {
-      relativePath: mod('slices', 'thunks', 'getAuditLogById.thunk.ts'),
-      contents: reactAuditByIdThunk(),
-    },
-    { relativePath: mod('slices', 'auditLogs.slice.ts'), contents: reactAuditSlice() },
-    { relativePath: mod('hooks', 'useAuditLogsController.ts'), contents: reactAuditController() },
-    { relativePath: mod('pages', 'AuditDashboardPage.tsx'), contents: reactAuditPage() },
-    { relativePath: mod('index.ts'), contents: reactAuditIndex() },
   ];
+
+  if (reactState === 'redux') {
+    files.push(
+      {
+        relativePath: mod('slices', 'thunks', 'getAuditLogs.thunk.ts'),
+        contents: reactAuditListThunk(),
+      },
+      {
+        relativePath: mod('slices', 'thunks', 'getAuditLogById.thunk.ts'),
+        contents: reactAuditByIdThunk(),
+      },
+      { relativePath: mod('slices', 'auditLogs.slice.ts'), contents: reactAuditSlice() },
+      { relativePath: mod('hooks', 'useAuditLogsController.ts'), contents: reactAuditController() },
+    );
+  } else if (reactState === 'zustand') {
+    files.push(
+      { relativePath: mod('store', 'useAuditLogsStore.ts'), contents: reactAuditZustandStore() },
+      { relativePath: mod('hooks', 'useAuditLogsController.ts'), contents: reactAuditZustandController() },
+    );
+  } else {
+    files.push(
+      { relativePath: mod('hooks', 'useAuditLogsController.ts'), contents: reactAuditLocalController() },
+    );
+  }
+
+  files.push(
+    { relativePath: mod('pages', 'AuditDashboardPage.tsx'), contents: reactAuditPage() },
+    { relativePath: mod('index.ts'), contents: reactAuditIndex(reactState) },
+  );
 
   if (isNext(config)) {
     files.push({
@@ -1342,9 +1746,149 @@ export default function AuditDashboardPage() {
 `;
 }
 
-function reactAuditIndex() {
-  return `export { default as auditLogsReducer } from "./slices/auditLogs.slice";
-export { default as AuditDashboardPage } from "./pages/AuditDashboardPage";
+function reactAuditZustandStore() {
+  return `import { create } from "zustand";
+import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import type { AuditLog } from "../types/auditLog.types";
+
+type AuditLogsStoreState = {
+  items: AuditLog[];
+  selected: AuditLog | null;
+  pagination: PaginationResult<AuditLog> | null;
+  isLoading: boolean;
+  error: string | null;
+  setPageResult: (result: PaginationResult<AuditLog>) => void;
+  setSelected: (item: AuditLog | null) => void;
+  setLoading: (loading: boolean) => void;
+  setError: (error: string | null) => void;
+};
+
+export const useAuditLogsStore = create<AuditLogsStoreState>((set) => ({
+  items: [],
+  selected: null,
+  pagination: null,
+  isLoading: false,
+  error: null,
+  setPageResult: (result) =>
+    set({ items: result.data, pagination: result, isLoading: false, error: null }),
+  setSelected: (selected) => set({ selected }),
+  setLoading: (isLoading) => set({ isLoading }),
+  setError: (error) => set({ error, isLoading: false }),
+}));
+`;
+}
+
+function reactAuditZustandController() {
+  return `"use client";
+
+import { useCallback } from "react";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import { auditLogsService } from "../services/auditLogs.service";
+import { useAuditLogsStore } from "../store/useAuditLogsStore";
+import type { AuditLogSearchRequest } from "../types/auditLog.types";
+
+export function useAuditLogsController() {
+  const items = useAuditLogsStore((s) => s.items);
+  const selected = useAuditLogsStore((s) => s.selected);
+  const pagination = useAuditLogsStore((s) => s.pagination);
+  const isLoading = useAuditLogsStore((s) => s.isLoading);
+  const error = useAuditLogsStore((s) => s.error);
+  const setPageResult = useAuditLogsStore((s) => s.setPageResult);
+  const setSelected = useAuditLogsStore((s) => s.setSelected);
+  const setLoading = useAuditLogsStore((s) => s.setLoading);
+  const setError = useAuditLogsStore((s) => s.setError);
+
+  const load = useCallback(
+    async (request: AuditLogSearchRequest) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await auditLogsService.search(request);
+        setPageResult(result);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      }
+    },
+    [setError, setLoading, setPageResult],
+  );
+
+  const loadById = useCallback(
+    async (id: string) => {
+      try {
+        const detail = await auditLogsService.getById(id);
+        setSelected(detail);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      }
+    },
+    [setError, setSelected],
+  );
+
+  const clearSelected = useCallback(() => {
+    setSelected(null);
+  }, [setSelected]);
+
+  return { items, selected, pagination, isLoading, error, load, loadById, clearSelected };
+}
+`;
+}
+
+function reactAuditLocalController() {
+  return `"use client";
+
+import { useCallback, useState } from "react";
+import type { PaginationResult } from "@/shared/state/pagination/pagination.types";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import { auditLogsService } from "../services/auditLogs.service";
+import type { AuditLog, AuditLogSearchRequest } from "../types/auditLog.types";
+
+export function useAuditLogsController() {
+  const [items, setItems] = useState<AuditLog[]>([]);
+  const [selected, setSelected] = useState<AuditLog | null>(null);
+  const [pagination, setPagination] = useState<PaginationResult<AuditLog> | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async (request: AuditLogSearchRequest) => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await auditLogsService.search(request);
+      setItems(result.data);
+      setPagination(result);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadById = useCallback(async (id: string) => {
+    try {
+      const detail = await auditLogsService.getById(id);
+      setSelected(detail);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  }, []);
+
+  const clearSelected = useCallback(() => {
+    setSelected(null);
+  }, []);
+
+  return { items, selected, pagination, isLoading, error, load, loadById, clearSelected };
+}
+`;
+}
+
+function reactAuditIndex(reactState = 'redux') {
+  const stateExport =
+    reactState === 'redux'
+      ? 'export { default as auditLogsReducer } from "./slices/auditLogs.slice";\n'
+      : reactState === 'zustand'
+        ? 'export { useAuditLogsStore } from "./store/useAuditLogsStore";\n'
+        : '';
+  return `${stateExport}export { default as AuditDashboardPage } from "./pages/AuditDashboardPage";
 export { useAuditLogsController } from "./hooks/useAuditLogsController";
 export { auditLogsService } from "./services/auditLogs.service";
 export type { AuditLog } from "./types/auditLog.types";

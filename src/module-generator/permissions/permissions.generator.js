@@ -15,6 +15,7 @@
 
 import {
   paths,
+  isWebPresentation,
   dbSetUpdates,
   currentUserAbstraction,
   moduleRegistrationFile,
@@ -64,6 +65,10 @@ export function planPermissionsModule(config) {
     ]),
   });
 
+  const isWeb = isWebPresentation(config);
+  const presentationPath = isWeb ? paths.web : paths.api;
+  const presentationNs = isWeb ? 'Web' : 'API';
+
   // Authorization plumbing (ifMissing: auth may already own these) ---
   files.push(...currentUserAbstraction(ns));
   files.push(
@@ -78,35 +83,35 @@ export function planPermissionsModule(config) {
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Authorization',
         'PermissionRequirement.cs',
       ),
-      contents: renderPermissionRequirement(ns),
+      contents: renderPermissionRequirement(ns, presentationNs),
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Authorization',
         'PermissionAuthorizationHandler.cs',
       ),
-      contents: renderPermissionHandler(ns),
+      contents: renderPermissionHandler(ns, presentationNs),
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Authorization',
         'PermissionPolicyProvider.cs',
       ),
-      contents: renderPolicyProvider(ns),
+      contents: renderPolicyProvider(ns, presentationNs),
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Attributes',
         'HasPermissionAttribute.cs',
       ),
-      contents: renderHasPermissionAttribute(ns),
+      contents: renderHasPermissionAttribute(ns, presentationNs),
     },
   );
 
@@ -120,9 +125,9 @@ export function planPermissionsModule(config) {
       relativePath: paths.infrastructure(
         'Seeders',
         'Identity',
-        'PermissionSeeder.cs',
+        'RolePermissionSeeder.cs',
       ),
-      contents: renderPermissionSeeder(ns),
+      contents: renderRolePermissionSeeder(ns),
     },
   );
 
@@ -132,7 +137,7 @@ export function planPermissionsModule(config) {
     moduleName: 'Permissions',
     usings: [
       `using ${ns}.Application.Abstractions.Authorization;`,
-      `using ${ns}.Infrastructure.Permissions;`,
+      `using ${ns}.Infrastructure.Authorization.Services;`,
     ],
     body: [
       '        services.AddScoped<IPermissionService, PermissionService>();',
@@ -148,7 +153,7 @@ export function planPermissionsModule(config) {
     registrations: [registration],
     notes: [
       'RolePermission is DB-driven; PermissionAuthorizationHandler resolves a user\'s permissions from their role claims.',
-      'Call PermissionSeeder.SeedRoleAsync during startup to grant PermissionConstants.All to the Admin role.',
+      'Call RolePermissionSeeder.SeedRoleAsync during startup to grant PermissionConstants.All to the Admin role.',
       'Feature generators append their permissions via registerFeaturePermissions().',
     ],
   });
@@ -255,29 +260,32 @@ ${allBlock}    };
  * @param {string[]} actions
  */
 function appendPermissionGroup(content, featureName, actions) {
-  let result = content;
+  const marker = 'public static class PermissionConstants';
+  const classIndex = content.indexOf(marker);
+  const prefix = classIndex >= 0 ? content.slice(0, classIndex) : '';
+  let section = classIndex >= 0 ? content.slice(classIndex) : content;
 
   for (const action of actions) {
     const name = `${featureName}${action}`;
     const constLine = `    public const string ${name} = "${featureName}.${action}";`;
     const allEntry = `        ${name},`;
 
-    if (!result.includes(`public const string ${name} `)) {
-      result = result.replace(
+    if (!section.includes(`public const string ${name} `)) {
+      section = section.replace(
         /(\n)(    public static readonly IReadOnlyList<string> All)/,
         `\n${constLine}$1$2`,
       );
     }
 
-    if (!new RegExp(`\\n        ${name},\\n`).test(result)) {
-      result = result.replace(
+    if (!new RegExp(`\\n        ${name},\\n`).test(section)) {
+      section = section.replace(
         /(\n)(    \};\n)/,
         `\n${allEntry}$1$2`,
       );
     }
   }
 
-  return result;
+  return `${prefix}${section}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -356,11 +364,12 @@ public interface IPermissionService
 
 /**
  * @param {string} ns
+ * @param {string} [presentationNs]
  */
-function renderPermissionRequirement(ns) {
+function renderPermissionRequirement(ns, presentationNs = 'API') {
   return `using Microsoft.AspNetCore.Authorization;
 
-namespace ${ns}.API.Authorization;
+namespace ${ns}.${presentationNs}.Authorization;
 
 public sealed class PermissionRequirement : IAuthorizationRequirement
 {
@@ -376,13 +385,14 @@ public sealed class PermissionRequirement : IAuthorizationRequirement
 
 /**
  * @param {string} ns
+ * @param {string} [presentationNs]
  */
-function renderPermissionHandler(ns) {
+function renderPermissionHandler(ns, presentationNs = 'API') {
   return `using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using ${ns}.Application.Abstractions.Authorization;
 
-namespace ${ns}.API.Authorization;
+namespace ${ns}.${presentationNs}.Authorization;
 
 /// <summary>
 /// Resolves the acting user's granted permissions from their role claims and
@@ -443,12 +453,13 @@ public sealed class PermissionAuthorizationHandler
 
 /**
  * @param {string} ns
+ * @param {string} [presentationNs]
  */
-function renderPolicyProvider(ns) {
+function renderPolicyProvider(ns, presentationNs = 'API') {
   return `using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 
-namespace ${ns}.API.Authorization;
+namespace ${ns}.${presentationNs}.Authorization;
 
 /// <summary>
 /// Dynamically materializes an authorization policy for any permission name so
@@ -487,12 +498,13 @@ public sealed class PermissionPolicyProvider : DefaultAuthorizationPolicyProvide
 
 /**
  * @param {string} ns
+ * @param {string} [presentationNs]
  */
-function renderHasPermissionAttribute(ns) {
+function renderHasPermissionAttribute(ns, presentationNs = 'API') {
   return `using Microsoft.AspNetCore.Authorization;
-using ${ns}.API.Authorization;
+using ${ns}.${presentationNs}.Authorization;
 
-namespace ${ns}.API.Attributes;
+namespace ${ns}.${presentationNs}.Attributes;
 
 public sealed class HasPermissionAttribute : AuthorizeAttribute
 {
@@ -565,7 +577,7 @@ public sealed class PermissionService : IPermissionService
 /**
  * @param {string} ns
  */
-function renderPermissionSeeder(ns) {
+function renderRolePermissionSeeder(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Domain.Entities;
@@ -576,7 +588,7 @@ namespace ${ns}.Infrastructure.Seeders.Identity;
 /// Idempotently grants a set of permissions to a role. Safe to run on every
 /// startup: only missing (RoleId, Permission) pairs are inserted.
 /// </summary>
-public static class PermissionSeeder
+public static class RolePermissionSeeder
 {
     public static async Task SeedRoleAsync(
         IApplicationDbContext dbContext,
