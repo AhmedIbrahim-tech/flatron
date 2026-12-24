@@ -15,6 +15,7 @@ import { preserveBom } from '../src/feature-generator/backend/source-text.js';
 import {
   renderHangfireDashboardEndpoint,
   renderHangfireDashboardFilter,
+  renderPostgreSqlTypeHandlers,
 } from '../src/generators/backend.generator.js';
 
 const FIELDS = [
@@ -330,4 +331,43 @@ test('Hangfire dashboard is closed to anonymous remote users', () => {
   assert.match(filter, /IsInRole\(/);
   assert.match(filter, /IsDevelopment\(\)/);
   assert.match(filter, /IsLoopback\(/);
+});
+
+test('Hybrid services read through the Dapper repository and write through EF Core', () => {
+  const files = planBackendFeature(makeConfig({ orm: 'efcore-dapper', architecture: 'services' }));
+  const service = find(files, 'Services/ProductService.cs');
+  for (const read of ['SearchAsync', 'LookupAsync', 'GetByIdAsync']) {
+    assert.match(service, new RegExp(`_repository\\.${read}\\(`));
+  }
+  assert.match(service, /_dbContext\.SaveChangesAsync/);
+  assert.doesNotMatch(service, /_repository\.(?:InsertAsync|UpdateAsync|SoftDeleteAsync)/);
+  assert.ok(!files.some((file) => normalize(file).includes('/Schema/')), 'EF Core migrations own the schema');
+});
+
+test('The DbContext stamps RowVersion outside SQL Server and stores dates every provider accepts', async () => {
+  const source = await fs.readFile(
+    new URL('../src/templates/backend/Infrastructure/Persistence/ApplicationDbContext.cs', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /stampRowVersion = !DatabaseGeneratesRowVersion/);
+  assert.match(source, /entry\.Entity\.RowVersion = Guid\.NewGuid\(\)\.ToByteArray\(\)/);
+  assert.match(source, /IsRequired\(\)\.IsConcurrencyToken\(\)/);
+  assert.match(source, /value\.UtcDateTime/);
+
+  const handlers = renderPostgreSqlTypeHandlers('Acme');
+  assert.match(handlers, /RemoveTypeMap\(typeof\(DateTime\)\)/);
+  assert.match(handlers, /ToUniversalTime\(\)/);
+});
+
+test('Dapper on SQLite sorts text-stored decimals and offsets by value', () => {
+  const fields = [
+    { name: 'Name', type: 'string', required: true },
+    { name: 'Price', type: 'decimal', required: true },
+    { name: 'ShippedAt', type: 'DateTimeOffset', required: false },
+  ];
+  const repository = (database) =>
+    find(planBackendFeature(makeConfig({ orm: 'dapper', database, fields })), '/ProductsRepository.cs');
+  assert.match(repository('sqlite'), /CAST\(t\.\\"Price\\" AS REAL\)/);
+  assert.match(repository('sqlite'), /julianday\(t\.\\"ShippedAt\\"\)/);
+  assert.doesNotMatch(repository('postgresql'), /julianday|AS REAL/);
 });
