@@ -175,7 +175,7 @@ async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
   }
 
   const update = registerFeaturePermissions(
-    { projectName: config.projectName, manifest: config.manifest },
+    { projectName: config.projectName, manifest },
     config.feature.pluralName,
     actions,
   );

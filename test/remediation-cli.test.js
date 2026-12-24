@@ -26,6 +26,7 @@ import { describeMigrationCommand, presentationProject } from '../src/utils/ef-m
 import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
 import { readManifest } from '../src/feature-generator/utils/manifest.js';
+import { templatesRoot } from '../src/utils/filesystem.js';
 import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit-backend.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
@@ -335,4 +336,30 @@ test('a relationship to a feature that does not exist fails before any file is w
   assert.notEqual(result.status, 0);
   assert.match(result.stderr + result.stdout, /Relationship target "Brand" was not found in project features/);
   assert.deepEqual(fs.readdirSync(cwd), ['.fullstack-app.json']);
+});
+
+test('feature permissions are registered inside the backend folder of a full stack project', (t) => {
+  const cwd = tempProject(t);
+  const manifest = {
+    projectName: 'Demo',
+    mode: 'fullstack',
+    backend: api({ database: 'sqlite', mapping: 'manual' }),
+    frontend: { enabled: false },
+    paths: { backend: 'Backend', frontend: null },
+    modules: { auth: { enabled: true }, permissions: { enabled: true } },
+    features: {},
+  };
+  for (const file of ['Application/Abstractions/Persistence/IApplicationDbContext.cs', 'Infrastructure/Persistence/ApplicationDbContext.cs']) {
+    fs.cpSync(path.join(templatesRoot(), 'backend', file), path.join(cwd, 'Backend', file));
+  }
+  fs.writeFileSync(path.join(cwd, '.fullstack-app.json'), JSON.stringify(manifest));
+  const result = spawnSync(
+    process.execPath,
+    [cli, 'create', 'feature', 'Product', '--field', 'Name:string:required', '--yes'],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const registry = path.join('Application', 'Common', 'Authorization', 'AppPermissions.cs');
+  assert.match(fs.readFileSync(path.join(cwd, 'Backend', registry), 'utf8'), /ProductsCreate = "Products\.Create"/);
+  assert.equal(fs.existsSync(path.join(cwd, registry)), false);
 });
