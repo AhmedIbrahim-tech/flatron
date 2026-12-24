@@ -1170,6 +1170,11 @@ public interface IDbConnectionFactory
     connectionUsing = 'using Microsoft.Data.Sqlite;';
   }
 
+  const typeHandlers = {
+    sqlite: { className: 'SqliteTypeHandlers', render: renderSqliteTypeHandlers },
+    postgresql: { className: 'PostgreSqlTypeHandlers', render: renderPostgreSqlTypeHandlers },
+  }[config.database];
+
   const impl = `using System.Data;
 using Microsoft.Extensions.Configuration;
 using ${pascalName}.Application.Abstractions.Persistence;
@@ -1180,10 +1185,10 @@ namespace ${pascalName}.Infrastructure.Persistence;
 public class DbConnectionFactory : IDbConnectionFactory
 {
     private readonly string _connectionString;
-${config.database === 'sqlite' ? `
+${typeHandlers ? `
     static DbConnectionFactory()
     {
-        SqliteTypeHandlers.Register();
+        ${typeHandlers.className}.Register();
     }
 ` : ''}
     public DbConnectionFactory(IConfiguration configuration)
@@ -1200,12 +1205,67 @@ ${config.database === 'sqlite' ? `
 `;
   await writeFile(path.join(targetDir, 'Infrastructure', 'Persistence', 'DbConnectionFactory.cs'), impl);
 
-  if (config.database === 'sqlite') {
+  if (typeHandlers) {
     await writeFile(
-      path.join(targetDir, 'Infrastructure', 'Persistence', 'SqliteTypeHandlers.cs'),
-      renderSqliteTypeHandlers(pascalName),
+      path.join(targetDir, 'Infrastructure', 'Persistence', `${typeHandlers.className}.cs`),
+      typeHandlers.render(pascalName),
     );
   }
+}
+
+/**
+ * Npgsql rejects DateTime values that are not UTC for "timestamp with time zone".
+ *
+ * @param {string} ns
+ */
+export function renderPostgreSqlTypeHandlers(ns) {
+  return `using System.Data;
+using Dapper;
+
+namespace ${ns}.Infrastructure.Persistence;
+
+/// <summary>
+/// Writes DateTime and DateTimeOffset as UTC, the only form PostgreSQL accepts for
+/// "timestamp with time zone". Values without a time zone are taken as UTC.
+/// </summary>
+internal static class PostgreSqlTypeHandlers
+{
+    public static void Register()
+    {
+        // Built-in mappings take precedence over handlers, so they are removed first.
+        SqlMapper.RemoveTypeMap(typeof(DateTime));
+        SqlMapper.RemoveTypeMap(typeof(DateTime?));
+        SqlMapper.RemoveTypeMap(typeof(DateTimeOffset));
+        SqlMapper.RemoveTypeMap(typeof(DateTimeOffset?));
+        SqlMapper.AddTypeHandler(new DateTimeHandler());
+        SqlMapper.AddTypeHandler(new DateTimeOffsetHandler());
+    }
+
+    private sealed class DateTimeHandler : SqlMapper.TypeHandler<DateTime>
+    {
+        public override void SetValue(IDbDataParameter parameter, DateTime value)
+        {
+            parameter.Value = value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                : value.ToUniversalTime();
+        }
+
+        public override DateTime Parse(object value) => (DateTime)value;
+    }
+
+    private sealed class DateTimeOffsetHandler : SqlMapper.TypeHandler<DateTimeOffset>
+    {
+        public override void SetValue(IDbDataParameter parameter, DateTimeOffset value)
+        {
+            parameter.Value = value.ToUniversalTime();
+        }
+
+        public override DateTimeOffset Parse(object value) => value is DateTimeOffset offset
+            ? offset
+            : new DateTimeOffset(DateTime.SpecifyKind((DateTime)value, DateTimeKind.Utc));
+    }
+}
+`;
 }
 
 /**

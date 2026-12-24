@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using __PASCAL_NAME__.Application.Abstractions.Persistence;
 using __PASCAL_NAME__.Domain.Common;
 
@@ -17,6 +18,7 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
         ApplySoftDeleteQueryFilters(modelBuilder);
         ApplyRowVersionConvention(modelBuilder);
+        ApplyDateConversions(modelBuilder);
         base.OnModelCreating(modelBuilder);
     }
 
@@ -105,6 +107,46 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
             else
             {
                 rowVersion.IsRequired().IsConcurrencyToken();
+            }
+        }
+    }
+
+    /// <summary>
+    /// SQLite cannot sort DateTimeOffset values, and PostgreSQL only accepts UTC values for
+    /// "timestamp with time zone". Both store the same instant in UTC instead.
+    /// </summary>
+    private void ApplyDateConversions(ModelBuilder modelBuilder)
+    {
+        var isSqlite = Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite";
+        var isPostgreSql = Database.ProviderName == "Npgsql.EntityFrameworkCore.PostgreSQL";
+        if (!isSqlite && !isPostgreSql)
+        {
+            return;
+        }
+
+        ValueConverter offsetConverter = isSqlite
+            ? new ValueConverter<DateTimeOffset, DateTime>(
+                value => value.UtcDateTime,
+                value => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Utc)))
+            : new ValueConverter<DateTimeOffset, DateTimeOffset>(
+                value => value.ToUniversalTime(),
+                value => value);
+        var dateConverter = new ValueConverter<DateTime, DateTime>(
+            value => value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                : value.ToUniversalTime(),
+            value => value);
+
+        foreach (var property in modelBuilder.Model.GetEntityTypes().SelectMany(type => type.GetProperties()))
+        {
+            var clrType = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+            if (clrType == typeof(DateTimeOffset))
+            {
+                property.SetValueConverter(offsetConverter);
+            }
+            else if (isPostgreSql && clrType == typeof(DateTime))
+            {
+                property.SetValueConverter(dateConverter);
             }
         }
     }
