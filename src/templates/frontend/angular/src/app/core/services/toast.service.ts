@@ -2,11 +2,11 @@ import { Injectable, signal } from "@angular/core";
 
 export type ToastType = "success" | "error" | "info";
 
-export type ToastMessage = {
+export interface ToastMessage {
   id: string;
   type: ToastType;
   text: string;
-};
+}
 
 @Injectable({ providedIn: "root" })
 export class ToastService {

@@ -153,12 +153,24 @@ async function verifyBackend(projectDir, manifest, scenario) {
  */
 async function verifyFrontend(projectDir, manifest) {
   const cwd = path.join(projectDir, manifest.paths.frontend);
-  const { scripts = {} } = JSON.parse(await fs.readFile(path.join(cwd, 'package.json'), 'utf8'));
+  const { scripts = {}, dependencies = {} } = JSON.parse(await fs.readFile(path.join(cwd, 'package.json'), 'utf8'));
   await expectSuccess('npm run build', 'npm', ['run', 'build'], cwd);
   if (scripts.lint) {
     await expectSuccess('npm run lint', 'npm', ['run', 'lint'], cwd);
   }
   await expectSuccess('npm audit', 'npm', ['audit', '--omit=dev', '--audit-level=high'], cwd);
+
+  // Angular CLI projects have no lint script, so the official setup is added here only.
+  const angularMajor = dependencies['@angular/core']?.match(/\d+/)?.[0];
+  if (angularMajor && !scripts.lint) {
+    await expectSuccess(
+      'ng add angular-eslint',
+      'npx',
+      ['ng', 'add', `angular-eslint@${angularMajor}`, '--skip-confirmation'],
+      cwd,
+    );
+    await expectSuccess('ng lint', 'npx', ['ng', 'lint'], cwd);
+  }
 }
 
 /**

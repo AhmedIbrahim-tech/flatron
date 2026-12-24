@@ -1,7 +1,10 @@
 import { Component, input } from "@angular/core";
 import { RouterLink } from "@angular/router";
 
-export type BreadcrumbItem = { label: string; path?: string };
+export interface BreadcrumbItem {
+  label: string;
+  path?: string;
+}
 
 @Component({
   selector: "app-breadcrumbs",

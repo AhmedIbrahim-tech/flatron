@@ -156,7 +156,7 @@ export const SCENARIOS = [
   { id: 'vite-frontend-only', group: 'react', args: [...flags({ type: 'frontend', frontend: 'react', 'frontend-tooling': 'vite', language: 'typescript', styling: 'tailwind', state: 'zustand', http: 'axios', forms: 'rhf-zod', ui: 'none' }), '--rich-text'], features: FEATURES },
 
   // Angular
-  { id: 'angular-ngrx', group: 'angular', args: [...angular({}), '--signalr'], modules: ALL_MODULES, features: PUBLIC_FEATURES },
+  { id: 'angular-ngrx', group: 'angular', args: [...angular({}), '--signalr'], modules: [...ALL_MODULES, 'rich-text', 'localization'], features: PUBLIC_FEATURES },
   { id: 'angular-none', group: 'angular', args: angular({ state: 'none', auth: 'none', styling: 'bootstrap' }), features: PUBLIC_FEATURES },
 ];
 

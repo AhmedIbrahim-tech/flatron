@@ -78,20 +78,20 @@ export function planSharedAngularControls(config = {}) {
 }
 
 function renderLookupModel() {
-  return `export type LookupOption = {
+  return `export interface LookupOption {
   value: string;
   label: string;
-};
+}
 `;
 }
 
 function renderStoredFileModel() {
-  return `export type StoredFile = {
+  return `export interface StoredFile {
   id: string;
   fileName: string;
   contentType: string;
   size: number;
-};
+}
 `;
 }
 
@@ -136,8 +136,8 @@ export class MultiLookupSelectComponent implements ControlValueAccessor {
   protected readonly selected = signal<string[]>([]);
   protected readonly disabled = signal(false);
 
-  private onChange: (value: string[]) => void = () => {};
-  private onTouched: () => void = () => {};
+  private onChange: (value: string[]) => void = () => undefined;
+  private onTouched: () => void = () => undefined;
 
   writeValue(value: string[] | null): void {
     this.selected.set(value ?? []);
@@ -199,6 +199,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
   template: \`
     <div class="flex flex-col gap-2">
       <input
+        [id]="inputId()"
         type="file"
         class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
         [accept]="accept()"
@@ -218,6 +219,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
   \`,
 })
 export class FileUploadFieldComponent implements ControlValueAccessor {
+  readonly inputId = input("");
   readonly accept = input<string>("*/*");
 
   private readonly http = inject(HttpClient);
@@ -228,8 +230,8 @@ export class FileUploadFieldComponent implements ControlValueAccessor {
   protected readonly error = signal<string | null>(null);
   protected readonly disabled = signal(false);
 
-  private onChange: (value: string | null) => void = () => {};
-  private onTouched: () => void = () => {};
+  private onChange: (value: string | null) => void = () => undefined;
+  private onTouched: () => void = () => undefined;
 
   writeValue(value: string | null): void {
     if (value !== this.value()) {
@@ -286,7 +288,7 @@ export class FileUploadFieldComponent implements ControlValueAccessor {
 
 function renderImageUploadField() {
   return `import { HttpClient } from "@angular/common/http";
-import { Component, forwardRef, inject, signal } from "@angular/core";
+import { Component, forwardRef, inject, input, signal } from "@angular/core";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 import type { StoredFile } from "../../models/stored-file.model";
 import { StoredImageComponent } from "../stored-image.component";
@@ -314,6 +316,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
         />
       }
       <input
+        [id]="inputId()"
         type="file"
         accept="image/*"
         class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
@@ -331,6 +334,8 @@ const FILES_ENDPOINT = "/api/v1/Files";
   \`,
 })
 export class ImageUploadFieldComponent implements ControlValueAccessor {
+  readonly inputId = input("");
+
   private readonly http = inject(HttpClient);
 
   protected readonly value = signal<string | null>(null);
@@ -338,8 +343,8 @@ export class ImageUploadFieldComponent implements ControlValueAccessor {
   protected readonly error = signal<string | null>(null);
   protected readonly disabled = signal(false);
 
-  private onChange: (value: string | null) => void = () => {};
-  private onTouched: () => void = () => {};
+  private onChange: (value: string | null) => void = () => undefined;
+  private onTouched: () => void = () => undefined;
 
   writeValue(value: string | null): void {
     this.value.set(value ?? null);
@@ -416,6 +421,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
   template: \`
     <div class="flex flex-col gap-3">
       <input
+        [id]="inputId()"
         type="file"
         multiple
         class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
@@ -456,6 +462,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
   \`,
 })
 export class MultiFileUploadFieldComponent implements ControlValueAccessor {
+  readonly inputId = input("");
   readonly images = input(false);
   readonly maxFiles = input<number | null>(null);
 
@@ -472,8 +479,8 @@ export class MultiFileUploadFieldComponent implements ControlValueAccessor {
     this.ids().map((id) => ({ id, name: this.names()[id] ?? "Saved file" })),
   );
 
-  private onChange: (value: string[]) => void = () => {};
-  protected onTouched: () => void = () => {};
+  private onChange: (value: string[]) => void = () => undefined;
+  protected onTouched: () => void = () => undefined;
 
   writeValue(value: string[] | null): void {
     this.ids.set(value ?? []);
@@ -651,10 +658,10 @@ import { toSignal } from "@angular/core/rxjs-interop";
 import { catchError, map, of } from "rxjs";
 import type { LookupOption } from "../models/lookup.model";
 
-type LookupItem = {
+interface LookupItem {
   id: string;
   displayName: string;
-};
+}
 
 @Injectable({ providedIn: "root" })
 export class LookupService {

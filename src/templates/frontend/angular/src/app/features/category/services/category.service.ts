@@ -1,5 +1,5 @@
 import { HttpClient } from "@angular/common/http";
-import { Injectable } from "@angular/core";
+import { Injectable, inject } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
 import type {
@@ -13,7 +13,7 @@ const basePath = "/api/v1/categories";
 
 @Injectable({ providedIn: "root" })
 export class CategoryService {
-  constructor(private readonly http: HttpClient) {}
+  private readonly http = inject(HttpClient);
 
   search(query: CategoryQuery): Observable<PaginationResult<Category>> {
     return this.http.post<PaginationResult<Category>>(`${basePath}/Search`, {

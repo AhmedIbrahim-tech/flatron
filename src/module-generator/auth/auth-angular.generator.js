@@ -185,39 +185,39 @@ export function buildAngularAccountMenuUpdate(existing) {
 // ===========================================================================
 
 function renderModels(cookies) {
-  return `export type AuthUser = {
+  return `export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
   roles: string[];
   permissions: string[];
-};
+}
 
-export type LoginRequest = {
+export interface LoginRequest {
   email: string;
   password: string;
-};
+}
 
-export type RegisterRequest = {
+export interface RegisterRequest {
   email: string;
   displayName: string;
   password: string;
-};
+}
 
 ${
   cookies
     ? `/** The API signs in with an HttpOnly cookie, so there is never an access token. */
-export type AuthResponse = {
+export interface AuthResponse {
   accessToken: null;`
     : `/**
  * Login/refresh responses carry the access token in the body (kept in memory
  * only). The refresh token is set separately as an HttpOnly cookie by the API.
  */
-export type AuthResponse = {
+export interface AuthResponse {
   accessToken: string;`
 }
   user: AuthUser;
-};
+}
 
 export const AUTH_API_ROUTES = {
   login: "/api/v1/Auth/Login",
@@ -359,14 +359,14 @@ export const authFeatureKey = "auth";
 
 export type AuthStatus = "idle" | "loading" | "succeeded" | "failed";
 
-export type AuthState = {
+export interface AuthState {
   user: AuthUser | null;
   accessToken: string | null;
   isAuthenticated: boolean;
   isInitialized: boolean;
   status: AuthStatus;
   error: string | null;
-};
+}
 
 export const initialAuthState: AuthState = {
   user: null,

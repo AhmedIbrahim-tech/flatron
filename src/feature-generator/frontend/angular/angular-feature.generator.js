@@ -497,28 +497,28 @@ ${options}] as const;`);
     (field) => `  ${field.control}: ${field.inputType};`,
   );
 
-  parts.push(`export type ${ctx.Singular} = {
+  parts.push(`export interface ${ctx.Singular} {
 ${readLines.join('\n')}
-};`);
+}`);
 
   parts.push('');
-  parts.push(`export type ${ctx.Singular}Query = {
+  parts.push(`export interface ${ctx.Singular}Query {
   page: number;
   pageSize: number;
   search?: string;
-};`);
+}`);
 
   parts.push('');
-  parts.push(`export type Create${ctx.Singular}Input = {
+  parts.push(`export interface Create${ctx.Singular}Input {
 ${inputLines.join('\n')}
-};`);
+}`);
 
   if (ctx.ops.update) {
     parts.push('');
-    parts.push(`export type Update${ctx.Singular}Input = Create${ctx.Singular}Input & {
+    parts.push(`export interface Update${ctx.Singular}Input extends Create${ctx.Singular}Input {
   id: string;
   rowVersion: string;
-};`);
+}`);
   }
 
   return `${parts.join('\n')}\n`;
@@ -575,7 +575,7 @@ function renderService(ctx) {
   }
 
   return `import { HttpClient } from "@angular/common/http";
-import { Injectable } from "@angular/core";
+import { Injectable, inject } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
 import type {
@@ -586,7 +586,7 @@ const basePath = "/api/v1/${ctx.Plural}";
 
 @Injectable({ providedIn: "root" })
 export class ${ctx.Singular}Service {
-  constructor(private readonly http: HttpClient) {}
+  private readonly http = inject(HttpClient);
 
 ${methods.join('\n\n')}
 }
@@ -604,13 +604,13 @@ export const ${ctx.featureKey}FeatureKey = "${ctx.featureKey}";
 
 export type RequestStatus = "idle" | "loading" | "succeeded" | "failed";
 
-export type ${ctx.Singular}State = {
+export interface ${ctx.Singular}State {
   items: ${ctx.Singular}[];
   selected: ${ctx.Singular} | null;
   pagination: PaginationResult<${ctx.Singular}> | null;
   status: RequestStatus;
   error: string | null;
-};
+}
 
 export const initial${ctx.Singular}State: ${ctx.Singular}State = {
   items: [],
@@ -977,10 +977,12 @@ function isDateTime(field) {
  * A native select keeps numeric enum values typed and re-applies the selected
  * value when its options arrive after the record.
  * @param {string} control
+ * @param {string} id
  * @param {string} options
  */
-function renderNativeSelect(control, options) {
+function renderNativeSelect(control, id, options) {
   return `        <select
+          id="${id}"
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
           formControlName="${control}"
         >
@@ -996,6 +998,7 @@ function renderNativeSelect(control, options) {
  */
 function renderFormControlBlock(field) {
   const control = field.control;
+  const id = `field-${control}`;
   const errorBlock = `      @if (form.get("${control}")?.touched && form.get("${control}")?.invalid) {
         <p class="text-sm text-red-600" role="alert">${field.label} is required.</p>
       }`;
@@ -1015,24 +1018,25 @@ function renderFormControlBlock(field) {
   let controlEl;
 
   if (field.kind === 'enum') {
-    controlEl = renderNativeSelect(control, `${field.enumName}Options`);
+    controlEl = renderNativeSelect(control, id, `${field.enumName}Options`);
   } else if (field.kind === 'relationship' && field.multiple) {
-    controlEl = `        <app-multi-lookup-select formControlName="${control}" [options]="${field.optionsMember}()" />`;
+    controlEl = `        <app-multi-lookup-select role="group" aria-labelledby="${id}" formControlName="${control}" [options]="${field.optionsMember}()" />`;
   } else if (field.kind === 'relationship') {
-    controlEl = renderNativeSelect(control, `${field.optionsMember}()`);
+    controlEl = renderNativeSelect(control, id, `${field.optionsMember}()`);
   } else if ((field.kind === 'file' || field.kind === 'image') && field.multiple) {
     const attributes = [
       field.kind === 'image' ? ' [images]="true"' : '',
       typeof field.maxFiles === 'number' ? ` [maxFiles]="${field.maxFiles}"` : '',
     ].join('');
-    controlEl = `        <app-multi-file-upload-field formControlName="${control}"${attributes} />`;
+    controlEl = `        <app-multi-file-upload-field inputId="${id}" formControlName="${control}"${attributes} />`;
   } else if (field.kind === 'file') {
-    controlEl = `        <app-file-upload-field formControlName="${control}" />`;
+    controlEl = `        <app-file-upload-field inputId="${id}" formControlName="${control}" />`;
   } else if (field.kind === 'image') {
-    controlEl = `        <app-image-upload-field formControlName="${control}" />`;
+    controlEl = `        <app-image-upload-field inputId="${id}" formControlName="${control}" />`;
   } else if (['int', 'long', 'decimal', 'double'].includes(field.type)) {
     const step = field.type === 'int' || field.type === 'long' ? '1' : 'any';
     controlEl = `        <input
+          id="${id}"
           type="number"
           step="${step}"
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
@@ -1040,26 +1044,35 @@ function renderFormControlBlock(field) {
         />`;
   } else if (field.richText) {
     controlEl = `        <textarea
+          id="${id}"
           rows="6"
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
           formControlName="${control}"
         ></textarea>`;
   } else if (isDateTime(field)) {
     controlEl = `        <input
+          id="${id}"
           type="datetime-local"
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
           formControlName="${control}"
         />`;
   } else {
     controlEl = `        <input
+          id="${id}"
           type="text"
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
           formControlName="${control}"
         />`;
   }
 
+  // A group of checkboxes has no single control for a label to point at.
+  const labelEl =
+    field.kind === 'relationship' && field.multiple
+      ? `        <span id="${id}" class="text-sm font-medium text-zinc-800">${field.label}</span>`
+      : `        <label for="${id}" class="text-sm font-medium text-zinc-800">${field.label}</label>`;
+
   return `      <div class="flex flex-col gap-1">
-        <label class="text-sm font-medium text-zinc-800">${field.label}</label>
+${labelEl}
 ${controlEl}
 ${errorBlock}
       </div>`;
@@ -1476,10 +1489,10 @@ import { FormsModule } from "@angular/forms";
 })
 export class ${ctx.Singular}FiltersComponent {
   protected readonly term = signal("");
-  readonly search = output<string>();
+  readonly searched = output<string>();
 
   protected apply(): void {
-    this.search.emit(this.term().trim());
+    this.searched.emit(this.term().trim());
   }
 }
 `;
@@ -1605,7 +1618,7 @@ ${storeImports.local}
 ${createButton}
       </header>
 
-${ctx.ops.search ? `      <app-${ctx.kebab}-filters (search)="onSearch($event)" />\n\n` : ''}      @if (error(); as message) {
+${ctx.ops.search ? `      <app-${ctx.kebab}-filters (searched)="onSearch($event)" />\n\n` : ''}      @if (error(); as message) {
         <p class="text-sm text-red-600" role="alert">{{ message }}</p>
       }
 

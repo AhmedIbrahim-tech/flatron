@@ -2609,7 +2609,7 @@ function planUsersAngular() {
 function ngModel() {
   return `import type { PaginationResult } from "../../../shared/models/pagination";
 
-export type UserSummary = {
+export interface UserSummary {
   id: string;
   userName: string;
   email: string;
@@ -2617,34 +2617,34 @@ export type UserSummary = {
   isActive: boolean;
   lockoutEndUtc: string | null;
   roles: string[];
-};
+}
 
-export type UserQuery = {
+export interface UserQuery {
   page: number;
   pageSize: number;
   searchTerm?: string | null;
   role?: string | null;
   isActive?: boolean | null;
-};
+}
 
-export type CreateUserInput = {
+export interface CreateUserInput {
   userName: string;
   email: string;
   password: string;
   roles: string[];
-};
+}
 
-export type UpdateUserInput = {
+export interface UpdateUserInput {
   id: string;
   email: string;
   emailConfirmed: boolean;
   isActive: boolean;
-};
+}
 
-export type ChangeUserRolesInput = {
+export interface ChangeUserRolesInput {
   id: string;
   roles: string[];
-};
+}
 
 export type UserPage = PaginationResult<UserSummary>;
 `;
@@ -2652,7 +2652,7 @@ export type UserPage = PaginationResult<UserSummary>;
 
 function ngService() {
   return `import { HttpClient } from "@angular/common/http";
-import { Injectable } from "@angular/core";
+import { Injectable, inject } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
 import type {
@@ -2667,7 +2667,7 @@ const basePath = "/api/v1/Users";
 
 @Injectable({ providedIn: "root" })
 export class UserService {
-  constructor(private readonly http: HttpClient) {}
+  private readonly http = inject(HttpClient);
 
   search(query: UserQuery): Observable<PaginationResult<UserSummary>> {
     return this.http.post<PaginationResult<UserSummary>>(\`\${basePath}/Search\`, query);
@@ -2700,13 +2700,13 @@ export const usersFeatureKey = "users";
 
 export type RequestStatus = "idle" | "loading" | "succeeded" | "failed";
 
-export type UsersState = {
+export interface UsersState {
   items: UserSummary[];
   selected: UserSummary | null;
   pagination: PaginationResult<UserSummary> | null;
   status: RequestStatus;
   error: string | null;
-};
+}
 
 export const initialUsersState: UsersState = {
   items: [],
@@ -2905,7 +2905,7 @@ export const selectUsersPagination = createSelector(
 }
 
 function ngListPage() {
-  return `import { Component, OnInit, computed, inject, signal } from "@angular/core";
+  return `import { Component, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Store } from "@ngrx/store";
 import { UserActions } from "../../store/user.actions";

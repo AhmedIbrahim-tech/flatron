@@ -415,7 +415,7 @@ test('components.json matches the selected framework and language', () => {
   assert.equal(next.tailwind.css, 'src/app/globals.css');
 });
 
-/** Property names and types of the first type literal or record matching `pattern`. */
+/** Property names and types of the first type, interface, or record matching `pattern`. */
 function members(source, pattern, line) {
   const start = source.search(pattern);
   assert.notEqual(start, -1, `${pattern} not found`);
@@ -452,11 +452,11 @@ test('generated client types and routes match the generated API contract', async
       const { files: frontend } = await planFrontendFeature(config);
 
       const types = named(frontend, library === 'react' ? 'types/kitchen.types.ts' : 'models/kitchen.model.ts');
-      const read = members(types, /export type Kitchen = \{/, TS_MEMBER);
+      const read = members(types, /export (type|interface) Kitchen (= )?\{/, TS_MEMBER);
       const dto = camelKeys(members(named(backend, '/KitchenDto.cs'), /record KitchenDto/, CS_MEMBER));
       assert.deepEqual(Object.keys(read).sort(), Object.keys(dto).sort(), library);
 
-      const request = members(types, /export type CreateKitchen\w+ = \{/, TS_MEMBER);
+      const request = members(types, /export (type|interface) CreateKitchen\w+ (= )?\{/, TS_MEMBER);
       const command = camelKeys(
         members(named(backend, '/CreateKitchenCommand.cs'), /record CreateKitchenCommand/, CS_MEMBER),
       );
@@ -477,7 +477,7 @@ test('generated client types and routes match the generated API contract', async
       const file = named(frontend, library === 'react' ? 'stored-file.types.ts' : 'stored-file.model.ts');
       const fileDto = named(backend, '/StoredFileDto.cs');
       assert.deepEqual(
-        Object.keys(members(file, /export type StoredFile/, TS_MEMBER)).sort(),
+        Object.keys(members(file, /export (type|interface) StoredFile/, TS_MEMBER)).sort(),
         Object.keys(camelKeys(members(fileDto, /record StoredFileDto/, CS_MEMBER))).sort(),
       );
       assert.match(sources, /responseType: "blob"/);
@@ -504,12 +504,21 @@ test('Angular form controls match the shape of their field', async () => {
     assert.doesNotThrow(() => transform(file.contents, { transforms: ['typescript'] }), file.relativePath);
   }
   const form = files.find((file) => file.relativePath.endsWith('kitchen-form.component.ts')).contents;
-  assert.match(form, /<app-multi-file-upload-field formControlName="galleryFileIds" \[images\]="true"/);
-  assert.match(form, /<app-multi-file-upload-field formControlName="attachmentsFileIds"/);
+  assert.match(form, /<app-multi-file-upload-field inputId="field-galleryFileIds" formControlName="galleryFileIds" \[images\]="true"/);
+  assert.match(form, /<app-multi-file-upload-field inputId="field-attachmentsFileIds" formControlName="attachmentsFileIds"/);
   assert.match(form, /tagOptions = this\.lookups\.options\("\/api\/v1\/Tags\/Lookup"\)/);
   assert.match(form, /starts: toDateTimeInput\(current\.starts\)/);
   assert.match(form, /starts: fromDateTimeInput\(value\.starts\)/);
   assert.match(form, /optKey: value\.optKey \|\| null/);
+
+  // Every label points at a control, and a group of checkboxes is named by its heading.
+  const targets = [...form.matchAll(/<label for="([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(targets.length > 0);
+  for (const target of targets) {
+    assert.ok(form.includes(`\n          id="${target}"`) || form.includes(`inputId="${target}"`), target);
+  }
+  assert.match(form, /<span id="field-labelIds"[^>]*>/);
+  assert.match(form, /role="group" aria-labelledby="field-labelIds"/);
 });
 
 test('marking an already read notification keeps the unread count', () => {
@@ -766,4 +775,22 @@ test('stored files are downloaded through the API client and lists work without 
     assert.match(text, /\/Search/, `${library} still loads the list`);
     assert.doesNotMatch(text, /onSearch|FiltersComponent/);
   }
+});
+
+test('the Angular search box does not reuse the name of a native event', async () => {
+  const manifest = buildManifest({});
+  manifest.frontend = { enabled: true, library: 'angular', state: 'ngrx' };
+  const { files } = await planFrontendFeature(
+    buildFeatureConfig({
+      singularName: 'Kitchen',
+      fields: KITCHEN_FIELDS,
+      manifest,
+      projectRoot: path.join(os.tmpdir(), 'flatron-no-such-project'),
+      projectName: 'AcmeApp',
+      frontendStrategy: { library: 'angular', framework: 'angular' },
+    }),
+  );
+  const text = files.map((file) => file.contents).join('\n');
+  assert.match(text, /<app-kitchen-filters \(searched\)="onSearch\(\$event\)"/);
+  assert.doesNotMatch(text, /\(search\)=|readonly search = output/);
 });

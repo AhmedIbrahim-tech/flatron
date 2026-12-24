@@ -330,6 +330,11 @@ export function RichTextEditor({ value, onChange }: RichTextEditorProps) {
       writeMode: 'ifMissing',
       contents: `import { Component, Input } from "@angular/core";
 
+interface RichTextNode {
+  text?: string;
+  content?: RichTextNode[];
+}
+
 @Component({
   selector: "app-rich-text-renderer",
   standalone: true,
@@ -340,7 +345,7 @@ export class RichTextRendererComponent {
 
   get plain(): string {
     try {
-      const walk = (node: any, parts: string[]) => {
+      const walk = (node: RichTextNode | null, parts: string[]) => {
         if (!node) return;
         if (typeof node.text === "string") parts.push(node.text);
         for (const child of node.content ?? []) walk(child, parts);

@@ -10,7 +10,7 @@ import { Component, input, output } from "@angular/core";
           <h2 [id]="titleId">{{ title() }}</h2>
           <p>{{ message() }}</p>
           <div class="ui-dialog-actions">
-            <button type="button" class="ui-btn ui-btn-ghost" (click)="cancel.emit()">
+            <button type="button" class="ui-btn ui-btn-ghost" (click)="cancelled.emit()">
               {{ cancelLabel() }}
             </button>
             <button type="button" class="ui-btn ui-btn-danger" (click)="confirm.emit()">
@@ -30,5 +30,5 @@ export class ConfirmDialogComponent {
   readonly confirmLabel = input("Confirm");
   readonly cancelLabel = input("Cancel");
   readonly confirm = output<void>();
-  readonly cancel = output<void>();
+  readonly cancelled = output<void>();
 }

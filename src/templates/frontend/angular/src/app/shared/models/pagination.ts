@@ -1,6 +1,6 @@
 export type PaginationMeta = Record<string, unknown>;
 
-export type PaginationResult<TItem, TFilter = unknown, TMeta = PaginationMeta> = {
+export interface PaginationResult<TItem, TFilter = unknown, TMeta = PaginationMeta> {
   data: TItem[];
   currentPage: number;
   totalPages: number;
@@ -10,4 +10,4 @@ export type PaginationResult<TItem, TFilter = unknown, TMeta = PaginationMeta> =
   filterData: TFilter | null;
   hasPreviousPage: boolean;
   hasNextPage: boolean;
-};
+}

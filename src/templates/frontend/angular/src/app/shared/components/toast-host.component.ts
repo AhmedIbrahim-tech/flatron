@@ -1,4 +1,4 @@
-import { Component } from "@angular/core";
+import { Component, inject } from "@angular/core";
 import { ToastService } from "../../core/services/toast.service";
 
 @Component({
@@ -20,5 +20,5 @@ import { ToastService } from "../../core/services/toast.service";
   `,
 })
 export class ToastHostComponent {
-  constructor(readonly toasts: ToastService) {}
+  protected readonly toasts = inject(ToastService);
 }

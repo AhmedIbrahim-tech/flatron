@@ -1920,7 +1920,7 @@ function planAuditAngular() {
 function ngAuditModel() {
   return `import type { PaginationResult } from "../../../shared/models/pagination";
 
-export type AuditLog = {
+export interface AuditLog {
   id: string;
   entityName: string;
   entityId: string;
@@ -1928,9 +1928,9 @@ export type AuditLog = {
   changesJson: string;
   userId: string | null;
   createdAtUtc: string;
-};
+}
 
-export type AuditLogQuery = {
+export interface AuditLogQuery {
   page: number;
   pageSize: number;
   searchTerm?: string | null;
@@ -1939,7 +1939,7 @@ export type AuditLogQuery = {
   userId?: string | null;
   fromUtc?: string | null;
   toUtc?: string | null;
-};
+}
 
 export type AuditLogPage = PaginationResult<AuditLog>;
 `;
@@ -1947,7 +1947,7 @@ export type AuditLogPage = PaginationResult<AuditLog>;
 
 function ngAuditService() {
   return `import { HttpClient } from "@angular/common/http";
-import { Injectable } from "@angular/core";
+import { Injectable, inject } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
 import type { AuditLog, AuditLogQuery } from "../models/audit-log.model";
@@ -1956,7 +1956,7 @@ const basePath = "/api/v1/AuditLogs";
 
 @Injectable({ providedIn: "root" })
 export class AuditLogService {
-  constructor(private readonly http: HttpClient) {}
+  private readonly http = inject(HttpClient);
 
   search(query: AuditLogQuery): Observable<PaginationResult<AuditLog>> {
     return this.http.post<PaginationResult<AuditLog>>(\`\${basePath}/Search\`, query);
@@ -1977,13 +1977,13 @@ export const auditLogsFeatureKey = "auditLogs";
 
 export type RequestStatus = "idle" | "loading" | "succeeded" | "failed";
 
-export type AuditLogsState = {
+export interface AuditLogsState {
   items: AuditLog[];
   selected: AuditLog | null;
   pagination: PaginationResult<AuditLog> | null;
   status: RequestStatus;
   error: string | null;
-};
+}
 
 export const initialAuditLogsState: AuditLogsState = {
   items: [],

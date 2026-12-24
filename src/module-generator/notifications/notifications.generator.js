@@ -2880,7 +2880,7 @@ export class NotificationRealtimeService {
 function ngModel() {
   return `import type { PaginationResult } from "../../../shared/models/pagination";
 
-export type AppNotification = {
+export interface AppNotification {
   id: string;
   type: string;
   title: string;
@@ -2889,13 +2889,13 @@ export type AppNotification = {
   isRead: boolean;
   readAtUtc: string | null;
   createdAtUtc: string;
-};
+}
 
-export type MyNotificationsQuery = {
+export interface MyNotificationsQuery {
   page: number;
   pageSize: number;
   unreadOnly?: boolean;
-};
+}
 
 export type NotificationPage = PaginationResult<AppNotification>;
 `;
@@ -2903,7 +2903,7 @@ export type NotificationPage = PaginationResult<AppNotification>;
 
 function ngService() {
   return `import { HttpClient, HttpParams } from "@angular/common/http";
-import { Injectable } from "@angular/core";
+import { Injectable, inject } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
 import type {
@@ -2915,7 +2915,7 @@ const basePath = "/api/v1/Notifications";
 
 @Injectable({ providedIn: "root" })
 export class NotificationService {
-  constructor(private readonly http: HttpClient) {}
+  private readonly http = inject(HttpClient);
 
   getMine(query: MyNotificationsQuery): Observable<PaginationResult<AppNotification>> {
     let params = new HttpParams()
@@ -2954,13 +2954,13 @@ export const notificationsFeatureKey = "notifications";
 
 export type RequestStatus = "idle" | "loading" | "succeeded" | "failed";
 
-export type NotificationsState = {
+export interface NotificationsState {
   items: AppNotification[];
   pagination: PaginationResult<AppNotification> | null;
   unreadCount: number;
 ${realtime ? '  /** The list on screen, repeated when a push arrives. */\n  query: MyNotificationsQuery | null;\n' : ''}  status: RequestStatus;
   error: string | null;
-};
+}
 
 export const initialNotificationsState: NotificationsState = {
   items: [],

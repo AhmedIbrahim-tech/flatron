@@ -16,11 +16,11 @@ export const generatedDashboardRoutes: Routes = [
 
 const BASE_DASHBOARD_NAV = `${GENERATED_HEADER}
 
-export type DashboardNavItem = {
+export interface DashboardNavItem {
   labelKey: string;
   label: string;
   path: string;
-};
+}
 
 export const generatedDashboardNav: DashboardNavItem[] = [
 ];
