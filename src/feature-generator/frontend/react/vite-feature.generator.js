@@ -87,6 +87,23 @@ export function buildViteRouteRegistryUpdate(config, existingContents) {
 }
 
 /**
+ * Idempotently register a single dashboard page, used by application modules.
+ *
+ * @param {{ component: string, from: string, path: string }} page
+ * @returns {(existing: string) => string}
+ */
+export function viteDashboardRouteUpdate({ component, from, path }) {
+  return (existing) => {
+    const content = existing?.trim() ? existing : defaultRegistry();
+    return ensureRouteInArray(
+      ensureImport(content, `import ${component} from "${from}";`),
+      'generatedDashboardRoutes',
+      `  { path: "${path}", element: <${component} /> },`,
+    );
+  };
+}
+
+/**
  * @returns {string}
  */
 function defaultRegistry() {
@@ -135,18 +152,20 @@ function ensureRouteInArray(content, arrayName, entryLine) {
     return content;
   }
 
+  // JavaScript projects declare the array without the type annotation.
   const emptyPattern = new RegExp(
-    `export const ${arrayName}: RouteObject\\[\\] = \\[\\];`,
+    `export const ${arrayName}(: RouteObject\\[\\])? = \\[\\];`,
   );
   if (emptyPattern.test(content)) {
     return content.replace(
       emptyPattern,
-      `export const ${arrayName}: RouteObject[] = [\n${entryLine}\n];`,
+      (match, annotation = '') =>
+        `export const ${arrayName}${annotation} = [\n${entryLine}\n];`,
     );
   }
 
   const filledPattern = new RegExp(
-    `(export const ${arrayName}: RouteObject\\[\\] = \\[)([\\s\\S]*?)(\\n\\];)`,
+    `(export const ${arrayName}(?:: RouteObject\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
   );
   return content.replace(filledPattern, (match, open, inner, close) => {
     const body = inner.replace(/\s+$/, '');

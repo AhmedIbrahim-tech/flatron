@@ -35,8 +35,33 @@ export async function promoteStagingClient(targetDirectory, frontendDirectory, f
   // Set npm package name cleanly based on project name without "client" or "web-client"
   const cleanPackageName = folderName.toLowerCase().replace(/[^a-z0-9-_]/g, '-');
   await setClientPackageName(frontendDirectory, cleanPackageName);
+  await replaceStagingName(frontendDirectory, cleanPackageName);
 
   return frontendDirectory;
+}
+
+/**
+ * Framework CLIs repeat the scaffold folder name in the page title and in the
+ * Angular workspace (project key, build targets, output path).
+ *
+ * @param {string} clientDir
+ * @param {string} name
+ */
+async function replaceStagingName(clientDir, name) {
+  for (const segments of [['index.html'], ['angular.json'], ['src', 'index.html']]) {
+    const filePath = path.join(clientDir, ...segments);
+    if (!(await pathExists(filePath))) {
+      continue;
+    }
+
+    const source = await fs.readFile(filePath, 'utf8');
+    const renamed = source
+      .replaceAll(STAGING_DIR_NAME, name)
+      .replace('<title>TempFrontendScaffold</title>', `<title>${name}</title>`);
+    if (renamed !== source) {
+      await fs.writeFile(filePath, renamed, 'utf8');
+    }
+  }
 }
 
 /**

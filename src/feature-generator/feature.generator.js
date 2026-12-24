@@ -10,6 +10,7 @@ import {
   frontendConflictPaths,
   applyRegistryUpdate,
 } from './frontend/frontend-feature.generator.js';
+import { writeFeatureMessages } from './frontend/feature-localization.js';
 import {
   findProjectRoot,
   readManifest,
@@ -386,70 +387,8 @@ async function maybeWriteLocalization(projectRoot, config) {
     return;
   }
 
-  const strategy = config.frontendStrategy;
-  const keyBase = `features.${config.feature.camelPluralName}`;
-  const en = {
-    title: config.labels.enPlural,
-    create: `Create ${config.labels.enSingular}`,
-    edit: `Edit ${config.labels.enSingular}`,
-  };
-
   const frontendDir = getFrontendDirectory(projectRoot, config) ?? projectRoot;
-
-  if (strategy?.library === 'react' && strategy.framework === 'next') {
-    await mergeJsonMessages(
-      path.join(frontendDir, 'src', 'i18n', 'messages', 'en.json'),
-      keyBase,
-      en,
-    );
-    if (config.labels.arPlural) {
-      await mergeJsonMessages(
-        path.join(frontendDir, 'src', 'i18n', 'messages', 'ar.json'),
-        keyBase,
-        {
-          title: config.labels.arPlural,
-          create: config.labels.arSingular
-            ? `إنشاء ${config.labels.arSingular}`
-            : en.create,
-          edit: config.labels.arSingular
-            ? `تعديل ${config.labels.arSingular}`
-            : en.edit,
-        },
-      );
-    }
-  }
-
-  if (strategy?.library === 'react' && strategy.framework === 'vite') {
-    await mergeJsonMessages(
-      path.join(frontendDir, 'src', 'i18n', 'messages', 'en.json'),
-      keyBase,
-      en,
-    );
-  }
-}
-
-/**
- * @param {string} filePath
- * @param {string} keyBase
- * @param {object} value
- */
-async function mergeJsonMessages(filePath, keyBase, value) {
-  if (!(await pathExists(filePath))) {
-    return;
-  }
-
-  const data = JSON.parse(await fs.readFile(filePath, 'utf8'));
-  const parts = keyBase.split('.');
-  let cursor = data;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    cursor[parts[i]] = cursor[parts[i]] ?? {};
-    cursor = cursor[parts[i]];
-  }
-  cursor[parts[parts.length - 1]] = {
-    ...(cursor[parts[parts.length - 1]] ?? {}),
-    ...value,
-  };
-  await writeFile(filePath, `${JSON.stringify(data, null, 2)}\n`);
+  await writeFeatureMessages(frontendDir, config);
 }
 
 /**

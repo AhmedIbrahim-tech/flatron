@@ -6,6 +6,7 @@ import { copyTemplate, pathExists, templatesRoot, writeFile } from '../../../../
 import { logger } from '../../../../utils/logger.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../../client-setup.js';
 import { installReactCommonPackages, overlayReactCommon, writeReactProviders, finalizeReactLanguage } from '../react-common.generator.js';
+import { setupShadcn } from '../shadcn.js';
 
 /**
  * @param {object} options
@@ -97,8 +98,14 @@ export async function generateViteFrontend(options) {
     await ensureBootstrapCss(clientDir);
   }
 
+  if (frontend.componentSystem === 'shadcn') {
+    await setupShadcn(clientDir, { framework: 'vite', isTs });
+  }
+
   if (isTs) {
     await ensureTsconfigPaths(clientDir);
+  } else {
+    await writeJsconfig(clientDir);
   }
 
   const defaultAppTs = path.join(clientDir, 'src', 'App.tsx');
@@ -167,17 +174,35 @@ export default defineConfig({
   }
 }
 
+/**
+ * Replace the Vite demo stylesheet. Its `#root` and heading rules are meant for
+ * the starter screen and would restyle the generated application shell.
+ */
 async function ensureTailwindCss(clientDir) {
-  const cssPath = path.join(clientDir, 'src', 'index.css');
-  const current = (await pathExists(cssPath)) ? await fs.readFile(cssPath, 'utf8') : '';
-  if (!current.includes('tailwindcss')) {
-    await writeFile(cssPath, `@import "tailwindcss";\n${current}`);
-  }
+  await writeFile(path.join(clientDir, 'src', 'index.css'), '@import "tailwindcss";\n');
 }
 
 async function ensureBootstrapCss(clientDir) {
   const cssPath = path.join(clientDir, 'src', 'index.css');
   await writeFile(cssPath, '@import "bootstrap/dist/css/bootstrap.min.css";\n\nbody { margin: 0; padding: 0; }\n');
+}
+
+/** Teach editors and tooling about the `@/` alias in JavaScript projects. */
+async function writeJsconfig(clientDir) {
+  const jsconfig = {
+    compilerOptions: {
+      target: 'es2023',
+      module: 'esnext',
+      moduleResolution: 'bundler',
+      jsx: 'react-jsx',
+      paths: { '@/*': ['./src/*'] },
+    },
+    include: ['src'],
+  };
+  await writeFile(
+    path.join(clientDir, 'jsconfig.json'),
+    `${JSON.stringify(jsconfig, null, 2)}\n`,
+  );
 }
 
 async function ensureTsconfigPaths(clientDir) {
@@ -216,18 +241,8 @@ function stripJsonc(text) {
 async function writePlainViteHome(clientDir, replacements) {
   await writeFile(
     path.join(clientDir, 'src', 'app', 'pages', 'HomePage.tsx'),
-    `import type { ReactElement } from "react";
-import { Link } from "react-router-dom";
-import { HomeLanding } from "@/shared/components/marketing/HomeLanding";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link to={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
+    `import { HomeLanding } from "@/shared/components/marketing/HomeLanding";
+import { AppLink } from "@/app/navigation/app-link";
 
 export function HomePage() {
   return <HomeLanding productName="${replacements.__DISPLAY_NAME__}" Link={AppLink} />;

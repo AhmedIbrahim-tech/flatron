@@ -2,6 +2,7 @@
 
 import { CategoryCard } from "../components/CategoryCard";
 import { useCategoriesController } from "../hooks/useCategoriesController";
+import { AppLink } from "@/app/navigation/app-link";
 import { PageHeader } from "@/shared/components/common/PageHeader";
 import { EmptyState } from "@/shared/components/empty-state/EmptyState";
 import { ErrorState } from "@/shared/components/empty-state/ErrorState";
@@ -20,9 +21,9 @@ export default function CategoriesPage() {
             <button type="button" className="ui-btn ui-btn-ghost" onClick={() => load({ page: 1, pageSize: 10 })}>
               Load categories
             </button>
-            <a href="/dashboard/category/create" className="ui-btn ui-btn-primary">
+            <AppLink href="/dashboard/category/create" className="ui-btn ui-btn-primary">
               Create category
-            </a>
+            </AppLink>
           </>
         }
       />
@@ -41,12 +42,12 @@ export default function CategoriesPage() {
             <li key={item.id}>
               <CategoryCard category={item}>
                 <div style={{ display: "flex", gap: "0.6rem", marginTop: "0.85rem" }}>
-                  <a href={`/dashboard/category/${item.id}`} className="ui-btn ui-btn-ghost">
+                  <AppLink href={`/dashboard/category/${item.id}`} className="ui-btn ui-btn-ghost">
                     Details
-                  </a>
-                  <a href={`/dashboard/category/${item.id}/edit`} className="ui-btn ui-btn-ghost">
+                  </AppLink>
+                  <AppLink href={`/dashboard/category/${item.id}/edit`} className="ui-btn ui-btn-ghost">
                     Edit
-                  </a>
+                  </AppLink>
                 </div>
               </CategoryCard>
             </li>

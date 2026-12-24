@@ -1,16 +1,6 @@
-import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
 import { HomeLanding } from "@/shared/components/marketing/HomeLanding";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link to={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
+import { AppLink } from "@/app/navigation/app-link";
 
 export function HomePage() {
   const { t } = useTranslation();

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { toTypeScriptType } from '../../fields/field-types.js';
-import { toCamelCase, toKebabCase } from '../../utils/feature-naming.js';
+import { pluralizePascal, toCamelCase } from '../../utils/feature-naming.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 
 /**
@@ -8,7 +8,7 @@ import { getFrontendFilePath } from '../../../utils/project-paths.js';
  *
  * Supports V2 scalar fields plus V3 field kinds:
  *   - scalar (string/int/long/decimal/double/boolean/Guid/DateTime/...)
- *   - enum (single select backed by a string union)
+ *   - enum (single select backed by the numeric values the API uses)
  *   - relationship (single -> `${target}Id`, multiple -> `${target}Ids`)
  *   - file / image (uploaded via multipart to /api/v1/Files, stores the id)
  *
@@ -141,7 +141,7 @@ function buildContext(config) {
   const fields = (config.fields ?? []).map((field) => normalizeNgField(field));
   const surface = config.surface ?? { dashboard: true, public: false };
 
-  /** @type {Map<string, { enumName: string, camelName: string, values: string[] }>} */
+  /** @type {Map<string, { enumName: string, camelName: string, values: { name: string, value: number }[] }>} */
   const enumMap = new Map();
   for (const field of fields) {
     if (field.kind === 'enum' && !enumMap.has(field.enumName)) {
@@ -185,8 +185,13 @@ function normalizeNgField(field) {
 
   if (kind === 'enum') {
     const enumName = field.enum?.name ?? field.enumName ?? name;
-    const values = field.enum?.values ?? field.enumValues ?? [];
-    const tsType = values.length > 0 ? enumName : 'string';
+    // The API serialises enums as numbers, starting at 1 unless declared otherwise.
+    const values = (field.enum?.values ?? field.enumValues ?? []).map((option, index) =>
+      typeof option === 'string'
+        ? { name: option, value: index + 1 }
+        : { name: option.name ?? String(option.value), value: option.value ?? index + 1 },
+    );
+    const tsType = enumName;
     return {
       ...field,
       name,
@@ -221,7 +226,7 @@ function normalizeNgField(field) {
     const control = multiple
       ? toCamelCase(field.commandIdsName ?? `${target}Ids`)
       : toCamelCase(field.foreignKeyName ?? field.commandIdName ?? `${targetCamel}Id`);
-    const optionsInput = `${targetCamel}Options`;
+    const optionsMember = `${targetCamel}Options`;
     return {
       ...field,
       name,
@@ -234,7 +239,11 @@ function normalizeNgField(field) {
       target,
       targetCamel,
       control,
-      optionsInput,
+      optionsMember,
+      displayProp: multiple
+        ? toCamelCase(field.collectionName ?? name)
+        : toCamelCase(field.displayName ?? `${target}DisplayName`),
+      lookupEndpoint: `/api/v1/${pluralizePascal(target)}/Lookup`,
       readType: multiple ? 'string[]' : nullable ? 'string | null' : 'string',
       inputType: multiple ? 'string[]' : nullable ? 'string | null' : 'string',
       initial: multiple ? '[]' : 'null',
@@ -259,9 +268,8 @@ function normalizeNgField(field) {
       nullable,
       multiple,
       control,
-      urlProp: `${camel}Url`,
-      readType: multiple ? 'string[]' : 'string | null',
-      inputType: multiple ? 'string[]' : 'string | null',
+      readType: multiple ? 'string[]' : nullable ? 'string | null' : 'string',
+      inputType: multiple ? 'string[]' : nullable ? 'string | null' : 'string',
       initial: multiple ? '[]' : 'null',
     };
   }
@@ -414,22 +422,15 @@ function renderModel(ctx) {
   const parts = [];
 
   if (hasEnums) {
-    parts.push(`import type { LookupOption } from "../../../shared/models/lookup.model";`);
-    parts.push('');
     for (const meta of ctx.enums) {
-      if (meta.values.length > 0) {
-        const union = meta.values.map((value) => `"${value}"`).join(' | ');
-        parts.push(`export type ${meta.enumName} = ${union};`);
-        const options = meta.values
-          .map((value) => `  { value: "${value}", label: "${value}" },`)
-          .join('\n');
-        parts.push(`export const ${meta.enumName}Options: LookupOption[] = [
-${options}
-];`);
-      } else {
-        parts.push(`export type ${meta.enumName} = string;`);
-        parts.push(`export const ${meta.enumName}Options: LookupOption[] = [];`);
-      }
+      const options = meta.values
+        .map(({ name, value }) => `  { value: ${value}, label: ${JSON.stringify(name)} },\n`)
+        .join('');
+      parts.push(`export const ${meta.enumName}Options = [
+${options}] as const;`);
+      parts.push(
+        `export type ${meta.enumName} = (typeof ${meta.enumName}Options)[number]["value"];`,
+      );
       parts.push('');
     }
   }
@@ -437,8 +438,12 @@ ${options}
   const readLines = ['  id: string;'];
   for (const field of ctx.fields) {
     readLines.push(`  ${field.control}: ${field.readType};`);
-    if (field.kind === 'file' || field.kind === 'image') {
-      readLines.push(`  ${field.urlProp}?: string | null;`);
+    if (field.kind === 'relationship') {
+      readLines.push(
+        field.multiple
+          ? `  ${field.displayProp}: { id: string; displayName: string }[];`
+          : `  ${field.displayProp}: string | null;`,
+      );
     }
   }
   readLines.push('  createdAtUtc: string;');
@@ -489,15 +494,11 @@ function renderService(ctx) {
   const methods = [];
 
   methods.push(`  search(query: ${ctx.Singular}Query): Observable<PaginationResult<${ctx.Singular}>> {
-    let params = new HttpParams()
-      .set("page", String(query.page))
-      .set("pageSize", String(query.pageSize));
-
-    if (query.search) {
-      params = params.set("search", query.search);
-    }
-
-    return this.http.get<PaginationResult<${ctx.Singular}>>(basePath, { params });
+    return this.http.post<PaginationResult<${ctx.Singular}>>(\`\${basePath}/Search\`, {
+      page: query.page,
+      pageSize: query.pageSize,
+      searchTerm: query.search ?? null,
+    });
   }`);
 
   if (ctx.ops.getById) {
@@ -530,7 +531,7 @@ function renderService(ctx) {
   }`);
   }
 
-  return `import { HttpClient, HttpParams } from "@angular/common/http";
+  return `import { HttpClient } from "@angular/common/http";
 import { Injectable } from "@angular/core";
 import { Observable } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
@@ -923,7 +924,32 @@ export const select${ctx.Singular}Pagination = createSelector(
 }
 
 /**
- * @param {ReturnType<typeof buildContext>} ctx
+ * @param {object} field
+ */
+function isDateTime(field) {
+  return field.kind === 'scalar' && ['DateTime', 'DateTimeOffset'].includes(field.type);
+}
+
+/**
+ * A native select keeps numeric enum values typed and re-applies the selected
+ * value when its options arrive after the record.
+ * @param {string} control
+ * @param {string} options
+ */
+function renderNativeSelect(control, options) {
+  return `        <select
+          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+          formControlName="${control}"
+        >
+          <option [ngValue]="null">Select...</option>
+          @for (option of ${options}; track option.value) {
+            <option [ngValue]="option.value">{{ option.label }}</option>
+          }
+        </select>`;
+}
+
+/**
+ * @param {object} field
  */
 function renderFormControlBlock(field) {
   const control = field.control;
@@ -946,11 +972,17 @@ function renderFormControlBlock(field) {
   let controlEl;
 
   if (field.kind === 'enum') {
-    controlEl = `        <app-enum-select formControlName="${control}" [options]="${field.enumName}Options" />`;
+    controlEl = renderNativeSelect(control, `${field.enumName}Options`);
   } else if (field.kind === 'relationship' && field.multiple) {
-    controlEl = `        <app-multi-lookup-select formControlName="${control}" [options]="${field.optionsInput}()" />`;
+    controlEl = `        <app-multi-lookup-select formControlName="${control}" [options]="${field.optionsMember}()" />`;
   } else if (field.kind === 'relationship') {
-    controlEl = `        <app-lookup-select formControlName="${control}" [options]="${field.optionsInput}()" />`;
+    controlEl = renderNativeSelect(control, `${field.optionsMember}()`);
+  } else if ((field.kind === 'file' || field.kind === 'image') && field.multiple) {
+    const attributes = [
+      field.kind === 'image' ? ' [images]="true"' : '',
+      typeof field.maxFiles === 'number' ? ` [maxFiles]="${field.maxFiles}"` : '',
+    ].join('');
+    controlEl = `        <app-multi-file-upload-field formControlName="${control}"${attributes} />`;
   } else if (field.kind === 'file') {
     controlEl = `        <app-file-upload-field formControlName="${control}" />`;
   } else if (field.kind === 'image') {
@@ -963,7 +995,13 @@ function renderFormControlBlock(field) {
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
           formControlName="${control}"
         />`;
-  } else if (field.type === 'DateTime' || field.type === 'DateTimeOffset') {
+  } else if (field.richText) {
+    controlEl = `        <textarea
+          rows="6"
+          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+          formControlName="${control}"
+        ></textarea>`;
+  } else if (isDateTime(field)) {
     controlEl = `        <input
           type="datetime-local"
           class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
@@ -988,40 +1026,37 @@ ${errorBlock}
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderFormComponent(ctx) {
-  const usesEnum = ctx.fields.some((field) => field.kind === 'enum');
-  const usesLookup = ctx.fields.some(
-    (field) => field.kind === 'relationship' && !field.multiple,
+  const lookups = Array.from(
+    new Map(
+      ctx.fields
+        .filter((field) => field.kind === 'relationship')
+        .map((field) => [field.optionsMember, field]),
+    ).values(),
   );
+  const dateFields = ctx.fields.filter((field) => isDateTime(field));
   const usesMultiLookup = ctx.fields.some(
     (field) => field.kind === 'relationship' && field.multiple,
   );
-  const usesFile = ctx.fields.some((field) => field.kind === 'file');
-  const usesImage = ctx.fields.some((field) => field.kind === 'image');
-  // `LookupOption` is only referenced as a type by relationship option inputs;
-  // enum option arrays rely on inference, so enums alone must not import it.
-  const usesLookupModel = usesLookup || usesMultiLookup;
+  const isMedia = (field) => field.kind === 'file' || field.kind === 'image';
+  const usesFile = ctx.fields.some((field) => field.kind === 'file' && !field.multiple);
+  const usesImage = ctx.fields.some((field) => field.kind === 'image' && !field.multiple);
+  const usesMultiFile = ctx.fields.some((field) => isMedia(field) && field.multiple);
 
   /** @type {string[]} */
   const componentImports = ['ReactiveFormsModule'];
   /** @type {string[]} */
   const controlImportLines = [];
 
-  if (usesLookup) {
-    componentImports.push('LookupSelectComponent');
-    controlImportLines.push(
-      `import { LookupSelectComponent } from "../../../../shared/components/forms/lookup-select.component";`,
-    );
-  }
   if (usesMultiLookup) {
     componentImports.push('MultiLookupSelectComponent');
     controlImportLines.push(
       `import { MultiLookupSelectComponent } from "../../../../shared/components/forms/multi-lookup-select.component";`,
     );
   }
-  if (usesEnum) {
-    componentImports.push('EnumSelectComponent');
+  if (usesMultiFile) {
+    componentImports.push('MultiFileUploadFieldComponent');
     controlImportLines.push(
-      `import { EnumSelectComponent } from "../../../../shared/components/forms/enum-select.component";`,
+      `import { MultiFileUploadFieldComponent } from "../../../../shared/components/forms/multi-file-upload-field.component";`,
     );
   }
   if (usesFile) {
@@ -1065,13 +1100,43 @@ function renderFormComponent(ctx) {
     angularFormsImports.push('Validators');
   }
 
-  const optionInputs = ctx.fields
-    .filter((field) => field.kind === 'relationship')
+  const optionMembers = lookups
     .map(
       (field) =>
-        `  readonly ${field.optionsInput} = input<LookupOption[]>([]);`,
+        `  protected readonly ${field.optionsMember} = this.lookups.options("${field.lookupEndpoint}");`,
+    )
+    .join('\n');
+  if (lookups.length) {
+    controlImportLines.push(
+      `import { LookupService } from "../../../../shared/services/lookup.service";`,
     );
-  const dedupedOptionInputs = Array.from(new Set(optionInputs)).join('\n');
+  }
+  if (dateFields.length) {
+    controlImportLines.push(
+      `import { fromDateTimeInput, toDateTimeInput } from "../../../../shared/utils/date-time-input";`,
+    );
+  }
+
+  // Cleared text inputs hold "", which the API rejects for optional values such as ids.
+  const emptyToNull = ctx.fields.filter(
+    (field) =>
+      field.kind === 'scalar' && field.nullable && ['string', 'Guid'].includes(field.type),
+  );
+  const patchLines = dateFields.map(
+    (field) => `          ${field.control}: toDateTimeInput(current.${field.control}),\n`,
+  );
+  const patchValue = patchLines.length
+    ? `{\n          ...current,\n${patchLines.join('')}        }`
+    : 'current';
+  const submitLines = [
+    ...dateFields.map(
+      (field) => `      ${field.control}: fromDateTimeInput(value.${field.control}),\n`,
+    ),
+    ...emptyToNull.map((field) => `      ${field.control}: value.${field.control} || null,\n`),
+  ];
+  const submitValue = submitLines.length
+    ? `{\n      ...value,\n${submitLines.join('')}    }`
+    : 'value';
 
   const enumMembers = ctx.enums
     .map((meta) => `  protected readonly ${meta.enumName}Options = ${meta.enumName}Options;`)
@@ -1086,10 +1151,6 @@ function renderFormComponent(ctx) {
   const enumTypeImports = ctx.enums.map((meta) => meta.enumName);
   const enumValueImports = ctx.enums.map((meta) => `${meta.enumName}Options`);
 
-  const lookupModelImport = usesLookupModel
-    ? `import type { LookupOption } from "../../../../shared/models/lookup.model";\n`
-    : '';
-
   const typeImportLine = `import type {\n  ${[...modelImports, ...enumTypeImports].join(',\n  ')},\n} from "../../models/${ctx.kebab}.model";`;
   const valueImportLine = enumValueImports.length
     ? `import { ${enumValueImports.join(', ')} } from "../../models/${ctx.kebab}.model";\n`
@@ -1097,7 +1158,7 @@ function renderFormComponent(ctx) {
 
   return `import { Component, effect, inject, input, output } from "@angular/core";
 import { ${angularFormsImports.join(', ')} } from "@angular/forms";
-${controlImportLines.length ? `${controlImportLines.join('\n')}\n` : ''}${lookupModelImport}${valueImportLine}${typeImportLine}
+${controlImportLines.length ? `${controlImportLines.join('\n')}\n` : ''}${valueImportLine}${typeImportLine}
 
 @Component({
   selector: "app-${ctx.kebab}-form",
@@ -1129,14 +1190,14 @@ ${fieldBlocks}
 })
 export class ${ctx.Singular}FormComponent {
   private readonly fb = inject(FormBuilder);
-
+${lookups.length ? '  private readonly lookups = inject(LookupService);\n' : ''}
   readonly model = input<${ctx.Singular} | null>(null);
   readonly submitting = input(false);
   readonly submitLabel = input("Save");
-${dedupedOptionInputs ? `${dedupedOptionInputs}\n` : ''}
+
   readonly formSubmit = output<Create${ctx.Singular}Input>();
   readonly cancelled = output<void>();
-${enumMembers ? `\n${enumMembers}\n` : ''}
+${optionMembers ? `\n${optionMembers}\n` : ''}${enumMembers ? `\n${enumMembers}\n` : ''}
   readonly form = this.fb.group({
 ${groupEntries}
   });
@@ -1145,7 +1206,7 @@ ${groupEntries}
     effect(() => {
       const current = this.model();
       if (current) {
-        this.form.patchValue(current);
+        this.form.patchValue(${patchValue});
       }
     });
   }
@@ -1156,7 +1217,9 @@ ${groupEntries}
       return;
     }
 
-    this.formSubmit.emit(this.form.getRawValue() as unknown as Create${ctx.Singular}Input);
+    // Validation guarantees the required values that the controls type as nullable.
+    const value = this.form.getRawValue();
+    this.formSubmit.emit(${submitValue} as Create${ctx.Singular}Input);
   }
 }
 `;
@@ -1169,16 +1232,34 @@ function tableCellExpression(field) {
   if (field.kind === 'scalar' && field.type === 'boolean') {
     return `{{ item.${field.control} ? "Yes" : "No" }}`;
   }
+  if (field.kind === 'enum') {
+    return `@for (option of ${field.enumName}Options; track option.value) {
+                  @if (option.value === item.${field.control}) { {{ option.label }} }
+                }`;
+  }
   if (field.kind === 'relationship' && field.multiple) {
-    return `{{ item.${field.control}.length }}`;
+    return `@for (related of item.${field.displayProp}; track related.id) {
+                  {{ related.displayName }}@if (!$last) {,}
+                } @empty { — }`;
   }
-  if ((field.kind === 'file' || field.kind === 'image') && field.multiple) {
-    return `{{ item.${field.control}.length }}`;
+  if (field.kind === 'relationship') {
+    return `{{ item.${field.displayProp} || "—" }}`;
   }
-  if (field.kind === 'file' || field.kind === 'image') {
-    return `{{ item.${field.control} ?? "—" }}`;
+  if (field.kind === 'image') {
+    const id = `item.${field.control}${field.multiple ? '[0]' : ''}`;
+    return `@if (${id}; as fileId) {
+                  <app-stored-image class="block h-8 w-8" [fileId]="fileId" />
+                } @else { — }`;
   }
-  return `{{ item.${field.control} ?? "—" }}`;
+  if (field.kind === 'file') {
+    return field.multiple
+      ? `{{ item.${field.control}.length }}`
+      : `{{ item.${field.control} ? "Attached" : "—" }}`;
+  }
+  // Angular warns about a fallback on values that can never be null.
+  return field.readType.includes('null')
+    ? `{{ item.${field.control} ?? "—" }}`
+    : `{{ item.${field.control} }}`;
 }
 
 /**
@@ -1233,30 +1314,44 @@ function renderTableComponent(ctx) {
   }
 
   const actionsHeader = showActions
-    ? `            <th scope="col" class="px-3 py-2 text-right font-medium">Actions</th>`
+    ? `            @if (!readOnly()) {
+              <th scope="col" class="px-3 py-2 text-right font-medium">Actions</th>
+            }`
     : '';
 
   const actionsCell = showActions
-    ? `              <td class="px-3 py-2">
+    ? `              @if (!readOnly()) {
+              <td class="px-3 py-2">
                 <div class="flex justify-end gap-3">
 ${actionButtons.join('\n')}
                 </div>
-              </td>`
+              </td>
+              }`
     : '';
 
   /** @type {string[]} */
   const outputs = [];
+  if (showActions) outputs.push('  readonly readOnly = input(false);');
   if (ctx.ops.update) outputs.push('  readonly edit = output<string>();');
   if (ctx.ops.delete) outputs.push('  readonly remove = output<string>();');
   if (ctx.ops.restore) outputs.push('  readonly restore = output<string>();');
 
+  const enumOptions = Array.from(
+    new Set(
+      columns
+        .filter((field) => field.kind === 'enum')
+        .map((field) => `${field.enumName}Options`),
+    ),
+  );
+  const showsImages = columns.some((field) => field.kind === 'image');
+
   return `import { Component, input, output } from "@angular/core";
-import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
+${showsImages ? 'import { StoredImageComponent } from "../../../../shared/components/stored-image.component";\n' : ''}${enumOptions.length ? `import { ${enumOptions.join(', ')} } from "../../models/${ctx.kebab}.model";\n` : ''}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
 
 @Component({
   selector: "app-${ctx.kebab}-table",
   standalone: true,
-  template: \`
+${showsImages ? '  imports: [StoredImageComponent],\n' : ''}  template: \`
     @if (items().length === 0) {
       <p class="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
         No ${ctx.enPlural.toLowerCase()} found.
@@ -1284,7 +1379,7 @@ ${actionsCell}
   \`,
 })
 export class ${ctx.Singular}TableComponent {
-  readonly items = input<${ctx.Singular}[]>([]);
+${enumOptions.map((name) => `  protected readonly ${name} = ${name};\n`).join('')}  readonly items = input<${ctx.Singular}[]>([]);
 ${outputs.join('\n')}
 }
 `;
@@ -1341,10 +1436,11 @@ export class ${ctx.Singular}FiltersComponent {
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderListPage(ctx) {
-  const showActions = ctx.ops.update || ctx.ops.delete || ctx.ops.restore;
-
   /** @type {string[]} */
   const tableBindings = ['[items]="items()"'];
+  if (ctx.ops.update || ctx.ops.delete || ctx.ops.restore) {
+    tableBindings.push('[readOnly]="isPublic"');
+  }
   if (ctx.ops.update) tableBindings.push('(edit)="edit($event)"');
   if (ctx.ops.delete) tableBindings.push('(remove)="remove($event)"');
   if (ctx.ops.restore) tableBindings.push('(restore)="restore($event)"');
@@ -1437,7 +1533,7 @@ import {
         <div>
           <h1 class="text-3xl font-semibold text-zinc-900">${ctx.enPlural}</h1>
           <p class="mt-1 text-sm text-zinc-600">
-            Manage ${ctx.enPlural.toLowerCase()} with search, pagination, and CRUD actions.
+            {{ isPublic ? "Browse" : "Manage" }} ${ctx.enPlural.toLowerCase()}.
           </p>
         </div>
 ${createButton}
@@ -1506,11 +1602,16 @@ ${methods.join('\n\n')}
  */
 function renderCreatePage(ctx) {
   return `import { Component, computed, inject } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
+import { Actions, ofType } from "@ngrx/effects";
 import { Store } from "@ngrx/store";
 import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
 import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
-import { select${ctx.Singular}Status } from "../../store/${ctx.kebab}.selectors";
+import {
+  select${ctx.Singular}Error,
+  select${ctx.Singular}Status,
+} from "../../store/${ctx.kebab}.selectors";
 import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model";
 
 @Component({
@@ -1525,6 +1626,10 @@ import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model
           Fill in the fields below to create a new ${ctx.enSingular.toLowerCase()}.
         </p>
       </header>
+
+      @if (error(); as message) {
+        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+      }
 
       <app-${ctx.kebab}-form
         submitLabel="Create ${ctx.enSingular}"
@@ -1541,10 +1646,17 @@ export class Create${ctx.Singular}PageComponent {
 
   private readonly status = this.store.selectSignal(select${ctx.Singular}Status);
   readonly submitting = computed(() => this.status() === "loading");
+  readonly error = this.store.selectSignal(select${ctx.Singular}Error);
+
+  constructor() {
+    this.store.dispatch(${ctx.Singular}Actions.clearError());
+    inject(Actions)
+      .pipe(ofType(${ctx.Singular}Actions.create${ctx.Singular}Success), takeUntilDestroyed())
+      .subscribe(() => this.cancel());
+  }
 
   save(input: Create${ctx.Singular}Input): void {
     this.store.dispatch(${ctx.Singular}Actions.create${ctx.Singular}({ input }));
-    void this.router.navigateByUrl("${ctx.listUrl}");
   }
 
   cancel(): void {
@@ -1559,11 +1671,14 @@ export class Create${ctx.Singular}PageComponent {
  */
 function renderEditPage(ctx) {
   return `import { Component, OnInit, computed, inject } from "@angular/core";
+import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, Router } from "@angular/router";
+import { Actions, ofType } from "@ngrx/effects";
 import { Store } from "@ngrx/store";
 import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
 import { ${ctx.Singular}Actions } from "../../store/${ctx.kebab}.actions";
 import {
+  select${ctx.Singular}Error,
   select${ctx.Singular}Status,
   selectSelected${ctx.Singular},
 } from "../../store/${ctx.kebab}.selectors";
@@ -1582,6 +1697,10 @@ import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model
         </p>
       </header>
 
+      @if (error(); as message) {
+        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+      }
+
       @if (selected(); as current) {
         <app-${ctx.kebab}-form
           [model]="current"
@@ -1590,7 +1709,7 @@ import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model
           (formSubmit)="save($event)"
           (cancelled)="cancel()"
         />
-      } @else {
+      } @else if (!error()) {
         <p class="text-sm text-zinc-600">Loading ${ctx.enSingular.toLowerCase()}...</p>
       }
     </main>
@@ -1604,8 +1723,21 @@ export class Edit${ctx.Singular}PageComponent implements OnInit {
   private readonly id = this.route.snapshot.paramMap.get("id") ?? "";
   private readonly status = this.store.selectSignal(select${ctx.Singular}Status);
 
-  readonly selected = this.store.selectSignal(selectSelected${ctx.Singular});
+  private readonly stored = this.store.selectSignal(selectSelected${ctx.Singular});
+
+  /** The store may still hold the previously opened record while this one loads. */
+  readonly selected = computed(() => {
+    const current = this.stored();
+    return current?.id === this.id ? current : null;
+  });
   readonly submitting = computed(() => this.status() === "loading");
+  readonly error = this.store.selectSignal(select${ctx.Singular}Error);
+
+  constructor() {
+    inject(Actions)
+      .pipe(ofType(${ctx.Singular}Actions.update${ctx.Singular}Success), takeUntilDestroyed())
+      .subscribe(() => this.cancel());
+  }
 
   ngOnInit(): void {
     if (this.id) {
@@ -1624,7 +1756,6 @@ export class Edit${ctx.Singular}PageComponent implements OnInit {
         input: { ...input, id: current.id, rowVersion: current.rowVersion },
       }),
     );
-    void this.router.navigateByUrl("${ctx.listUrl}");
   }
 
   cancel(): void {

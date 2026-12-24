@@ -4,6 +4,7 @@ import { runCommand } from '../../../utils/command.js';
 import { add, addDev } from '../../../utils/package-manager.js';
 import { copyTemplate, pathExists, templatesRoot, writeFile } from '../../../utils/filesystem.js';
 import { logger } from '../../../utils/logger.js';
+import { ANGULAR_ACCESS_TOKEN_PROVIDER, ANGULAR_SIGNALR_SERVICE } from './signalr.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../client-setup.js';
 
 /**
@@ -532,46 +533,7 @@ async function removeAngularCliBoilerplate(clientDir) {
 }
 
 async function writeAngularSignalRService(clientDir) {
-  const content = `import { Injectable } from '@angular/core';
-import * as signalR from '@microsoft/signalr';
-import { BehaviorSubject, Observable } from 'rxjs';
-
-@Injectable({
-  providedIn: 'root',
-})
-export class SignalRService {
-  private hubConnection: signalR.HubConnection | null = null;
-  private isConnectedSubject = new BehaviorSubject<boolean>(false);
-  public isConnected$: Observable<boolean> = this.isConnectedSubject.asObservable();
-
-  public startConnection(hubUrl: string = '/hubs/app'): void {
-    this.hubConnection = new signalR.HubConnectionBuilder()
-      .withUrl(hubUrl, {
-        accessTokenFactory: () => localStorage.getItem('access_token') ?? '',
-      })
-      .withAutomaticReconnect()
-      .build();
-
-    this.hubConnection
-      .start()
-      .then(() => {
-        this.isConnectedSubject.next(true);
-      })
-      .catch((err) => {
-        console.warn('SignalR connection error:', err);
-      });
-  }
-
-  public stopConnection(): void {
-    if (this.hubConnection) {
-      this.hubConnection.stop();
-      this.isConnectedSubject.next(false);
-    }
-  }
-}
-`;
-  await writeFile(
-    path.join(clientDir, 'src', 'app', 'core', 'services', 'signalr.service.ts'),
-    content,
-  );
+  const servicesDir = path.join(clientDir, 'src', 'app', 'core', 'services');
+  await writeFile(path.join(servicesDir, 'access-token.provider.ts'), ANGULAR_ACCESS_TOKEN_PROVIDER);
+  await writeFile(path.join(servicesDir, 'signalr.service.ts'), ANGULAR_SIGNALR_SERVICE);
 }

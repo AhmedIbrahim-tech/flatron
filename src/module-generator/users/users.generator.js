@@ -29,6 +29,7 @@ import {
   finalizePlan,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 import {
   buildAngularGeneratedRoutes,
   buildAngularDashboardNav,
@@ -118,10 +119,20 @@ export function planUsersModule(config) {
         icon: 'Users',
       }),
     });
+    if (!isNext(config)) {
+      registryUpdates.push({
+        relativePath: paths.client('app', 'router', 'generated-routes.tsx'),
+        update: viteDashboardRouteUpdate({
+          component: 'UsersPage',
+          from: '@/modules/users/pages/UsersPage',
+          path: '/dashboard/users',
+        }),
+      });
+    }
   }
 
   if (isAngular(config)) {
-    files.push(...planUsersAngular(config));
+    files.push(...planUsersAngular());
     const angularConfig = {
       feature: {
         kebabName: 'user',
@@ -1603,13 +1614,6 @@ function planUsersReact(config, reactState = 'redux') {
       relativePath: paths.client('app', '(dashboard)', 'dashboard', 'users', 'page.tsx'),
       contents: 'export { default } from "@/modules/users/pages/UsersPage";\n',
     });
-  } else {
-    // Vite route wrapper is registered via the generated-routes registry; the
-    // page component is exported from the module index for the router to use.
-    files.push({
-      relativePath: paths.client('app', 'router', 'routes', 'users.routes.tsx'),
-      contents: reactViteRoute(),
-    });
   }
 
   return files;
@@ -2094,31 +2098,24 @@ export function UserTable({ items, onEditRoles, onToggleActive }: UserTableProps
 function reactRolesDialog() {
   return `"use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { UserSummary } from "../types/user.types";
 
 type UserRolesDialogProps = {
-  user: UserSummary | null;
+  user: UserSummary;
   availableRoles: string[];
   onClose: () => void;
   onSave: (roles: string[]) => void | Promise<void>;
 };
 
+/** Render with a key per user so the selection starts from that user's roles. */
 export function UserRolesDialog({
   user,
   availableRoles,
   onClose,
   onSave,
 }: UserRolesDialogProps) {
-  const [roles, setRoles] = useState<string[]>([]);
-
-  useEffect(() => {
-    setRoles(user?.roles ?? []);
-  }, [user]);
-
-  if (!user) {
-    return null;
-  }
+  const [roles, setRoles] = useState<string[]>(user.roles);
 
   const toggle = (role: string) => {
     setRoles((current) =>
@@ -2182,19 +2179,24 @@ import { useUsersController } from "../hooks/useUsersController";
 import type { UserSummary } from "../types/user.types";
 
 const AVAILABLE_ROLES = ["Admin", "Editor", "User"];
+const PAGE_SIZE = 10;
 
 export default function UsersPage() {
   const { items, pagination, isLoading, error, load, update, setRoles } =
     useUsersController();
   const [searchTerm, setSearchTerm] = useState("");
-  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState({ page: 1, searchTerm: "" });
   const [rolesTarget, setRolesTarget] = useState<UserSummary | null>(null);
-  const pageSize = 10;
 
   useEffect(() => {
-    load({ page, pageSize, searchTerm: searchTerm.trim() || null });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void load({
+      page: query.page,
+      pageSize: PAGE_SIZE,
+      searchTerm: query.searchTerm || null,
+    });
+  }, [load, query]);
+
+  const goToPage = (page: number) => setQuery((current) => ({ ...current, page }));
 
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-10">
@@ -2209,8 +2211,7 @@ export default function UsersPage() {
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          setPage(1);
-          load({ page: 1, pageSize, searchTerm: searchTerm.trim() || null });
+          setQuery({ page: 1, searchTerm: searchTerm.trim() });
         }}
       >
         <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-sm text-zinc-800">
@@ -2265,11 +2266,7 @@ export default function UsersPage() {
               type="button"
               className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
               disabled={!pagination.hasPreviousPage || isLoading}
-              onClick={() => {
-                const nextPage = Math.max(1, page - 1);
-                setPage(nextPage);
-                load({ page: nextPage, pageSize, searchTerm: searchTerm.trim() || null });
-              }}
+              onClick={() => goToPage(Math.max(1, query.page - 1))}
             >
               Previous
             </button>
@@ -2277,11 +2274,7 @@ export default function UsersPage() {
               type="button"
               className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
               disabled={!pagination.hasNextPage || isLoading}
-              onClick={() => {
-                const nextPage = page + 1;
-                setPage(nextPage);
-                load({ page: nextPage, pageSize, searchTerm: searchTerm.trim() || null });
-              }}
+              onClick={() => goToPage(query.page + 1)}
             >
               Next
             </button>
@@ -2289,30 +2282,21 @@ export default function UsersPage() {
         </div>
       ) : null}
 
-      <UserRolesDialog
-        user={rolesTarget}
-        availableRoles={AVAILABLE_ROLES}
-        onClose={() => setRolesTarget(null)}
-        onSave={async (roles) => {
-          if (rolesTarget) {
+      {rolesTarget ? (
+        <UserRolesDialog
+          key={rolesTarget.id}
+          user={rolesTarget}
+          availableRoles={AVAILABLE_ROLES}
+          onClose={() => setRolesTarget(null)}
+          onSave={async (roles) => {
             await setRoles({ id: rolesTarget.id, roles });
             setRolesTarget(null);
-          }
-        }}
-      />
+          }}
+        />
+      ) : null}
     </main>
   );
 }
-`;
-}
-
-function reactViteRoute() {
-  return `import UsersPage from "@/modules/users/pages/UsersPage";
-
-export const usersRoute = {
-  path: "users",
-  Component: UsersPage,
-};
 `;
 }
 
@@ -2623,10 +2607,9 @@ export type { UserSummary } from "./types/user.types";
 /* ================================================================== */
 
 /**
- * @param {object} config
  * @returns {{ relativePath: string, contents: string }[]}
  */
-function planUsersAngular(config) {
+function planUsersAngular() {
   const base = (...segments) => paths.angularFeature('users', ...segments);
   return [
     { relativePath: base('models', 'user.model.ts'), contents: ngModel() },

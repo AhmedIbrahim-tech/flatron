@@ -1,4 +1,4 @@
-import { describeField } from './field-view.js';
+import { describeField, storedImageImport } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
@@ -165,21 +165,22 @@ function renderPublicListPage(config) {
     .join('\n');
 
   const detailLink = ops.getById
-    ? `          <a
+    ? `          <Link
             href={\`/${kebabPlural}/\${item.id}\`}
             className="mt-4 inline-block text-sm text-zinc-900 underline"
           >
             View details
-          </a>`
+          </Link>`
     : '';
 
   const loadCall =
     ops.search || ops.list
-      ? `  const result = await ${camel}ServerService.search({
-    page: 1,
-    pageSize: 20,
-  });
-  const items = result.data;`
+      ? `  // A signed-in session only exists in the browser, so an API that protects this
+  // endpoint rejects the server request.
+  const result = await ${camel}ServerService
+    .search({ page: 1, pageSize: 20 })
+    .catch(() => null);
+  const items = result?.data ?? [];`
       : `  const items: ${Singular}[] = [];`;
 
   const enumOptionConsts = Array.from(
@@ -196,7 +197,7 @@ function renderPublicListPage(config) {
 
   return `import Link from "next/link";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${enumOptionImport}${typeImport}
+${storedImageImport(fields)}${enumOptionImport}${typeImport}
 export default async function ${Plural}PublicPage() {
 ${loadCall}
 
@@ -215,7 +216,15 @@ ${loadCall}
       </header>
 
       {items.length === 0 ? (
-        <p className="text-sm text-zinc-600">No ${enPlural.toLowerCase()} available.</p>
+        <p className="text-sm text-zinc-600">${
+          ops.search || ops.list
+            ? `
+          {result
+            ? "No ${enPlural.toLowerCase()} available."
+            : "${enPlural} could not be loaded."}
+        `
+            : `No ${enPlural.toLowerCase()} available.`
+        }</p>
       ) : (
         <ul className="flex flex-col gap-4">
           {items.map((item) => (
@@ -225,8 +234,7 @@ ${loadCall}
             >
               <dl className="grid gap-3 sm:grid-cols-3">
 ${cells}
-              </dl>
-${detailLink}
+              </dl>${detailLink ? `\n${detailLink}` : ''}
             </li>
           ))}
         </ul>
@@ -273,7 +281,7 @@ function renderPublicDetailPage(config) {
   return `import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${enumOptionImport}
+${storedImageImport(fields)}${enumOptionImport}
 type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };

@@ -8,6 +8,15 @@ import { toPascalCase } from '../../../utils/naming.js';
  * @typedef {'scalar' | 'enum' | 'relationship' | 'media'} FieldKind
  */
 
+/**
+ * .NET Guids are not always RFC 4122 values (SQL Server sequential ids, seeded
+ * ids), so the lenient check is required; `z.uuid()` would reject them.
+ */
+const GUID_SCHEMA = 'z.guid()';
+
+const NUMERIC_TYPES = new Set(['int', 'long', 'decimal', 'double']);
+const DATE_TYPES = new Set(['DateTime', 'DateTimeOffset']);
+
 const SCALAR_TYPES = new Set([
   'string',
   'int',
@@ -117,7 +126,7 @@ function scalarZod(view) {
       schema = 'z.boolean()';
       break;
     case 'Guid':
-      schema = 'z.string().uuid()';
+      schema = GUID_SCHEMA;
       break;
     case 'DateTime':
     case 'DateTimeOffset':
@@ -127,14 +136,9 @@ function scalarZod(view) {
       schema = 'z.string()';
   }
 
-  if (view.nullable) {
-    schema += '.nullable()';
-  }
-  if (!view.required && view.type !== 'boolean') {
-    schema += '.optional()';
-  }
-
-  return schema;
+  // Optional values are always sent as null, never omitted, so the form values
+  // match the request types exactly.
+  return view.nullable ? `${schema}.nullable()` : schema;
 }
 
 /**
@@ -144,135 +148,110 @@ function scalarDefault(view) {
   if (view.type === 'boolean') {
     return 'false';
   }
-  if (
-    view.type === 'int' ||
-    view.type === 'long' ||
-    view.type === 'decimal' ||
-    view.type === 'double'
-  ) {
+  if (NUMERIC_TYPES.has(view.type)) {
     return view.nullable ? 'null' : '0';
   }
   return view.nullable ? 'null' : '""';
 }
 
 /**
- * Render the register-based JSX control for a scalar field.
+ * Options for `form.register`. Blank inputs report `""`, which has to become
+ * null for optional fields and a number for numeric ones.
+ *
+ * @param {object} view
+ */
+function registerOptions(view) {
+  if (NUMERIC_TYPES.has(view.type)) {
+    return view.nullable
+      ? ', { setValueAs: (value) => (value === "" || value === null ? null : Number(value)) }'
+      : ', { valueAsNumber: true }';
+  }
+  return view.nullable ? ', { setValueAs: (value) => value || null }' : '';
+}
+
+/**
+ * Bind a native input to the plain `values`/`onChange` form contract.
+ *
+ * @param {object} view
+ */
+function plainBinding(view) {
+  const { camel, nullable } = view;
+  let next = 'event.target.value';
+  if (NUMERIC_TYPES.has(view.type)) {
+    next = 'event.target.value === "" ? null : Number(event.target.value)';
+  } else if (nullable) {
+    next = 'event.target.value || null';
+  }
+  const required = view.required && !nullable ? '\n          required' : '';
+  return `value={values.${camel} ?? ""}
+          onChange={(event) => onChange("${camel}", ${next})}${required}`;
+}
+
+/**
+ * Render the JSX control for a scalar field.
  * @param {object} view
  */
 function scalarFormNode(view) {
-  if (view.forms === 'none') {
-    if (view.type === 'boolean') {
-      return `      <label className="flex items-center gap-2 text-sm text-zinc-800">
-        <input
-          type="checkbox"
-          className="h-4 w-4 rounded border-zinc-300"
-          checked={Boolean(values.${view.camel})}
-          onChange={(event) => onChange("${view.camel}", event.target.checked)}
-        />
-        ${view.label}
-      </label>`;
-    }
-
-    if (
-      view.type === 'int' ||
-      view.type === 'long' ||
-      view.type === 'decimal' ||
-      view.type === 'double'
-    ) {
-      const step = view.type === 'int' || view.type === 'long' ? '1' : 'any';
-      return `      <label className="flex flex-col gap-1 text-sm text-zinc-800">
-        ${view.label}
-        <input
-          type="number"
-          step="${step}"
-          className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-          value={values.${view.camel} ?? ""}
-          onChange={(event) => onChange("${view.camel}", event.target.value === "" ? null : Number(event.target.value))}
-        />
-      </label>`;
-    }
-
-    return `      <label className="flex flex-col gap-1 text-sm text-zinc-800">
-        ${view.label}
-        <input
-          type="${view.type === 'DateTime' || view.type === 'DateTimeOffset' ? 'datetime-local' : 'text'}"
-          className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-          value={values.${view.camel} ?? ""}
-          onChange={(event) => onChange("${view.camel}", event.target.value)}
-        />
-      </label>`;
+  if (DATE_TYPES.has(view.type)) {
+    return controllerNode({
+      name: view.camel,
+      label: view.label,
+      forms: view.forms,
+      control: `            <DateTimeField value={field.value} onChange={field.onChange} />`,
+    });
   }
 
-  const errorExpr = `form.formState.errors.${view.camel}?.message`;
+  const isPlain = view.forms === 'none';
+  const error = isPlain
+    ? ''
+    : `
+      {form.formState.errors.${view.camel}?.message ? (
+        <p className="text-sm text-red-600" role="alert">
+          {form.formState.errors.${view.camel}.message}
+        </p>
+      ) : null}`;
 
   if (view.type === 'boolean') {
+    const binding = isPlain
+      ? `checked={Boolean(values.${view.camel})}
+          onChange={(event) => onChange("${view.camel}", event.target.checked)}`
+      : `{...form.register("${view.camel}")}`;
     return `      <label className="flex items-center gap-2 text-sm text-zinc-800">
         <input
           type="checkbox"
           className="h-4 w-4 rounded border-zinc-300"
-          {...form.register("${view.camel}")}
+          ${binding}
         />
         ${view.label}
-      </label>
-      {${errorExpr} ? (
-        <p className="text-sm text-red-600" role="alert">
-          {${errorExpr}}
-        </p>
-      ) : null}`;
+      </label>${error}`;
   }
 
-  if (
-    view.type === 'int' ||
-    view.type === 'long' ||
-    view.type === 'decimal' ||
-    view.type === 'double'
-  ) {
+  const binding = isPlain
+    ? plainBinding(view)
+    : `{...form.register("${view.camel}"${registerOptions(view)})}`;
+
+  /** @type {string} */
+  let openTag;
+  if (NUMERIC_TYPES.has(view.type)) {
     const step = view.type === 'int' || view.type === 'long' ? '1' : 'any';
-    return `      <label className="flex flex-col gap-1 text-sm text-zinc-800">
-        ${view.label}
-        <input
+    openTag = `<input
           type="number"
-          step="${step}"
-          className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-          {...form.register("${view.camel}", { valueAsNumber: true })}
-        />
-      </label>
-      {${errorExpr} ? (
-        <p className="text-sm text-red-600" role="alert">
-          {${errorExpr}}
-        </p>
-      ) : null}`;
-  }
-
-  if (view.type === 'DateTime' || view.type === 'DateTimeOffset') {
-    return `      <label className="flex flex-col gap-1 text-sm text-zinc-800">
-        ${view.label}
-        <input
-          type="datetime-local"
-          className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-          {...form.register("${view.camel}")}
-        />
-      </label>
-      {${errorExpr} ? (
-        <p className="text-sm text-red-600" role="alert">
-          {${errorExpr}}
-        </p>
-      ) : null}`;
+          step="${step}"`;
+  } else if (view.richText) {
+    openTag = `<textarea
+          rows={8}`;
+  } else {
+    openTag = `<input
+          type="text"`;
   }
 
   return `      <label className="flex flex-col gap-1 text-sm text-zinc-800">
         ${view.label}
-        <input
-          type="text"
+        ${openTag}
           className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-          {...form.register("${view.camel}")}
+          ${binding}
         />
-      </label>
-      {${errorExpr} ? (
-        <p className="text-sm text-red-600" role="alert">
-          {${errorExpr}}
-        </p>
-      ) : null}`;
+      </label>${error}`;
 }
 
 /**
@@ -352,10 +331,11 @@ function baseDescriptor(base) {
     requestLines: /** @type {string[]} */ ([]),
     schemaLines: /** @type {string[]} */ ([]),
     defaultLines: /** @type {string[]} */ ([]),
-    resetLines: /** @type {string[]} */ ([]),
+    initialLines: /** @type {string[]} */ ([]),
     enumDecl: /** @type {string | null} */ (null),
     optionsConst: /** @type {string | null} */ (null),
-    needsStoredFile: false,
+    needsLookupType: false,
+    showsStoredImage: false,
     controls: {
       controller: false,
       lookupSelect: false,
@@ -363,6 +343,7 @@ function baseDescriptor(base) {
       enumSelect: false,
       imageUpload: false,
       fileUpload: false,
+      dateTime: false,
     },
     formNode: '',
     tableLabel: base.label,
@@ -387,6 +368,7 @@ function scalarDescriptor(descriptor, field) {
     required: descriptor.required,
     nullable: descriptor.nullable,
     forms: descriptor.forms,
+    richText: field.richText === true,
     minLength: field.minLength ?? null,
     maxLength: field.maxLength ?? null,
     minimum: field.minimum ?? null,
@@ -399,8 +381,12 @@ function scalarDescriptor(descriptor, field) {
   descriptor.requestLines.push(`  ${descriptor.camel}: ${tsType};`);
   descriptor.schemaLines.push(`  ${descriptor.camel}: ${scalarZod(view)},`);
   descriptor.defaultLines.push(`  ${descriptor.camel}: ${scalarDefault(view)},`);
-  descriptor.resetLines.push(`    ${descriptor.camel}: selected.${descriptor.camel},`);
+  descriptor.initialLines.push(`        ${descriptor.camel}: item.${descriptor.camel},`);
   descriptor.formNode = scalarFormNode(view);
+  if (DATE_TYPES.has(type)) {
+    descriptor.controls.controller = true;
+    descriptor.controls.dateTime = true;
+  }
 
   if (type === 'boolean') {
     descriptor.tableCell = `{item.${descriptor.camel} ? "Yes" : "No"}`;
@@ -474,14 +460,14 @@ export type ${enumName} = (typeof ${optionsConst})[number]["value"];`;
   descriptor.defaultLines.push(
     `  ${camel}: ${nullable || !required ? 'null' : firstValue},`,
   );
-  descriptor.resetLines.push(`    ${camel}: selected.${camel},`);
+  descriptor.initialLines.push(`        ${camel}: item.${camel},`);
 
   descriptor.controls.controller = true;
   descriptor.controls.enumSelect = true;
-    descriptor.formNode = controllerNode({
-      name: camel,
-      label: descriptor.label,
-      forms: descriptor.forms,
+  descriptor.formNode = controllerNode({
+    name: camel,
+    label: descriptor.label,
+    forms: descriptor.forms,
     control: `            <EnumSelect
               value={field.value}
               onChange={field.onChange}
@@ -511,18 +497,20 @@ function relationshipDescriptor(descriptor, field) {
   );
   const targetPlural = pluralizePascal(targetPascal);
   const endpoint = `/api/v1/${targetPlural}/Lookup`;
-  const { nullable, required, label } = descriptor;
+  const { nullable, label } = descriptor;
 
   if (isCollection) {
     const idsCamel = toCamelCase(field.commandIdsName ?? `${targetPascal}Ids`);
-    const displayNamesCamel = `${toCamelCase(targetPascal)}DisplayNames`;
+    // The API returns the related records as `{ id, displayName }` items.
+    const collectionCamel = toCamelCase(field.collectionName ?? descriptor.name);
+    descriptor.needsLookupType = true;
 
     descriptor.readLines.push(`  ${idsCamel}: string[];`);
-    descriptor.readLines.push(`  ${displayNamesCamel}: string[];`);
+    descriptor.readLines.push(`  ${collectionCamel}: LookupOption[];`);
     descriptor.requestLines.push(`  ${idsCamel}: string[];`);
-    descriptor.schemaLines.push(`  ${idsCamel}: z.array(z.string().uuid()),`);
+    descriptor.schemaLines.push(`  ${idsCamel}: z.array(${GUID_SCHEMA}),`);
     descriptor.defaultLines.push(`  ${idsCamel}: [],`);
-    descriptor.resetLines.push(`    ${idsCamel}: selected.${idsCamel},`);
+    descriptor.initialLines.push(`        ${idsCamel}: item.${idsCamel},`);
 
     descriptor.controls.controller = true;
     descriptor.controls.multiLookupSelect = true;
@@ -537,8 +525,8 @@ function relationshipDescriptor(descriptor, field) {
             />`,
     });
 
-    descriptor.tableCell = `{item.${displayNamesCamel}.length ? item.${displayNamesCamel}.join(", ") : "—"}`;
-    descriptor.publicValue = `{item.${displayNamesCamel}.length ? item.${displayNamesCamel}.join(", ") : "—"}`;
+    descriptor.tableCell = `{item.${collectionCamel}.map((related) => related.displayName).join(", ") || "—"}`;
+    descriptor.publicValue = descriptor.tableCell;
     return descriptor;
   }
 
@@ -555,10 +543,10 @@ function relationshipDescriptor(descriptor, field) {
   descriptor.readLines.push(`  ${displayCamel}: string | null;`);
   descriptor.requestLines.push(`  ${idCamel}: ${idType};`);
   descriptor.schemaLines.push(
-    `  ${idCamel}: z.string().uuid()${nullable ? '.nullable()' : ''},`,
+    `  ${idCamel}: ${GUID_SCHEMA}${nullable ? '.nullable()' : ''},`,
   );
   descriptor.defaultLines.push(`  ${idCamel}: ${nullable ? 'null' : '""'},`);
-  descriptor.resetLines.push(`    ${idCamel}: selected.${idCamel},`);
+  descriptor.initialLines.push(`        ${idCamel}: item.${idCamel},`);
 
   descriptor.controls.controller = true;
   descriptor.controls.lookupSelect = true;
@@ -588,9 +576,9 @@ function mediaDescriptor(descriptor, field) {
   const multiple =
     field.cardinality === 'multiple' || media.multiple === true;
   const isImage = field.kind === 'image';
-  const { camel, nullable, label } = descriptor;
+  const { nullable, label } = descriptor;
 
-  descriptor.needsStoredFile = true;
+  descriptor.showsStoredImage = isImage;
   descriptor.controls.controller = true;
   if (isImage) {
     descriptor.controls.imageUpload = true;
@@ -612,8 +600,9 @@ function mediaDescriptor(descriptor, field) {
   } else if (typeof media.maxFiles === 'number') {
     extraProps.push(`maxFiles={${media.maxFiles}}`);
   }
-  if (typeof media.maxSizeBytes === 'number') {
-    extraProps.push(`maxSizeBytes={${media.maxSizeBytes}}`);
+  const maxSizeBytes = field.maxSize ?? media.maxSizeBytes;
+  if (typeof maxSizeBytes === 'number') {
+    extraProps.push(`maxSizeBytes={${maxSizeBytes}}`);
   }
   const extraPropsText = extraProps.length
     ? `\n              ${extraProps.join('\n              ')}`
@@ -622,11 +611,10 @@ function mediaDescriptor(descriptor, field) {
   if (multiple) {
     const idsCamel = toCamelCase(field.commandIdsName ?? `${descriptor.name}FileIds`);
     descriptor.readLines.push(`  ${idsCamel}: string[];`);
-    descriptor.readLines.push(`  ${camel}: StoredFileDto[];`);
     descriptor.requestLines.push(`  ${idsCamel}: string[];`);
-    descriptor.schemaLines.push(`  ${idsCamel}: z.array(z.string().uuid()),`);
+    descriptor.schemaLines.push(`  ${idsCamel}: z.array(${GUID_SCHEMA}),`);
     descriptor.defaultLines.push(`  ${idsCamel}: [],`);
-    descriptor.resetLines.push(`    ${idsCamel}: selected.${idsCamel},`);
+    descriptor.initialLines.push(`        ${idsCamel}: item.${idsCamel},`);
 
     descriptor.formNode = controllerNode({
       name: idsCamel,
@@ -640,8 +628,8 @@ function mediaDescriptor(descriptor, field) {
     });
 
     descriptor.tableCell = isImage
-      ? `{item.${camel}[0] ? <img src={item.${camel}[0].url} alt="" className="h-8 w-8 rounded object-cover" /> : "—"}`
-      : `{item.${camel}.length ? \`\${item.${camel}.length} file(s)\` : "—"}`;
+      ? `{item.${idsCamel}[0] ? <StoredImage fileId={item.${idsCamel}[0]} className="h-8 w-8 rounded object-cover" /> : "—"}`
+      : `{item.${idsCamel}.length ? \`\${item.${idsCamel}.length} file(s)\` : "—"}`;
     descriptor.publicValue = descriptor.tableCell;
     return descriptor;
   }
@@ -649,13 +637,12 @@ function mediaDescriptor(descriptor, field) {
   const idCamel = toCamelCase(field.foreignKeyName ?? field.commandIdName ?? `${descriptor.name}Id`);
   const idType = nullable ? 'string | null' : 'string';
   descriptor.readLines.push(`  ${idCamel}: ${idType};`);
-  descriptor.readLines.push(`  ${camel}: StoredFileDto | null;`);
   descriptor.requestLines.push(`  ${idCamel}: ${idType};`);
   descriptor.schemaLines.push(
-    `  ${idCamel}: z.string().uuid()${nullable ? '.nullable()' : ''},`,
+    `  ${idCamel}: ${GUID_SCHEMA}${nullable ? '.nullable()' : ''},`,
   );
   descriptor.defaultLines.push(`  ${idCamel}: ${nullable ? 'null' : '""'},`);
-  descriptor.resetLines.push(`    ${idCamel}: selected.${idCamel},`);
+  descriptor.initialLines.push(`        ${idCamel}: item.${idCamel},`);
 
   descriptor.formNode = controllerNode({
     name: idCamel,
@@ -668,8 +655,18 @@ function mediaDescriptor(descriptor, field) {
   });
 
   descriptor.tableCell = isImage
-    ? `{item.${camel} ? <img src={item.${camel}.url} alt="" className="h-8 w-8 rounded object-cover" /> : "—"}`
-    : `{item.${camel}?.fileName ?? "—"}`;
+    ? `{item.${idCamel} ? <StoredImage fileId={item.${idCamel}} className="h-8 w-8 rounded object-cover" /> : "—"}`
+    : `{item.${idCamel} ? "Attached" : "—"}`;
   descriptor.publicValue = descriptor.tableCell;
   return descriptor;
+}
+
+/**
+ * Import needed by the cells of the given fields when they show stored images.
+ * @param {ReturnType<typeof baseDescriptor>[]} fields
+ */
+export function storedImageImport(fields) {
+  return fields.some((field) => field.showsStoredImage)
+    ? 'import { StoredImage } from "@/shared/components/StoredImage";\n'
+    : '';
 }

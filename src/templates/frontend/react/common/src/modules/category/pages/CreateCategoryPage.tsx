@@ -7,6 +7,7 @@ import {
   createCategorySchema,
   type CreateCategoryFormValues,
 } from "../schemas/category.schema";
+import { AppLink } from "@/app/navigation/app-link";
 import { PageHeader } from "@/shared/components/common/PageHeader";
 import { ErrorState } from "@/shared/components/empty-state/ErrorState";
 
@@ -26,9 +27,9 @@ export default function CreateCategoryPage() {
         title="Create category"
         description="Add a category name and optional description."
         actions={
-          <a href="/dashboard/category" className="ui-btn ui-btn-ghost">
+          <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
             Back to list
-          </a>
+          </AppLink>
         }
       />
 

@@ -48,7 +48,8 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@inquirer/prompts": "^7.8.0"
+    "@inquirer/prompts": "^7.8.0",
+    "sucrase": "^3.35.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

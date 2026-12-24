@@ -1,3 +1,5 @@
+import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular/signalr.js';
+import { isCookieAuthMode } from '../../models/backend.js';
 import { paths } from '../modules-orchestrator-helpers.js';
 
 /**
@@ -23,15 +25,15 @@ import { paths } from '../modules-orchestrator-helpers.js';
  * }}
  */
 export function planAuthAngularModule(config) {
-  void config;
+  const cookies = isCookieAuthMode(config?.manifest?.backend?.authentication);
   const coreBase = (...segments) => paths.client('app', 'core', 'auth', ...segments);
   const authFeatureBase = (...segments) => paths.angularFeature('auth', ...segments);
 
   /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [
-    { relativePath: coreBase('auth.models.ts'), contents: renderModels() },
-    { relativePath: coreBase('refresh-client.ts'), contents: renderRefreshClient() },
-    { relativePath: coreBase('auth.service.ts'), contents: renderService() },
+    { relativePath: coreBase('auth.models.ts'), contents: renderModels(cookies) },
+    { relativePath: coreBase('refresh-client.ts'), contents: renderRefreshClient(cookies) },
+    { relativePath: coreBase('auth.service.ts'), contents: renderService(cookies) },
     { relativePath: coreBase('auth.token-store.ts'), contents: renderTokenStore() },
     { relativePath: coreBase('auth.state.ts'), contents: renderState() },
     { relativePath: coreBase('auth.actions.ts'), contents: renderActions() },
@@ -46,6 +48,11 @@ export function planAuthAngularModule(config) {
     { relativePath: coreBase('auth.guard.ts'), contents: renderAuthGuard() },
     { relativePath: coreBase('permission.guard.ts'), contents: renderPermissionGuard() },
     { relativePath: coreBase('auth.providers.ts'), contents: renderProviders() },
+    {
+      relativePath: paths.client('app', 'core', 'services', 'access-token.provider.ts'),
+      contents: ANGULAR_ACCESS_TOKEN_PROVIDER,
+      writeMode: 'ifMissing',
+    },
     {
       relativePath: authFeatureBase('login.page.ts'),
       contents: renderLoginPage(),
@@ -150,7 +157,7 @@ export function buildAngularRoutesGuardUpdate(existing) {
 // core/auth file renderers
 // ===========================================================================
 
-function renderModels() {
+function renderModels(cookies) {
   return `export type AuthUser = {
   id: string;
   email: string;
@@ -170,31 +177,36 @@ export type RegisterRequest = {
   password: string;
 };
 
-/**
+${
+  cookies
+    ? `/** The API signs in with an HttpOnly cookie, so there is never an access token. */
+export type AuthResponse = {
+  accessToken: null;`
+    : `/**
  * Login/refresh responses carry the access token in the body (kept in memory
  * only). The refresh token is set separately as an HttpOnly cookie by the API.
  */
 export type AuthResponse = {
-  accessToken: string;
+  accessToken: string;`
+}
   user: AuthUser;
 };
 
 export const AUTH_API_ROUTES = {
   login: "/api/v1/Auth/Login",
   register: "/api/v1/Auth/Register",
-  refresh: "/api/v1/Auth/Refresh",
-  logout: "/api/v1/Auth/Logout",
+${cookies ? '' : '  refresh: "/api/v1/Auth/Refresh",\n'}  logout: "/api/v1/Auth/Logout",
   me: "/api/v1/Auth/Me",
 } as const;
 `;
 }
 
-function renderRefreshClient() {
+function renderRefreshClient(cookies) {
   return `import { HttpBackend, HttpClient } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
-import { Observable } from "rxjs";
+import { ${cookies ? 'Observable, map' : 'Observable'} } from "rxjs";
 import { APP_CONFIG_TOKEN } from "../config/app-config.token";
-import { AUTH_API_ROUTES, type AuthResponse } from "./auth.models";
+import { AUTH_API_ROUTES, type AuthResponse${cookies ? ', type AuthUser' : ''} } from "./auth.models";
 
 /**
  * Refresh transport built directly on \`HttpBackend\`, which BYPASSES every
@@ -207,21 +219,32 @@ export class RefreshClient {
   private readonly http = new HttpClient(inject(HttpBackend));
   private readonly config = inject(APP_CONFIG_TOKEN);
 
+${
+  cookies
+    ? `  /** Restores the session behind the HttpOnly cookie, if there is one. */
   refresh(): Observable<AuthResponse> {
+    return this.http
+      .get<AuthUser>(\`\${this.config.apiUrl}\${AUTH_API_ROUTES.me}\`, {
+        withCredentials: true,
+      })
+      .pipe(map((user) => ({ accessToken: null, user })));
+  }`
+    : `  refresh(): Observable<AuthResponse> {
     return this.http.post<AuthResponse>(
       \`\${this.config.apiUrl}\${AUTH_API_ROUTES.refresh}\`,
       {},
       { withCredentials: true },
     );
-  }
+  }`
+}
 }
 `;
 }
 
-function renderService() {
+function renderService(cookies) {
   return `import { HttpClient } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
-import { Observable } from "rxjs";
+import { ${cookies ? 'Observable, map, switchMap' : 'Observable, switchMap'} } from "rxjs";
 import {
   AUTH_API_ROUTES,
   type AuthResponse,
@@ -239,13 +262,32 @@ import {
 export class AuthService {
   private readonly http = inject(HttpClient);
 
+${
+  cookies
+    ? `  /** The API returns the user itself and keeps the session in a cookie. */
   login(input: LoginRequest): Observable<AuthResponse> {
+    return this.http
+      .post<AuthUser>(AUTH_API_ROUTES.login, input)
+      .pipe(map((user) => ({ accessToken: null, user })));
+  }
+
+  /** Registration does not sign in, so it is followed by a login. */
+  register(input: RegisterRequest): Observable<AuthResponse> {
+    return this.http
+      .post<void>(AUTH_API_ROUTES.register, input)
+      .pipe(switchMap(() => this.login({ email: input.email, password: input.password })));
+  }`
+    : `  login(input: LoginRequest): Observable<AuthResponse> {
     return this.http.post<AuthResponse>(AUTH_API_ROUTES.login, input);
   }
 
+  /** Registration does not sign in, so it is followed by a login. */
   register(input: RegisterRequest): Observable<AuthResponse> {
-    return this.http.post<AuthResponse>(AUTH_API_ROUTES.register, input);
-  }
+    return this.http
+      .post<void>(AUTH_API_ROUTES.register, input)
+      .pipe(switchMap(() => this.login({ email: input.email, password: input.password })));
+  }`
+}
 
   logout(): Observable<void> {
     return this.http.post<void>(AUTH_API_ROUTES.logout, {});
@@ -375,7 +417,7 @@ export const authReducer = createReducer(
   on(AuthActions.loadCurrentUserSuccess, (state, { user }) => ({
     ...state,
     user,
-    isAuthenticated: state.accessToken != null,
+    isAuthenticated: true,
   })),
   on(AuthActions.logout, AuthActions.sessionExpired, (state) => ({
     ...state,
@@ -715,6 +757,7 @@ function renderProviders() {
   return `import {
   type EnvironmentProviders,
   inject,
+  makeEnvironmentProviders,
   provideAppInitializer,
 } from "@angular/core";
 import { provideEffects } from "@ngrx/effects";
@@ -725,6 +768,8 @@ import { AuthEffects } from "./auth.effects";
 import { AuthRefreshCoordinator } from "./auth.refresh-coordinator";
 import { authReducer } from "./auth.reducer";
 import { authFeatureKey } from "./auth.state";
+import { AuthTokenStore } from "./auth.token-store";
+import { ACCESS_TOKEN_PROVIDER } from "../services/access-token.provider";
 
 /**
  * Registers the auth NgRx feature + effects and performs a single silent
@@ -732,6 +777,12 @@ import { authFeatureKey } from "./auth.state";
  */
 export function provideAuth(): EnvironmentProviders[] {
   return [
+    makeEnvironmentProviders([
+      {
+        provide: ACCESS_TOKEN_PROVIDER,
+        useFactory: () => inject(AuthTokenStore).token,
+      },
+    ]),
     provideState(authFeatureKey, authReducer),
     provideEffects(AuthEffects),
     provideAppInitializer(() => {

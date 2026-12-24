@@ -2,6 +2,7 @@ import { insertBeforeRun, prependUsing } from '../../feature-generator/backend/s
 import {
   finalizePlan,
   paths,
+  isNext,
   isReact,
   isMinimalApi,
   minimalApiProgramUpdate,
@@ -10,6 +11,7 @@ import {
   reactDashboardNavUpdate,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 
 /**
  * @param {object} config
@@ -300,6 +302,22 @@ export default function LanguagesPage() {
         href: '/dashboard/languages',
       }),
     });
+    if (isNext(config)) {
+      files.push({
+        relativePath: paths.client('app', '(dashboard)', 'dashboard', 'languages', 'page.tsx'),
+        writeMode: 'ifMissing',
+        contents: 'export { default } from "@/modules/languages/pages/LanguagesPage";\n',
+      });
+    } else {
+      registryUpdates.push({
+        relativePath: paths.client('app', 'router', 'generated-routes.tsx'),
+        update: viteDashboardRouteUpdate({
+          component: 'LanguagesPage',
+          from: '@/modules/languages/pages/LanguagesPage',
+          path: '/dashboard/languages',
+        }),
+      });
+    }
   }
 
   return finalizePlan({

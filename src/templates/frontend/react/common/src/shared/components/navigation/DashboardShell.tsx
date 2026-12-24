@@ -25,6 +25,8 @@ type DashboardShellProps = {
   pathname: string;
   navItems: DashboardNavEntry[];
   Link: (props: AppLinkProps) => ReactElement;
+  /** Notification control for the top bar; a placeholder is shown without one. */
+  notifications?: ReactNode;
   children: ReactNode;
 };
 
@@ -33,6 +35,7 @@ export function DashboardShell({
   pathname,
   navItems,
   Link,
+  notifications,
   children,
 }: DashboardShellProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -129,24 +132,26 @@ export function DashboardShell({
             <input type="search" placeholder="Search workspace…" aria-label="Search workspace" />
           </label>
           <div className="ui-top-actions">
-            <div className="ui-relative">
-              <button
-                type="button"
-                className="ui-icon-btn"
-                aria-label="Notifications"
-                onClick={() => setNotifyOpen((value) => !value)}
-              >
-                <Bell size={16} />
-              </button>
-              {notifyOpen ? (
-                <div className="ui-popover">
-                  <strong>Notifications</strong>
-                  <p className="ui-note" style={{ marginTop: "0.4rem" }}>
-                    You are all caught up. Alerts from generated modules will appear here.
-                  </p>
-                </div>
-              ) : null}
-            </div>
+            {notifications ?? (
+              <div className="ui-relative">
+                <button
+                  type="button"
+                  className="ui-icon-btn"
+                  aria-label="Notifications"
+                  onClick={() => setNotifyOpen((value) => !value)}
+                >
+                  <Bell size={16} />
+                </button>
+                {notifyOpen ? (
+                  <div className="ui-popover">
+                    <strong>Notifications</strong>
+                    <p className="ui-note" style={{ marginTop: "0.4rem" }}>
+                      You are all caught up. Alerts from generated modules will appear here.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            )}
             <Link href="/login" className="ui-btn ui-btn-ghost">
               Account
             </Link>

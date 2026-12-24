@@ -1,16 +1,6 @@
-import type { ReactElement } from "react";
-import { Link } from "react-router-dom";
 import { AuthFrame } from "@/shared/components/auth/AuthFrame";
 import { AuthRegisterForm } from "@/shared/components/auth/AuthRegisterForm";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link to={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
+import { AppLink } from "@/app/navigation/app-link";
 
 export function RegisterPage() {
   return (

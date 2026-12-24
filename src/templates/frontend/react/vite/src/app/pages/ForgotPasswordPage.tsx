@@ -1,16 +1,6 @@
-import type { ReactElement } from "react";
-import { Link } from "react-router-dom";
 import { AuthFrame } from "@/shared/components/auth/AuthFrame";
 import { AuthForgotPasswordForm } from "@/shared/components/auth/AuthForgotPasswordForm";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link to={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
+import { AppLink } from "@/app/navigation/app-link";
 
 export function ForgotPasswordPage() {
   return (

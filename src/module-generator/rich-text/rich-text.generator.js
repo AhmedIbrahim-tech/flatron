@@ -250,13 +250,22 @@ function renderNode(node: TipTapNode, key: number): ReactNode {
   }
 }
 
-export function RichTextRenderer({ documentJson }: { documentJson: string }) {
+function parseDocument(documentJson: string): TipTapNode | null {
   try {
-    const doc = JSON.parse(documentJson) as TipTapNode;
-    return <div className="prose-zinc max-w-none">{renderNode(doc, 0)}</div>;
+    const parsed: unknown = JSON.parse(documentJson);
+    return typeof parsed === "object" && parsed !== null ? (parsed as TipTapNode) : null;
   } catch {
-    return <p className="text-sm text-zinc-500">Unable to render content.</p>;
+    return null;
   }
+}
+
+export function RichTextRenderer({ documentJson }: { documentJson: string }) {
+  const doc = parseDocument(documentJson);
+  return doc ? (
+    <div className="prose-zinc max-w-none">{renderNode(doc, 0)}</div>
+  ) : (
+    <p className="text-sm text-zinc-500">Unable to render content.</p>
+  );
 }
 `,
     });
