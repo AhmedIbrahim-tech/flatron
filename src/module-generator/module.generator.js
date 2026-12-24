@@ -196,6 +196,9 @@ export async function generateModule(options) {
 
   for (const plan of plans) {
     logger.success(`${MODULES[plan.id]?.name ?? plan.id} installed`);
+    for (const warning of plan.warnings ?? []) {
+      logger.warn(warning);
+    }
   }
 
   if (!options.migration && MODULES[moduleId]?.changesDatabase) {
@@ -357,6 +360,7 @@ function planAuthCombined(config) {
       angular: [],
     },
     notes: AUTH_BACKEND_ORCHESTRATION_NOTES,
+    warnings: frontend.notes ?? [],
   });
 }
 
@@ -789,6 +793,7 @@ async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifes
                 policy.WithOrigins(origins)
                     .AllowAnyHeader()
                     .AllowAnyMethod()
+                    .WithExposedHeaders("Content-Disposition")
                     .AllowCredentials();
             });`,
     );

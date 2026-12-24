@@ -628,6 +628,7 @@ export function finalizePlan(plan) {
     registrations: plan.registrations ?? [],
     packages: plan.packages ?? {},
     notes: plan.notes ?? [],
+    warnings: plan.warnings ?? [],
     summary: {
       total: files.length,
       backend: backendCount,

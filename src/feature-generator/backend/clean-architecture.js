@@ -431,6 +431,7 @@ ${config.swagger === false ? '' : `        services.AddEndpointsApiExplorer();
                     .WithOrigins(allowedOrigins)
                     .AllowAnyHeader()
                     .AllowAnyMethod()
+                    .WithExposedHeaders("Content-Disposition")
                     .AllowCredentials();
             });
         });
