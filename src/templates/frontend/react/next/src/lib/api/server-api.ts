@@ -13,6 +13,16 @@ function getServerApiBaseUrl(): string {
   );
 }
 
+export class ServerApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Server API request failed with status ${status}.`);
+    this.name = "ServerApiError";
+    this.status = status;
+  }
+}
+
 export async function serverApi<T>(path: string, init?: RequestInit): Promise<T> {
   const url = new URL(path, getServerApiBaseUrl());
   const response = await fetch(url, {
@@ -26,7 +36,7 @@ export async function serverApi<T>(path: string, init?: RequestInit): Promise<T>
   });
 
   if (!response.ok) {
-    throw new Error(`Server API request failed with status ${response.status}.`);
+    throw new ServerApiError(response.status);
   }
 
   return (await response.json()) as T;
