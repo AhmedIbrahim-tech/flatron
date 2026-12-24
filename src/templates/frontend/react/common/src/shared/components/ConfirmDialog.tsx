@@ -1,7 +1,5 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-
 type ConfirmDialogProps = {
   open: boolean;
   title: string;
@@ -41,42 +39,4 @@ export function ConfirmDialog({
       </div>
     </div>
   );
-}
-
-export function useConfirmDialog() {
-  const [state, setState] = useState<{
-    open: boolean;
-    title: string;
-    message: string;
-    resolve: ((value: boolean) => void) | null;
-  }>({
-    open: false,
-    title: "",
-    message: "",
-    resolve: null,
-  });
-
-  function confirm(title: string, message: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      setState({ open: true, title, message, resolve });
-    });
-  }
-
-  const dialog: ReactNode = (
-    <ConfirmDialog
-      open={state.open}
-      title={state.title}
-      message={state.message}
-      onCancel={() => {
-        state.resolve?.(false);
-        setState((current) => ({ ...current, open: false, resolve: null }));
-      }}
-      onConfirm={() => {
-        state.resolve?.(true);
-        setState((current) => ({ ...current, open: false, resolve: null }));
-      }}
-    />
-  );
-
-  return { confirm, dialog };
 }

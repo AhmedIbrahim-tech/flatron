@@ -6,6 +6,7 @@ import { copyTemplate, pathExists, templatesRoot, writeFile, writeFileIfMissing 
 import { logger } from '../../../../utils/logger.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../../client-setup.js';
 import { installReactCommonPackages, overlayReactCommon, writeReactProviders, finalizeReactLanguage } from '../react-common.generator.js';
+import { setupShadcn } from '../shadcn.js';
 
 /**
  * @param {object} options
@@ -60,6 +61,8 @@ export async function generateNextFrontend(options) {
 
   logger.success('Frontend dependencies installed');
 
+  await removeScaffoldedRoutes(clientDir);
+
   await overlayReactCommon({
     clientDir,
     packageManager: options.packageManager,
@@ -85,13 +88,8 @@ export async function generateNextFrontend(options) {
     );
   }
 
-  const defaultPageTs = path.join(clientDir, 'src', 'app', 'page.tsx');
-  const defaultPageJs = path.join(clientDir, 'src', 'app', 'page.jsx');
-  if (await pathExists(defaultPageTs)) {
-    await fs.unlink(defaultPageTs);
-  }
-  if (await pathExists(defaultPageJs)) {
-    await fs.unlink(defaultPageJs);
+  if (frontend.componentSystem === 'shadcn') {
+    await setupShadcn(clientDir, { framework: 'next', isTs });
   }
 
   if (frontend.localization ?? options.localization) {
@@ -103,6 +101,20 @@ export async function generateNextFrontend(options) {
   }
 
   await finalizeReactLanguage(clientDir, frontend);
+}
+
+/**
+ * create-next-app writes its own root page and layout. The extension depends on
+ * the language, and leaving one behind would compete with the overlay routes.
+ *
+ * @param {string} clientDir
+ */
+async function removeScaffoldedRoutes(clientDir) {
+  for (const name of ['page', 'layout']) {
+    for (const extension of ['tsx', 'jsx', 'js']) {
+      await fs.rm(path.join(clientDir, 'src', 'app', `${name}.${extension}`), { force: true });
+    }
+  }
 }
 
 async function writeNextIntlConfig(clientDir, frontend = {}) {

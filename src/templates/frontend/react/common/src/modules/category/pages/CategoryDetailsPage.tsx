@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useCategoriesController } from "../hooks/useCategoriesController";
+import { AppLink } from "@/app/navigation/app-link";
 import { PageHeader } from "@/shared/components/common/PageHeader";
 import { EmptyState } from "@/shared/components/empty-state/EmptyState";
 import { ErrorState } from "@/shared/components/empty-state/ErrorState";
@@ -23,13 +24,13 @@ export default function CategoryDetailsPage({ id }: { id: string }) {
         description="Inspect a single category returned by GET /api/v1/categories/{id}."
         actions={
           <>
-            <a href="/dashboard/category" className="ui-btn ui-btn-ghost">
+            <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
               Back to list
-            </a>
+            </AppLink>
             {id ? (
-              <a href={`/dashboard/category/${id}/edit`} className="ui-btn ui-btn-primary">
+              <AppLink href={`/dashboard/category/${id}/edit`} className="ui-btn ui-btn-primary">
                 Edit category
-              </a>
+              </AppLink>
             ) : null}
           </>
         }
