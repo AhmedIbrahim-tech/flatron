@@ -420,11 +420,16 @@ function renderSearchMethod(model) {
         }`);
   }
 
-  // SQLite stores decimals as text, which would sort "10" before "9".
-  const sortExpression = (field) =>
-    sql.database === 'sqlite' && field.type === 'decimal'
-      ? `CAST(${column(field.name)} AS REAL)`
-      : column(field.name);
+  // SQLite stores these types as text: "10" would sort before "9", and offsets would be ignored.
+  const sortExpression = (field) => {
+    if (sql.database === 'sqlite' && field.type === 'decimal') {
+      return `CAST(${column(field.name)} AS REAL)`;
+    }
+    if (sql.database === 'sqlite' && field.type === 'DateTimeOffset') {
+      return `julianday(${column(field.name)})`;
+    }
+    return column(field.name);
+  };
   const sortCases = [...groups.scalar, ...groups.enums]
     .map((field) => `            "${String(field.name).toLowerCase()}" => "${sortExpression(field)}",`)
     .join('\n');

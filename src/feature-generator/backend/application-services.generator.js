@@ -371,6 +371,7 @@ export function renderServiceImplementation(config) {
   const groups = groupFields(config.fields);
   const dtoType = `${singularName}Dto`;
   const isDapper = isDapperOnly(config.orm);
+  const readsWithDapper = usesDapper(config.orm);
   const repo = dapperReadRepositoryName(config);
 
   const includes = buildIncludes(groups);
@@ -490,7 +491,7 @@ ${predicates});
   const methods = [];
 
   if (ops.search) {
-    if (isDapper) {
+    if (readsWithDapper) {
       methods.push(`    public async Task<Result<PaginationResult<${singularName}Dto>>> SearchAsync(
         Search${pluralName}Dto request,
         CancellationToken cancellationToken = default)
@@ -555,7 +556,7 @@ ${sortCases}
 
   if (canBeLookupTarget(config)) {
     const display = lookupDisplayMember(config);
-    if (isDapper) {
+    if (readsWithDapper) {
       methods.push(`    public async Task<Result<IReadOnlyList<LookupItemDto>>> LookupAsync(
         string? search,
         int take,
@@ -595,7 +596,7 @@ ${sortCases}
   }
 
   if (ops.getById) {
-    if (isDapper) {
+    if (readsWithDapper) {
       methods.push(`    public async Task<Result<${singularName}Dto>> GetByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
