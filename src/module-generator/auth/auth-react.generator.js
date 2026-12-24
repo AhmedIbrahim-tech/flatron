@@ -3,7 +3,7 @@ import { reactReducerUpdate } from '../../feature-generator/frontend/react/react
 import { toJavaScriptFile, toJavaScriptFileName } from '../../generators/frontend/react/javascript.js';
 import { ACCESS_TOKEN_MODULE } from '../../generators/frontend/react/react-variants.js';
 import { isCookieAuthMode } from '../../models/backend.js';
-import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
+import { planAccountSlot } from '../dashboard/dashboard-shell-slots.js';
 import { modulePaths } from '../modules-orchestrator-helpers.js';
 import {
   ACCOUNT_MENU,
@@ -167,15 +167,16 @@ export function planAuthReactModule(config) {
     writeMode: 'ifMissing',
   });
 
-  const hasAccountSlot = hasDashboardShellSlot(config, 'account');
+  const { hasAccountSlot, registryUpdates: shellUpdates } = planAccountSlot(config);
   files.push(
     ...(framework === 'next'
       ? planNextWiring(config, profile, hasAccountSlot)
       : planViteWiring(config, profile, hasAccountSlot)),
   );
 
-  const registryUpdates =
-    profile.state === 'redux'
+  const registryUpdates = [
+    ...shellUpdates,
+    ...(profile.state === 'redux'
       ? [
           {
             relativePath: paths.client(
@@ -191,7 +192,8 @@ export function planAuthReactModule(config) {
             }),
           },
         ]
-      : [];
+      : []),
+  ];
 
   return {
     files: profile.language === 'javascript' ? files.map(toJavaScriptFile) : files,

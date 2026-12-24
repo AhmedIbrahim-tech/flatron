@@ -47,7 +47,12 @@ import { planRichTextModule } from './rich-text/rich-text.generator.js';
 import { planDashboardModule } from './dashboard/dashboard.generator.js';
 import { finalizePlan } from './modules-orchestrator-helpers.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
-import { findUserFileConflicts, withProjectRollback } from '../utils/project-transaction.js';
+import {
+  backUpFiles,
+  findUserFileConflicts,
+  tracksGeneratedFiles,
+  withProjectRollback,
+} from '../utils/project-transaction.js';
 import { applyFrontendLanguage } from './frontend-language.js';
 import { upsertUsing } from '../utils/csharp-source.js';
 import { upsertInfrastructureRegistration } from '../feature-generator/backend/clean-architecture.js';
@@ -162,26 +167,35 @@ export async function generateModule(options) {
     plans.push(applyFrontendLanguage(plan, manifest));
   }
 
-  const conflicts = options.force
-    ? []
-    : await findUserFileConflicts(projectRoot, plans.flatMap((plan) => plan.files ?? []));
+  const conflicts = await findUserFileConflicts(
+    projectRoot,
+    plans.flatMap((plan) => plan.files ?? []),
+    { includeIfMissing: options.force },
+  );
 
   if (options.dryRun) {
     printDryRun(moduleId, plans, manifest, conflicts);
     return { dryRun: true, moduleId, plans, conflicts };
   }
 
-  if (conflicts.length > 0) {
+  if (conflicts.length > 0 && !options.force) {
+    const reason = (await tracksGeneratedFiles(projectRoot))
+      ? 'would overwrite files you have changed'
+      : 'replaces these files, and this project was created by a version of Flatron that did not record whether you edited them';
     throw new Error(
-      `Installing ${MODULES[moduleId].name} would overwrite files you have changed:\n${conflicts
+      `Installing ${MODULES[moduleId].name} ${reason}:\n${conflicts
         .map((file) => `  - ${file}`)
-        .join('\n')}\nNothing was changed. Move your edits elsewhere, or use --force to overwrite these files.`,
+        .join('\n')}\nNothing was changed. Use --force to replace them; the current versions are copied to .flatron/backup first.`,
     );
   }
 
-  await withProjectRollback(projectRoot, () =>
-    applyModulePlans({ projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options }),
-  );
+  await withProjectRollback(projectRoot, async () => {
+    if (conflicts.length > 0) {
+      const directory = await backUpFiles(projectRoot, conflicts);
+      logger.info(`Copied ${conflicts.length} replaced file(s) to ${directory}.`);
+    }
+    await applyModulePlans({ projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options });
+  });
 
   for (const plan of plans) {
     logger.success(`${MODULES[plan.id]?.name ?? plan.id} installed`);
@@ -636,7 +650,7 @@ async function ensureAuthPackages(projectRoot, manifest) {
     for (const pkg of entry.packages) {
       const contents = await fs.readFile(entry.project, 'utf8');
       if (csprojHasPackageReference(contents, pkg)) continue;
-      runCommand('dotnet', buildDotnetAddPackageArgs(entry.project, pkg, { targetFramework }), {
+      runCommand('dotnet', buildDotnetAddPackageArgs(entry.project, pkg, { targetFramework, csproj: contents }), {
         cwd: backendDir,
         step: `Add ${pkg}`,
       });
@@ -856,7 +870,7 @@ function printDryRun(moduleId, plans, manifest, conflicts = []) {
     );
   }
   if (conflicts.length > 0) {
-    process.stdout.write('\nFiles you have changed that this would overwrite (requires --force):\n');
+    process.stdout.write('\nExisting files this would replace (requires --force, copies are kept in .flatron/backup):\n');
     for (const file of conflicts) {
       process.stdout.write(`  ! ${file}\n`);
     }

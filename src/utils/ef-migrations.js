@@ -28,6 +28,7 @@ export async function createEfMigration(projectRoot, manifest, name) {
       'dotnet',
       buildDotnetAddPackageArgs(startupCsproj, DESIGN_PACKAGE, {
         targetFramework: manifest?.backend?.targetFramework,
+        csproj: await fs.readFile(path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj'), 'utf8'),
       }),
       { cwd: backendDir, step: `Add ${DESIGN_PACKAGE} to ${startupProject}` },
     );

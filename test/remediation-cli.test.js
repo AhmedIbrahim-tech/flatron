@@ -17,18 +17,21 @@ import { applyFrontendLanguage } from '../src/module-generator/frontend-language
 import { buildCliContract } from '../src/contract.js';
 import { MODULES } from '../src/module-generator/module.registry.js';
 import {
+  backUpFiles,
   findUserFileConflicts,
   hashContents,
   readGeneratedFilesIndex,
+  tracksGeneratedFiles,
   withProjectRollback,
 } from '../src/utils/project-transaction.js';
 import { describeMigrationCommand, presentationProject } from '../src/utils/ef-migrations.js';
-import { getNuGetPackageVersion } from '../src/utils/nuget-packages.js';
+import { getNuGetPackageVersion, matchInstalledEfCoreVersion } from '../src/utils/nuget-packages.js';
 import { planNotificationsModule } from '../src/module-generator/notifications/notifications.generator.js';
 import { readManifest } from '../src/feature-generator/utils/manifest.js';
 import { templatesRoot } from '../src/utils/filesystem.js';
 import { planProtectedAuditEndpoints } from '../src/module-generator/audit/audit-backend.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
+import { addAccountSlot, addAccountStyles } from '../src/module-generator/dashboard/dashboard-shell-slots.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'flatron.js');
@@ -362,4 +365,68 @@ test('feature permissions are registered inside the backend folder of a full sta
   const registry = path.join('Application', 'Common', 'Authorization', 'AppPermissions.cs');
   assert.match(fs.readFileSync(path.join(cwd, 'Backend', registry), 'utf8'), /ProductsCreate = "Products\.Create"/);
   assert.equal(fs.existsSync(path.join(cwd, registry)), false);
+});
+
+test('a project without tracked files is backed up before a module replaces its files', async (t) => {
+  const root = tempProject(t);
+  const file = 'Frontend/src/app/providers.tsx';
+  fs.mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
+  fs.writeFileSync(path.join(root, file), 'custom');
+
+  assert.equal(await tracksGeneratedFiles(root), false);
+  assert.deepEqual(await findUserFileConflicts(root, [{ relativePath: file, contents: 'new' }]), [file]);
+
+  const directory = await backUpFiles(root, [file]);
+  assert.match(directory, /^\.flatron\/backup\//);
+  assert.equal(fs.readFileSync(path.join(root, directory, `${file}.bak`), 'utf8'), 'custom');
+});
+
+test('authentication keeps the Entity Framework version of an older project', () => {
+  const identity = 'Microsoft.AspNetCore.Identity.EntityFrameworkCore';
+  const csproj = (version) => `<PackageReference Include="Microsoft.EntityFrameworkCore" Version="${version}" />`;
+
+  assert.equal(matchInstalledEfCoreVersion(identity, csproj('10.0.9'), '10.0.16'), '10.0.9');
+  assert.equal(matchInstalledEfCoreVersion(identity, csproj('10.0.20'), '10.0.16'), '10.0.16');
+  assert.equal(matchInstalledEfCoreVersion(identity, '', '10.0.16'), '10.0.16');
+  assert.equal(matchInstalledEfCoreVersion('System.IdentityModel.Tokens.Jwt', csproj('10.0.9'), '8.26.0'), '8.26.0');
+});
+
+test('authentication adds the account control to an older dashboard shell without losing edits', () => {
+  const shell = [
+    'type DashboardShellProps = {',
+    '  Link: (props: AppLinkProps) => ReactElement;',
+    '  children: ReactNode;',
+    '};',
+    'export function DashboardShell({',
+    '  Link,',
+    '  children,',
+    '}: DashboardShellProps) {',
+    '  return (',
+    '    <header>',
+    '      <strong>My own heading</strong>',
+    '      <Link href="/login" className="ui-btn ui-btn-ghost">',
+    '        Account',
+    '      </Link>',
+    '    </header>',
+    '  );',
+    '}',
+    '',
+  ];
+  for (const eol of ['\n', '\r\n']) {
+    const updated = addAccountSlot(shell.join(eol));
+    assert.match(updated, /account\?: ReactNode;/);
+    assert.match(updated, /\{account \?\? \(\r?\n {8}<Link href="\/login" className="ui-btn ui-btn-ghost">\r?\n {10}Sign in/);
+    assert.match(updated, /My own heading/);
+    assert.equal(addAccountSlot(updated), updated);
+  }
+});
+
+test('authentication keeps the account menu above the page in older stylesheets', () => {
+  const css = '.ui-topbar {\n  display: flex;\n}\n';
+  const updated = addAccountStyles(css);
+
+  assert.match(updated, /\.ui-topbar \{\n {2}position: relative;\n {2}z-index: 10;\n {2}display: flex;/);
+  assert.match(updated, /\.ui-account \{/);
+  assert.equal(addAccountStyles(updated), updated);
+  assert.equal(addAccountStyles('.other {}\n'), '.other {}\n');
 });

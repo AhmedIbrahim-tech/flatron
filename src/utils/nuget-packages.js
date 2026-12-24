@@ -58,9 +58,27 @@ export function getNuGetPackageVersion(packageName, targetFramework = CURRENT_TA
   return null;
 }
 
+function comparePatchVersions(left, right) {
+  const [leftParts, rightParts] = [left, right].map((version) => version.split('.').map(Number));
+  const index = leftParts.findIndex((part, position) => part !== rightParts[position]);
+  return index === -1 ? 0 : leftParts[index] - rightParts[index];
+}
+
+export function matchInstalledEfCoreVersion(packageName, csproj, pinnedVersion) {
+  const installed = csproj.match(
+    /<PackageReference\s+[^>]*Include="Microsoft\.EntityFrameworkCore"[^>]*Version="(\d+\.\d+\.\d+)"/i,
+  )?.[1];
+  const isOlder = installed && pinnedVersion && comparePatchVersions(installed, pinnedVersion) < 0;
+  return /\.EntityFrameworkCore(\.Design)?$/.test(packageName) && isOlder ? installed : pinnedVersion;
+}
+
 export function buildDotnetAddPackageArgs(csprojPath, packageName, options = {}) {
   const targetFramework = options.targetFramework ?? CURRENT_TARGET_FRAMEWORK;
-  const version = getNuGetPackageVersion(packageName, targetFramework);
+  const version = matchInstalledEfCoreVersion(
+    packageName,
+    options.csproj ?? '',
+    getNuGetPackageVersion(packageName, targetFramework),
+  );
   const args = ['add', csprojPath, 'package', packageName];
 
   if (version) {

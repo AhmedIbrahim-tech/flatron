@@ -90,7 +90,7 @@ Both commands accept:
 | :--- | :--- |
 | `--dry-run` | Print the files that would change, without writing them |
 | `--migration` | Create an EF Core migration as part of the command (requires `dotnet-ef`). The database is never updated for you |
-| `--force` | Overwrite files you have edited |
+| `--force` | Replace files you have edited (modules keep a copy in `.flatron/backup`) |
 | `--yes` | Skip the prompts |
 
 Flatron checks that a combination is supported before it writes anything. If a command fails halfway, your source files go back to how they were. `.flatron/generated-files.json` records the files Flatron wrote, so a later command can tell them apart from your edits. Commit it with your project.

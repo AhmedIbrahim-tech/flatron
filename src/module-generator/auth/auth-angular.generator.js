@@ -2,6 +2,7 @@ import { ensureImport } from '../../utils/ts-source.js';
 import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular/signalr.js';
 import { isCookieAuthMode } from '../../models/backend.js';
 import { modulePaths } from '../modules-orchestrator-helpers.js';
+import { planAccountStyles } from '../dashboard/dashboard-shell-slots.js';
 
 export function planAuthAngularModule(config) {
   const paths = modulePaths(config.manifest);
@@ -63,6 +64,7 @@ export function planAuthAngularModule(config) {
       ),
       update: buildAngularAccountMenuUpdate,
     },
+    ...planAccountStyles(config),
   ];
 
   return { files, registryUpdates };

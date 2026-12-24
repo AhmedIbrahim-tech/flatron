@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { pathExists } from './filesystem.js';
 import { logger } from './logger.js';
 
 const IGNORED_DIRECTORIES = new Set([
@@ -22,6 +23,7 @@ const IGNORED_DIRECTORIES = new Set([
 const MAX_TRACKED_FILE_BYTES = 10 * 1024 * 1024;
 
 const GENERATED_FILES_INDEX = path.join('.flatron', 'generated-files.json');
+const BACKUP_DIRECTORY = path.join('.flatron', 'backup');
 
 export function toPortablePath(relativePath) {
   return relativePath.replaceAll('\\', '/');
@@ -110,6 +112,10 @@ async function restoreSnapshot(root, before) {
   return changes;
 }
 
+export async function tracksGeneratedFiles(root) {
+  return pathExists(path.join(root, GENERATED_FILES_INDEX));
+}
+
 export async function readGeneratedFilesIndex(root) {
   try {
     const parsed = JSON.parse(await fs.readFile(path.join(root, GENERATED_FILES_INDEX), 'utf8'));
@@ -123,7 +129,6 @@ export async function recordGeneratedFiles(root, before) {
   const index = await readGeneratedFilesIndex(root);
   const after = await snapshotProject(root);
   const { added, modified, deleted } = diffSnapshots(before, after);
-  const indexKey = toPortablePath(GENERATED_FILES_INDEX);
 
   for (const file of added) {
     index[file] = hashContents((after.get(file)));
@@ -137,10 +142,8 @@ export async function recordGeneratedFiles(root, before) {
   for (const file of deleted) {
     delete index[file];
   }
-  delete index[indexKey];
-
   const files = Object.fromEntries(
-    Object.entries(index).sort(([left], [right]) => (left < right ? -1 : 1)),
+    Object.entries(index).filter(([file]) => !file.startsWith('.flatron/')).sort(([left], [right]) => (left < right ? -1 : 1)),
   );
   const target = path.join(root, GENERATED_FILES_INDEX);
   await fs.mkdir(path.dirname(target), { recursive: true });
@@ -157,12 +160,12 @@ export async function recordGeneratedFiles(root, before) {
   );
 }
 
-export async function findUserFileConflicts(root, files) {
+export async function findUserFileConflicts(root, files, { includeIfMissing = false } = {}) {
   const index = await readGeneratedFilesIndex(root);
   const conflicts = new Set();
 
   for (const file of files) {
-    if (file.writeMode === 'ifMissing') {
+    if (file.writeMode === 'ifMissing' && !includeIfMissing) {
       continue;
     }
     let existing;
@@ -179,6 +182,16 @@ export async function findUserFileConflicts(root, files) {
   }
 
   return [...conflicts];
+}
+
+export async function backUpFiles(root, files) {
+  const directory = path.join(BACKUP_DIRECTORY, new Date().toISOString().replace(/[:.]/g, '-'));
+  for (const file of files) {
+    const target = path.join(root, directory, `${file}.bak`);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.copyFile(path.join(root, file), target);
+  }
+  return toPortablePath(directory);
 }
 
 const activeRoots = new Set();
