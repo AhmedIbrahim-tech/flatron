@@ -46,6 +46,10 @@ function isNullable(field) {
   return field.nullable === true;
 }
 
+function requiredGuid(label) {
+  return `z.guid("${label} is required.")`;
+}
+
 function scalarZod(view) {
   const { type } = view;
   let schema;
@@ -54,8 +58,7 @@ function scalarZod(view) {
     case 'string': {
       schema = 'z.string()';
       if (view.required && !view.nullable) {
-        const min = view.minLength ?? 1;
-        schema += `.min(${min})`;
+        schema += view.minLength > 1 ? `.min(${view.minLength})` : `.min(1, "${view.label} is required.")`;
       } else if (view.minLength != null) {
         schema += `.min(${view.minLength})`;
       }
@@ -82,11 +85,11 @@ function scalarZod(view) {
       schema = 'z.boolean()';
       break;
     case 'Guid':
-      schema = GUID_SCHEMA;
+      schema = view.nullable ? GUID_SCHEMA : requiredGuid(view.label);
       break;
     case 'DateTime':
     case 'DateTimeOffset':
-      schema = 'z.string().min(1)';
+      schema = `z.string().min(1, "${view.label} is required.")`;
       break;
     default:
       schema = 'z.string()';
@@ -189,13 +192,17 @@ function scalarFormNode(view) {
       </label>${error}`;
 }
 
-function controllerNode({ name, label, control, forms }) {
+function controllerNode({ name, label, control, forms, isGroup = false }) {
+  const wrapper = isGroup ? ` role="group" aria-label="${label}"` : '';
+  const caption = isGroup ? `<span>${label}</span>` : `<label htmlFor="${name}">${label}</label>`;
+  const labelled = isGroup ? control : control.replace(/<(\w+)(\s+)/, `<$1$2id="${name}"$2`);
+
   if (forms === 'none') {
-    const bound = control
+    const bound = labelled
       .replaceAll('field.value', `values.${name}`)
       .replaceAll('field.onChange', `(value) => onChange(${JSON.stringify(name)}, value)`);
-    return `      <div className="flex flex-col gap-1 text-sm text-zinc-800">
-        <span>${label}</span>
+    return `      <div${wrapper} className="flex flex-col gap-1 text-sm text-zinc-800">
+        ${caption}
 ${bound}
       </div>`;
   }
@@ -204,9 +211,9 @@ ${bound}
         control={form.control}
         name="${name}"
         render={({ field, fieldState }) => (
-          <div className="flex flex-col gap-1 text-sm text-zinc-800">
-            <span>${label}</span>
-${control}
+          <div${wrapper} className="flex flex-col gap-1 text-sm text-zinc-800">
+            ${caption}
+${labelled}
             {fieldState.error ? (
               <p className="text-sm text-red-600" role="alert">
                 {fieldState.error.message}
@@ -425,6 +432,7 @@ function relationshipDescriptor(descriptor, field) {
       name: idsCamel,
       label,
       forms: descriptor.forms,
+      isGroup: true,
       control: `            <MultiLookupSelect
               value={field.value}
               onChange={field.onChange}
@@ -450,7 +458,7 @@ function relationshipDescriptor(descriptor, field) {
   descriptor.readLines.push(`  ${displayCamel}: string | null;`);
   descriptor.requestLines.push(`  ${idCamel}: ${idType};`);
   descriptor.schemaLines.push(
-    `  ${idCamel}: ${GUID_SCHEMA}${nullable ? '.nullable()' : ''},`,
+    `  ${idCamel}: ${nullable ? `${GUID_SCHEMA}.nullable()` : requiredGuid(label)},`,
   );
   descriptor.defaultLines.push(`  ${idCamel}: ${nullable ? 'null' : '""'},`);
   descriptor.initialLines.push(`        ${idCamel}: item.${idCamel},`);
@@ -522,6 +530,7 @@ function mediaDescriptor(descriptor, field) {
       name: idsCamel,
       label,
       forms: descriptor.forms,
+      isGroup: true,
       control: `            <${componentName}
               value={field.value}
               onChange={field.onChange}
@@ -547,7 +556,7 @@ function mediaDescriptor(descriptor, field) {
   descriptor.readLines.push(`  ${idCamel}: ${idType};`);
   descriptor.requestLines.push(`  ${idCamel}: ${idType};`);
   descriptor.schemaLines.push(
-    `  ${idCamel}: ${GUID_SCHEMA}${nullable ? '.nullable()' : ''},`,
+    `  ${idCamel}: ${nullable ? `${GUID_SCHEMA}.nullable()` : requiredGuid(label)},`,
   );
   descriptor.defaultLines.push(`  ${idCamel}: ${nullable ? 'null' : '""'},`);
   descriptor.initialLines.push(`        ${idCamel}: item.${idCamel},`);
@@ -556,6 +565,7 @@ function mediaDescriptor(descriptor, field) {
     name: idCamel,
     label,
     forms: descriptor.forms,
+    isGroup: true,
     control: `            <${componentName}
               value={field.value}
               onChange={field.onChange}${extraPropsText}

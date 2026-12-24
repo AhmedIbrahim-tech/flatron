@@ -459,8 +459,8 @@ export function MultiLookupSelect({
               key={option.id}
               className={
                 checked
-                  ? "flex cursor-pointer items-center gap-2 rounded-md border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-sm text-white"
-                  : "flex cursor-pointer items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-800"
+                  ? "flex cursor-pointer items-center gap-2 focus-within:ring-2 focus-within:ring-zinc-500 focus-within:ring-offset-2 rounded-md border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-sm text-white"
+                  : "flex cursor-pointer items-center gap-2 focus-within:ring-2 focus-within:ring-zinc-500 focus-within:ring-offset-2 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-800"
               }
             >
               <input
@@ -499,6 +499,7 @@ function renderUploadField(name) {
               <button
                 type="button"
                 className="text-xs text-red-600 underline"
+                aria-label={file ? \`Remove \${file.fileName}\` : "Remove file"}
                 onClick={() => remove(id)}
               >
                 Remove
@@ -516,6 +517,7 @@ function renderUploadField(name) {
               <button
                 type="button"
                 className="text-xs text-red-600 underline"
+                aria-label={file ? \`Remove \${file.fileName}\` : "Remove file"}
                 onClick={() => remove(id)}
               >
                 Remove
@@ -581,6 +583,7 @@ export function ${name}(props: ${name}Props) {
     <div className="flex flex-col gap-2">
       <input
         type="file"
+        aria-label={props.multiple ? "Choose files" : "Choose file"}
         accept={accept}
         multiple={props.multiple}
         disabled={disabled || isUploading}

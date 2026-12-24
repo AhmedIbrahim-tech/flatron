@@ -441,6 +441,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
               type="button"
               class="text-xs text-red-600 underline"
               [disabled]="disabled()"
+              [attr.aria-label]="'Remove ' + file.name"
               (click)="remove(file.id)"
             >
               Remove

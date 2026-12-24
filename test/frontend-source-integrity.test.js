@@ -767,3 +767,31 @@ test('the Angular search box does not reuse the name of a native event', async (
   assert.match(text, /<app-kitchen-filters \(searched\)="onSearch\(\$event\)"/);
   assert.doesNotMatch(text, /\(search\)=|readonly search = output/);
 });
+
+test('every control of a React form has an accessible name', async () => {
+  for (const forms of ['react-hook-form-zod', 'none']) {
+    const { files } = await planFrontendFeature(
+      buildFeatureConfig({
+        singularName: 'Kitchen',
+        fields: KITCHEN_FIELDS,
+        manifest: buildManifest({ framework: 'vite', state: 'zustand', language: 'typescript', httpClient: 'fetch', forms }),
+        projectRoot: path.join(os.tmpdir(), 'flatron-no-such-project'),
+        projectName: 'AcmeApp',
+        frontendStrategy: { library: 'react', framework: 'vite' },
+      }),
+    );
+    const form = files.find((file) => /KitchenForm\.tsx$/.test(file.relativePath)).contents;
+    const ids = [...form.matchAll(/<(?:EnumSelect|LookupSelect|DateTimeField)\s+id="(\w+)"/g)].map((match) => match[1]);
+    const controls = [...form.matchAll(/<(?:EnumSelect|LookupSelect|DateTimeField)\b/g)];
+
+    assert.ok(controls.length > 0);
+    assert.equal(ids.length, controls.length);
+    for (const id of ids) {
+      assert.match(form, new RegExp(`<label htmlFor="${id}">`));
+    }
+    assert.equal(
+      [...form.matchAll(/<div role="group" aria-label="/g)].length,
+      [...form.matchAll(/<(?:MultiLookupSelect|FileUploadField|ImageUploadField)\b/g)].length,
+    );
+  }
+});
