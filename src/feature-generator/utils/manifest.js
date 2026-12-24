@@ -55,7 +55,9 @@ export async function readManifest(projectRoot) {
     return manifest;
   } catch (error) {
     if (error instanceof SyntaxError) {
-      throw new Error(`Malformed JSON in manifest at "${manifestPath}": ${error.message}`);
+      throw new Error(`Malformed JSON in manifest at "${manifestPath}": ${error.message}`, {
+        cause: error,
+      });
     }
     throw error;
   }

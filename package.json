@@ -41,14 +41,18 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test test/**/*.test.js",
-    "test:unit": "node --test test/**/*.test.js",
-    "smoke": "node scripts/smoke-test.js",
-    "smoke:v3": "node scripts/smoke-v3.js",
-    "smoke:v4": "node scripts/smoke-v4.js",
-    "lint": "node scripts/lint.js"
+    "test": "node --test",
+    "test:unit": "node --test",
+    "test:e2e": "node scripts/e2e.js",
+    "contract": "node scripts/export-contract.js",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@inquirer/prompts": "^7.8.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }

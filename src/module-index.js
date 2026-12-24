@@ -29,7 +29,7 @@ export async function runModuleCli(argv = process.argv) {
     }
 
     if (parsed.list) {
-      await listModulesCli(process.cwd());
+      await listModulesCli();
       return;
     }
 

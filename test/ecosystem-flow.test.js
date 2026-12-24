@@ -4,12 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 
-import { parseArguments, DEFAULT_OPTIONS } from '../src/cli/arguments.js';
+import { parseArguments } from '../src/cli/arguments.js';
 import {
   defaultFrontendSelection,
   resolveFrontendSelection,
-  describeFrontend,
-  getFrontendDevOrigin,
 } from '../src/models/frontend.js';
 import {
   defaultBackendSelection,
@@ -19,7 +17,6 @@ import {
   loadUserPreferences,
   saveUserPreferences,
   clearUserPreferences,
-  getUserPreferencesPath,
 } from '../src/utils/user-preferences.js';
 import { resolveReactPackages } from '../src/generators/frontend/react/react-common.generator.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';

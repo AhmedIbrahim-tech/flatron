@@ -1,5 +1,5 @@
 import { checkbox, confirm, input, select } from '@inquirer/prompts';
-import { FIELD_TYPES, normalizeField } from './fields/field-types.js';
+import { normalizeField } from './fields/field-types.js';
 import { formatFieldFlag } from './fields/field-parser.js';
 import { suggestPlural } from './feature.arguments.js';
 import { validateFeatureName, validateFieldName } from './utils/safe-generation.js';
@@ -364,8 +364,6 @@ async function promptFields(existingFeatures, singularName, project = null) {
  * @param {object} [project]
  */
 async function promptSingleField(existingFeatures, currentFields, existingField = null, project = null) {
-  const isEditing = Boolean(existingField);
-
   // Field Name
   const nameRaw = await input({
     message: 'Field name:',

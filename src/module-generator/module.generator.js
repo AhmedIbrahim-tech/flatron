@@ -62,10 +62,7 @@ const MIGRATION_NAMES = {
   dashboard: 'AddDashboard',
 };
 
-/**
- * @param {string} [cwd]
- */
-export async function listModulesCli(cwd) {
+export async function listModulesCli() {
   process.stdout.write('\nAvailable Modules:\n\n');
   for (const id of listModuleIds()) {
     const mod = MODULES[id];
@@ -702,7 +699,6 @@ export function getRequiredAuthPackages(backendDir, manifest) {
  */
 async function ensureAuthPackages(projectRoot, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
-  const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
   const packages = getRequiredAuthPackages(backendDir, manifest);
 
   const targetFramework = detectTargetFramework(
@@ -846,7 +842,7 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
       const fromPlan = registrations.find((r) => r.method === method);
       unique.push({
         method,
-        namespace: fromPlan?.namespace ?? namespaceForModuleMethod(projectName, method),
+        namespace: fromPlan?.namespace ?? `${projectName}.Infrastructure.DependencyInjection`,
       });
     }
   }
@@ -865,7 +861,7 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
       const fromPlan = registrations.find((r) => r.method === method);
       unique.push({
         method,
-        namespace: fromPlan?.namespace ?? namespaceForModuleMethod(projectName, method),
+        namespace: fromPlan?.namespace ?? `${projectName}.Infrastructure.DependencyInjection`,
       });
     }
     await fs.unlink(legacy);
@@ -893,15 +889,6 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
   }
 
   await writeFile(target, contents);
-}
-
-/**
- * @param {string} projectName
- * @param {string} method
- */
-function namespaceForModuleMethod(projectName, method) {
-  const modulePart = method.replace(/^Add/, '').replace(/Module$/, '');
-  return `${projectName}.Infrastructure.DependencyInjection`;
 }
 
 /**

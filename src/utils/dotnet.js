@@ -30,7 +30,7 @@ export function detectTargetFramework(requested) {
 export function assertDotnetAvailable() {
   try {
     runCommandCapture('dotnet', ['--version'], { step: 'Check .NET SDK' });
-  } catch (error) {
+  } catch {
     throw new GenerationError(
       'The dotnet CLI was not found. Install the .NET SDK and ensure it is on PATH.',
       {

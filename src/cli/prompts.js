@@ -5,7 +5,7 @@ import { validateProjectName, validatePackageManager } from '../utils/validation
 import { GenerationError } from '../utils/errors.js';
 import { defaultFrontendSelection, resolveFrontendSelection } from '../models/frontend.js';
 import { defaultBackendSelection, assertBackendCompatibility } from '../models/backend.js';
-import { loadUserPreferences, saveUserPreferences } from '../utils/user-preferences.js';
+import { loadUserPreferences } from '../utils/user-preferences.js';
 import { validateCompatibility, validateFlagUsage } from './validate-options.js';
 import { assertModulesCompatible, resolveProjectModules } from '../module-generator/project-modules.js';
 import { normalizeBackendOptions, normalizeFrontendOptions } from './normalize-options.js';
@@ -101,8 +101,8 @@ export async function resolveOptions(parsed) {
   // 2. Setup Mode: Recommended Defaults vs Customize
   const setupMode = await resolveSetupMode(parsed, preferencesAction, savedPreferences, hasFlags);
 
-  let backend = null;
-  let frontend = { enabled: false, library: null, framework: null };
+  let backend;
+  let frontend;
 
   if (setupMode === 'recommended' && preferencesAction !== 'use-saved' && !hasFlags) {
     let targetFrontend = defaultFrontendSelection('next');

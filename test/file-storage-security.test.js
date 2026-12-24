@@ -2,10 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
-import {
-  planBackendFeature,
-  planBackendRegistryUpdates,
-} from '../src/feature-generator/backend/backend-feature.generator.js';
+import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import {
   DEFAULT_MAX_UPLOAD_BYTES,
   planFileStorageInfrastructure,

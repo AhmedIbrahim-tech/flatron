@@ -26,6 +26,8 @@ const WINDOWS_RESERVED = new Set([
   'LPT9',
 ]);
 
+// Control characters are matched on purpose: they are invalid in file names.
+// eslint-disable-next-line no-control-regex
 const UNSAFE_CHARS = /[<>:"|?*\u0000-\u001f]/;
 const PATH_SEPARATORS = /[\\/]/;
 const TRAVERSAL = /(^|[\\/])\.\.([\\/]|$)/;

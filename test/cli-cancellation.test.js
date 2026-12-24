@@ -8,8 +8,6 @@ import {
   isPromptCancellation,
   handleCliCancellation,
 } from '../src/utils/cli-cancellation.js';
-import { resolveOptions } from '../src/cli/prompts.js';
-import { resolveFeatureOptions } from '../src/feature-generator/feature.prompts.js';
 
 test('isPromptCancellation identifies ExitPromptError, CancelPromptError, and SIGINT messages', () => {
   const exitErr = new Error('User force closed the prompt with SIGINT');

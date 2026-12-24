@@ -27,6 +27,8 @@ export const SYSTEM_FIELD_NAMES = new Set([
 
 const VALID_CSHARP = /^[A-Za-z_][A-Za-z0-9]*$/;
 const VALID_TS = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+// Control characters are matched on purpose: they are invalid in file names.
+// eslint-disable-next-line no-control-regex
 const UNSAFE_FS = /[<>:"|?*\\/\u0000-\u001f]/;
 
 /**

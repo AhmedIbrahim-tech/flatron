@@ -8,16 +8,12 @@ import {
   BACKEND_PRESENTATIONS,
   assertBackendCompatibility,
   defaultBackendSelection,
-  describeBackend,
 } from '../src/models/backend.js';
 import { parseArguments, DEFAULT_OPTIONS } from '../src/cli/arguments.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
-import {
-  planAuthBackend,
-  authBackendConflictPaths,
-} from '../src/module-generator/auth/auth-backend.generator.js';
+import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 import { validateCompatibility } from '../src/cli/validate-options.js';
 import { normalizeBackendOptions } from '../src/cli/normalize-options.js';
@@ -25,7 +21,6 @@ import { resolveOptions } from '../src/cli/prompts.js';
 import { planLocalizationModule } from '../src/module-generator/localization/localization.generator.js';
 
 function makeProductConfig(presentation, architecture) {
-  const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   return buildFeatureConfig({
     singularName: 'Product',
     fields: [

@@ -271,14 +271,14 @@ function appendPermissionGroup(content, featureName, actions) {
 
     if (!section.includes(`public const string ${name} `)) {
       section = section.replace(
-        /(\n)(    public static readonly IReadOnlyList<string> All)/,
+        /(\n)( {4}public static readonly IReadOnlyList<string> All)/,
         `\n${constLine}$1$2`,
       );
     }
 
     if (!new RegExp(`\\n        ${name},\\n`).test(section)) {
       section = section.replace(
-        /(\n)(    \};\n)/,
+        /(\n)( {4}\};\n)/,
         `\n${allEntry}$1$2`,
       );
     }

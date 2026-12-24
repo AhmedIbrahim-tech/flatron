@@ -13,7 +13,7 @@ import {
   getBackendRelativePath,
   getFrontendRelativePath,
 } from '../src/utils/project-paths.js';
-import { readManifest, writeManifest, resolveFrontendStrategy, findProjectRoot } from '../src/feature-generator/utils/manifest.js';
+import { readManifest, resolveFrontendStrategy } from '../src/feature-generator/utils/manifest.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
