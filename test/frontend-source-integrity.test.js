@@ -19,8 +19,10 @@ import {
   overlayReactCommon,
   writeReactProviders,
 } from '../src/generators/frontend/react/react-common.generator.js';
+import { BOOTSTRAP_STYLESHEET } from '../src/generators/frontend/bootstrap-classes.js';
 import { renderComponentsJson, setupShadcn } from '../src/generators/frontend/react/shadcn.js';
 import { ANGULAR_SIGNALR_SERVICE } from '../src/generators/frontend/angular/signalr.js';
+import { applyFrontendLanguage } from '../src/module-generator/frontend-language.js';
 import { planAuthReactModule } from '../src/module-generator/auth/auth-react.generator.js';
 import { planAuthAngularModule } from '../src/module-generator/auth/auth-angular.generator.js';
 import { planAuditModule } from '../src/module-generator/audit/audit.generator.js';
@@ -153,25 +155,22 @@ async function assembleReactApp(app) {
   await setupShadcn(clientDir, { framework: app.framework, isTs: !isJavaScript });
   await finalizeReactLanguage(clientDir, frontend);
 
-  /** Mirrors the module orchestrator: module output is converted centrally. */
-  const convertName = (name) => (isJavaScript ? name.replace(/\.ts(x?)$/, '.js$1') : name);
-  const convert = (source) => (isJavaScript ? convertTypeScriptToJavaScript(source) : source);
   const isFrontend = (file) => file.relativePath.replaceAll('\\', '/').startsWith('Frontend/');
 
   const apply = (plan) => {
     for (const file of plan.files.filter(isFrontend)) {
-      const target = path.join(root, convertName(file.relativePath));
+      const target = path.join(root, file.relativePath);
       if (file.writeMode === 'ifMissing' && fs.existsSync(target)) {
         continue;
       }
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, convert(file.contents));
+      fs.writeFileSync(target, file.contents);
     }
     for (const entry of (plan.registryUpdates ?? []).filter(isFrontend)) {
-      const target = path.join(root, convertName(entry.relativePath));
+      const target = path.join(root, entry.relativePath);
       const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : '';
-      const merged = convert(entry.update(existing));
-      assert.equal(convert(entry.update(merged)), merged, `${entry.relativePath} is idempotent`);
+      const merged = entry.update(existing);
+      assert.equal(entry.update(merged), merged, `${entry.relativePath} is idempotent`);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, merged);
     }
@@ -185,7 +184,9 @@ async function assembleReactApp(app) {
     frontendStrategy: { library: 'react', framework: app.framework },
     frontend,
   };
-  apply(planAuthReactModule(moduleConfig));
+  /** The module orchestrator adapts module output centrally. */
+  const applyModule = (plan) => apply(applyFrontendLanguage(plan, manifest));
+  applyModule(planAuthReactModule(moduleConfig));
   for (const plan of [
     planUsersModule,
     planNotificationsModule,
@@ -194,7 +195,7 @@ async function assembleReactApp(app) {
     planRichTextModule,
     planDashboardModule,
   ]) {
-    apply(await plan(moduleConfig));
+    applyModule(await plan(moduleConfig));
   }
 
   for (const feature of FEATURES) {
@@ -357,6 +358,7 @@ for (const app of APPS) {
           ? read('app', '(dashboard)', `layout.${ext}x`)
           : read('app', 'layouts', `DashboardLayout.${ext}x`);
       assert.match(layout, /notifications=\{<NotificationBell \/>\}/);
+      assert.match(layout, /account=\{<AccountMenu \/>\}/);
       const usesHub = read('modules', 'notifications', 'hooks', `useNotifications.${ext}`).includes(
         'subscribeToNotifications',
       );
@@ -627,4 +629,141 @@ test('feature labels are merged into the English and Arabic catalogs', () => {
   assert.equal(catalog['home.title'], "It's");
   assert.equal(catalog['features.tags.create'], 'Create Tag');
   assert.equal(mergeAngularMessages(angular, 'tags', messages.en), angular);
+});
+
+/** Every class token written in the class attributes of a source. */
+function classTokens(source) {
+  const lists = [];
+  for (const [, quoted] of source.matchAll(/(?:className|(?<![\w-])class)="([^"]*)"/g)) {
+    lists.push(quoted);
+  }
+  for (const [, expression] of source.matchAll(/(?:className|\[class\])=(?:\{|")([^}>]*)/g)) {
+    lists.push(...[...expression.matchAll(/["'`]([^"'`]*)["'`]/g)].map((match) => match[1]));
+  }
+  return new Set(lists.flatMap((list) => list.split(/\s+/)).filter(Boolean));
+}
+
+const TAILWIND_ONLY =
+  /^(?:.*:.*|flex|inline-flex|flex-col|items-.*|justify-(?!content-).*|gap-y?-?.*\.\d|.*-(?:zinc|red|green|black)\b.*|rounded-(?:md|lg|full)|divide-.*|space-.*|text-(?:xs|sm|lg|xl|\dxl|left|right)|font-(?:medium|semibold)|(?:min-|max-)?[wh]-(?!100$|auto$).*|whitespace-.*|sr-only|truncate|underline|uppercase|absolute|relative|fixed|grid|[mp][rl]-.*|m[tb]?-\d\d|p[xy]?-(?:[6-9]|\d\d|\d\.\d))$/;
+
+test('Bootstrap projects contain no utility classes of the other styling option', async () => {
+  const manifestFor = (library) => {
+    const manifest = buildManifest({ framework: 'vite', state: 'zustand', httpClient: 'axios', styling: 'bootstrap', componentSystem: 'none', language: 'typescript', forms: 'react-hook-form-zod', realtime: 'signalr' });
+    if (library === 'angular') {
+      manifest.frontend = { enabled: true, library, state: 'ngrx', styling: 'bootstrap', localization: true, realtime: 'signalr' };
+    }
+    return manifest;
+  };
+  const stylesheet =
+    BOOTSTRAP_STYLESHEET +
+    fs.readFileSync(path.join(templatesRoot(), 'frontend/angular/src/styles/app-shell.css'), 'utf8');
+
+  for (const library of ['react', 'angular']) {
+    const manifest = manifestFor(library);
+    setModuleManifestContext(manifest);
+    const strategy = { library, framework: library === 'react' ? 'vite' : undefined };
+    const moduleConfig = { projectName: 'AcmeApp', projectRoot: os.tmpdir(), manifest, frontendStrategy: strategy, frontend: manifest.frontend };
+    const files = [];
+    const auth = library === 'react' ? planAuthReactModule : planAuthAngularModule;
+    for (const plan of [auth, planUsersModule, planNotificationsModule, planAuditModule, planLocalizationModule, planRichTextModule, planDashboardModule]) {
+      files.push(...applyFrontendLanguage(await plan(moduleConfig), manifest).files);
+    }
+    for (const feature of FEATURES) {
+      const config = buildFeatureConfig({
+        surface: 'both', ...feature, mode: 'frontend', manifest, projectRoot: os.tmpdir(), projectName: 'AcmeApp', frontendStrategy: strategy,
+      });
+      files.push(...(await planFrontendFeature(config)).files);
+    }
+
+    const foreign = new Set();
+    for (const file of files.filter((entry) => /\.tsx?$/.test(entry.relativePath))) {
+      for (const token of classTokens(file.contents)) {
+        const undefinedShellClass = token.startsWith('ui-') && !stylesheet.includes(`.${token}`);
+        if (TAILWIND_ONLY.test(token) || undefinedShellClass) {
+          foreign.add(`${path.basename(file.relativePath)}: ${token}`);
+        }
+      }
+    }
+    assert.deepEqual([...foreign], [], library);
+  }
+});
+
+test('signing out ends the server session, clears the client and opens the login page', () => {
+  for (const state of ['redux', 'zustand', 'none']) {
+    const manifest = buildManifest({ framework: 'vite', state, language: 'typescript', httpClient: 'axios', forms: 'none' });
+    setModuleManifestContext(manifest);
+    const { files } = planAuthReactModule({ manifest, frontendStrategy: { library: 'react', framework: 'vite' } });
+    const source = (name) => files.find((file) => file.relativePath.endsWith(name)).contents;
+    const signOut = /const signOut = [\s\S]*?\n {2}\}, \[/.exec(source('useAuthController.ts'))[0];
+    assert.match(signOut, /window\.location\.assign\(authAppRoutes\.login\)/, state);
+    assert.match(signOut, state === 'redux' ? /dispatch\(logout\(\)\)/ : /authService\.logout\(\)/, state);
+    // A request that fails must not be reported as a successful sign-out.
+    assert.match(signOut, /notify\.error\([\s\S]*?return;[\s\S]*?location\.assign/, state);
+    assert.match(source('AccountMenu.tsx'), /onClick=\{\(\) => void handleSignOut\(\)\}/);
+  }
+
+  const manifest = buildManifest({});
+  manifest.frontend = { enabled: true, library: 'angular', state: 'ngrx' };
+  setModuleManifestContext(manifest);
+  const plan = planAuthAngularModule({ manifest, frontendStrategy: { library: 'angular' } });
+  const effects = plan.files.find((file) => file.relativePath.endsWith('auth.effects.ts')).contents;
+  // The request needs the token, so nothing may clear it beforehand.
+  const logout = /logout\$ = [\s\S]*?\n {2}\);/.exec(effects)[0];
+  assert.match(logout, /authService\.logout\(\)[\s\S]*location\.assign\("\/login"\)[\s\S]*sessionExpired\(\)/);
+  assert.doesNotMatch(logout, /tokenStore\.clear/);
+
+  const { update } = plan.registryUpdates.find((entry) =>
+    entry.relativePath.endsWith('dashboard-layout.component.ts'),
+  );
+  const layout = update(
+    fs.readFileSync(
+      path.join(templatesRoot(), 'frontend/angular/src/app/layouts/dashboard-layout/dashboard-layout.component.ts'),
+      'utf8',
+    ),
+  );
+  assert.match(layout, /<app-account-menu \/>/);
+  assert.match(layout, /imports: \[AccountMenuComponent, /);
+  assert.equal(update(layout), layout);
+
+  // Modules patch the same layout, in whichever order they are installed.
+  const bell = planNotificationsModule({ manifest, frontendStrategy: { library: 'angular' } })
+    .registryUpdates.find((entry) => entry.relativePath.endsWith('dashboard-layout.component.ts')).update;
+  const original = fs.readFileSync(
+    path.join(templatesRoot(), 'frontend/angular/src/app/layouts/dashboard-layout/dashboard-layout.component.ts'),
+    'utf8',
+  );
+  for (const patched of [bell(update(original)), update(bell(original))]) {
+    const imports = /imports: \[([^\]]*)\]/.exec(patched)[1];
+    for (const name of ['AccountMenuComponent', 'NotificationBellComponent']) {
+      assert.ok(imports.includes(name), `${name} is imported by the layout`);
+    }
+  }
+});
+
+test('stored files are downloaded through the API client and lists work without search', async () => {
+  for (const library of ['react', 'angular']) {
+    const manifest = buildManifest({ framework: 'vite', state: 'zustand', language: 'typescript', httpClient: 'fetch', forms: 'none' });
+    if (library === 'angular') {
+      manifest.frontend = { enabled: true, library, state: 'ngrx' };
+    }
+    const plan = await planFrontendFeature(
+      buildFeatureConfig({
+        singularName: 'Paper',
+        fields: KITCHEN_FIELDS.filter((field) => field.kind === 'file'),
+        operations: { search: false },
+        surface: 'both',
+        mode: 'frontend',
+        manifest,
+        projectRoot: os.tmpdir(),
+        projectName: 'AcmeApp',
+        frontendStrategy: { library, framework: 'vite' },
+      }),
+    );
+    const text = plan.files.map((file) => file.contents).join('\n');
+    assert.match(text, library === 'react' ? /<StoredFileLink fileId=\{item\.contractId\} \/>/ : /<app-stored-file-link \[fileId\]="fileId" \/>/);
+    assert.doesNotMatch(text, /"Attached"|file\(s\)/);
+    assert.ok(!plan.files.some((file) => /filters/i.test(file.relativePath)), `${library} has no search box`);
+    assert.match(text, /\/Search/, `${library} still loads the list`);
+    assert.doesNotMatch(text, /onSearch|FiltersComponent/);
+  }
 });

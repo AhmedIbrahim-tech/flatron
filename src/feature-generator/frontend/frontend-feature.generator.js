@@ -16,6 +16,7 @@ import {
 } from './angular/angular-registries.js';
 import { planSharedAngularControls } from './angular/shared-controls.generator.js';
 import { getFrontendFilePath } from '../../utils/project-paths.js';
+import { applyBootstrapClasses } from '../../generators/frontend/bootstrap-classes.js';
 import { emitFrontendLanguage, emitSource, frontendSourceName } from './emit-language.js';
 import { isReduxState } from '../feature-profile.js';
 
@@ -103,7 +104,10 @@ export async function planFrontendFeature(config) {
     }
   }
 
-  return { files: emitFrontendLanguage(files, config), registryUpdates };
+  return {
+    files: emitFrontendLanguage(applyBootstrapClasses(files, config.frontend?.styling), config),
+    registryUpdates,
+  };
 }
 
 /**

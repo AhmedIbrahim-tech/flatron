@@ -43,9 +43,8 @@ import { BreadcrumbsComponent } from "../../shared/components/breadcrumbs.compon
         <div class="ui-side-foot">
           <a routerLink="/" class="ui-side-link">
             <svg class="ui-nav-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3" />
-              <path d="M16 17l5-5-5-5" />
-              <path d="M21 12H9" />
+              <path d="M19 12H5" />
+              <path d="M12 19l-7-7 7-7" />
             </svg>
             <span class="ui-side-label">Back to site</span>
           </a>
@@ -106,7 +105,7 @@ import { BreadcrumbsComponent } from "../../shared/components/breadcrumbs.compon
                 </div>
               }
             </div>
-            <a routerLink="/login" class="ui-btn ui-btn-ghost">Account</a>
+            <a routerLink="/login" class="ui-btn ui-btn-ghost">Sign in</a>
           </div>
         </header>
         <main class="ui-dash-content ui-page">

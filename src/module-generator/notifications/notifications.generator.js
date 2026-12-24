@@ -13,8 +13,7 @@
  * Frontend: notification bell + unread badge + list page (React and Angular).
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
+import { hasDashboardShellSlot } from '../dashboard/dashboard-shell-slots.js';
 import {
   paths,
   isReact,
@@ -106,7 +105,7 @@ export function planNotificationsModule(config) {
   // Frontend --------------------------------------------------------
   if (isReact(config)) {
     files.push(...planNotificationsReact(config, reactState));
-    if (hasNotificationSlot(config)) {
+    if (hasDashboardShellSlot(config, 'notifications')) {
       registryUpdates.push(reactBellUpdate(config));
     } else {
       frontendNotes.push(
@@ -1818,23 +1817,6 @@ function planNotificationsReact(config, reactState = 'redux') {
 }
 
 /**
- * Whether the scaffolded dashboard shell can host the bell. Projects created
- * before the slot existed keep their layout untouched.
- *
- * @param {object} config
- */
-function hasNotificationSlot(config) {
-  if (!config.projectRoot) {
-    return false;
-  }
-  const shell = paths.client('shared', 'components', 'navigation', 'DashboardShell');
-  return ['.tsx', '.jsx'].some((extension) => {
-    const file = path.join(config.projectRoot, `${shell}${extension}`);
-    return existsSync(file) && /^ {2}notifications,$/m.test(readFileSync(file, 'utf8'));
-  });
-}
-
-/**
  * Idempotently render the bell in the signed-in dashboard layout.
  *
  * @param {object} config
@@ -2790,7 +2772,7 @@ function ngBellUpdate(existing) {
   return `import { NotificationBellComponent } from "../../features/notifications/components/notification-bell/notification-bell.component";\n${existing}`
     .replace(placeholder, '<app-notification-bell />')
     .replace(/^ *readonly notifyOpen = signal\(false\);\r?\n/m, '')
-    .replace(/imports: \[(?=RouterLink)/, 'imports: [NotificationBellComponent, ');
+    .replace(/imports: \[/, 'imports: [NotificationBellComponent, ');
 }
 
 function ngProviders() {

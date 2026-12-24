@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { describeField, storedImageImport } from './field-view.js';
+import { describeField, storedMediaImports } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 import {
@@ -1342,7 +1342,7 @@ ${actionBits.join('\n')}
 
   return `"use client";
 
-${linkImport}${storedImageImport(columns)}${routesImport}${enumOptionImport}import type { ${ctx.Singular} } from "../types/${ctx.camel}.types";
+${linkImport}${storedMediaImports(columns)}${routesImport}${enumOptionImport}import type { ${ctx.Singular} } from "../types/${ctx.camel}.types";
 
 type ${ctx.Singular}TableProps = {
   items: ${ctx.Singular}[];
@@ -1783,7 +1783,7 @@ function renderPublicListPage(ctx) {
   return `"use client";
 
 ${hasList ? 'import { useEffect } from "react";\n' : ''}import { use${ctx.Plural}Controller } from "../hooks/use${ctx.Plural}Controller";
-${storedImageImport(fields)}${enumOptionImport}
+${storedMediaImports(fields)}${enumOptionImport}
 export default function ${ctx.Plural}PublicPage() {
   const { items${hasList ? ', load' : ''}, isLoading, error } = use${ctx.Plural}Controller();
 ${loadEffect}

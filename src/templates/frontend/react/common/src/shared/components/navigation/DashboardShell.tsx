@@ -2,11 +2,11 @@
 
 import { useState, type ReactElement, type ReactNode } from "react";
 import {
+  ArrowLeft,
   Bell,
   BookOpen,
   ChevronLeft,
   LayoutDashboard,
-  LogOut,
   Menu,
   Search,
   type LucideIcon,
@@ -27,6 +27,8 @@ type DashboardShellProps = {
   Link: (props: AppLinkProps) => ReactElement;
   /** Notification control for the top bar; a placeholder is shown without one. */
   notifications?: ReactNode;
+  /** Account control for the top bar; a sign-in link is shown without one. */
+  account?: ReactNode;
   children: ReactNode;
 };
 
@@ -36,6 +38,7 @@ export function DashboardShell({
   navItems,
   Link,
   notifications,
+  account,
   children,
 }: DashboardShellProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -86,7 +89,7 @@ export function DashboardShell({
       </nav>
       <div className="ui-side-foot">
         <Link href="/" className="ui-side-link" onClick={() => setMobileOpen(false)}>
-          <LogOut size={18} />
+          <ArrowLeft size={18} />
           <span className="ui-side-label">Back to site</span>
         </Link>
         <button
@@ -152,9 +155,11 @@ export function DashboardShell({
                 ) : null}
               </div>
             )}
-            <Link href="/login" className="ui-btn ui-btn-ghost">
-              Account
-            </Link>
+            {account ?? (
+              <Link href="/login" className="ui-btn ui-btn-ghost">
+                Sign in
+              </Link>
+            )}
           </div>
         </header>
         <main className="ui-dash-content ui-page">{children}</main>

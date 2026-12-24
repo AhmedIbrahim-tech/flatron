@@ -1,4 +1,5 @@
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
+import { SAVE_FILE } from '../save-file-source.js';
 
 /**
  * Plan the shared Angular form controls and support models used by generated
@@ -51,6 +52,16 @@ export function planSharedAngularControls(config = {}) {
     {
       relativePath: sharedDir('components', 'stored-image.component.ts'),
       contents: STORED_IMAGE,
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('components', 'stored-file-link.component.ts'),
+      contents: STORED_FILE_LINK,
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('utils', 'save-file.ts'),
+      contents: SAVE_FILE,
       writeMode: 'ifMissing',
     },
     {
@@ -170,12 +181,14 @@ import { Component, forwardRef, inject, input, signal } from "@angular/core";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 import type { StoredFile } from "../../models/stored-file.model";
 import { getErrorMessage } from "../../utils/get-error-message";
+import { StoredFileLinkComponent } from "../stored-file-link.component";
 
 const FILES_ENDPOINT = "/api/v1/Files";
 
 @Component({
   selector: "app-file-upload-field",
   standalone: true,
+  imports: [StoredFileLinkComponent],
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,
@@ -195,8 +208,8 @@ const FILES_ENDPOINT = "/api/v1/Files";
       />
       @if (uploading()) {
         <p class="text-sm text-zinc-500">Uploading...</p>
-      } @else if (fileName(); as name) {
-        <p class="text-sm text-zinc-600">Uploaded: {{ name }}</p>
+      } @else if (value(); as fileId) {
+        <app-stored-file-link [fileId]="fileId" [label]="fileName() ?? 'Saved file'" />
       }
       @if (error(); as message) {
         <p class="text-sm text-red-600" role="alert">{{ message }}</p>
@@ -219,6 +232,9 @@ export class FileUploadFieldComponent implements ControlValueAccessor {
   private onTouched: () => void = () => {};
 
   writeValue(value: string | null): void {
+    if (value !== this.value()) {
+      this.fileName.set(null);
+    }
     this.value.set(value ?? null);
   }
 
@@ -380,6 +396,7 @@ import { Component, computed, forwardRef, inject, input, signal } from "@angular
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 import { concatMap, from } from "rxjs";
 import type { StoredFile } from "../../models/stored-file.model";
+import { StoredFileLinkComponent } from "../stored-file-link.component";
 import { StoredImageComponent } from "../stored-image.component";
 import { getErrorMessage } from "../../utils/get-error-message";
 
@@ -388,7 +405,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
 @Component({
   selector: "app-multi-file-upload-field",
   standalone: true,
-  imports: [StoredImageComponent],
+  imports: [StoredFileLinkComponent, StoredImageComponent],
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,
@@ -422,7 +439,7 @@ const FILES_ENDPOINT = "/api/v1/Files";
                 [fileId]="file.id"
               />
             } @else {
-              <span>{{ file.name }}</span>
+              <app-stored-file-link [fileId]="file.id" [label]="file.name" />
             }
             <button
               type="button"
@@ -572,6 +589,58 @@ export class StoredImageComponent {
         }
       });
     });
+  }
+}
+`;
+
+const STORED_FILE_LINK = `import { HttpClient } from "@angular/common/http";
+import { Component, inject, input, signal } from "@angular/core";
+import { fileNameFrom, saveFile } from "../utils/save-file";
+
+/**
+ * Downloads an uploaded file. The files endpoint requires the signed-in user,
+ * which a plain link cannot provide, so the file is fetched through HttpClient.
+ */
+@Component({
+  selector: "app-stored-file-link",
+  standalone: true,
+  template: \`
+    <button
+      type="button"
+      class="text-sm text-zinc-900 underline disabled:opacity-60"
+      [disabled]="loading()"
+      (click)="download()"
+    >
+      {{ failed() ? "Download failed, try again" : label() }}
+    </button>
+  \`,
+})
+export class StoredFileLinkComponent {
+  readonly fileId = input.required<string>();
+  readonly label = input("Download");
+
+  private readonly http = inject(HttpClient);
+  protected readonly loading = signal(false);
+  protected readonly failed = signal(false);
+
+  protected download(): void {
+    this.loading.set(true);
+    this.failed.set(false);
+    this.http
+      .get("/api/v1/Files/" + this.fileId(), { observe: "response", responseType: "blob" })
+      .subscribe({
+        next: ({ body, headers }) => {
+          this.loading.set(false);
+          if (body) {
+            const fileName = fileNameFrom(headers.get("content-disposition"));
+            saveFile(body, fileName ?? "file-" + this.fileId().slice(0, 8));
+          }
+        },
+        error: () => {
+          this.loading.set(false);
+          this.failed.set(true);
+        },
+      });
   }
 }
 `;

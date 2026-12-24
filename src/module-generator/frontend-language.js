@@ -1,3 +1,4 @@
+import { applyBootstrapClasses } from '../generators/frontend/bootstrap-classes.js';
 import {
   convertTypeScriptToJavaScript,
   toJavaScriptFileName,
@@ -6,13 +7,17 @@ import { getFrontendRelativePath } from '../utils/project-paths.js';
 import { toPortablePath } from '../utils/project-transaction.js';
 
 /**
- * Module planners render TypeScript. For JavaScript projects their frontend
- * output, including registry merges, is converted here in one place.
+ * Module planners render TypeScript with utility classes. Their frontend output
+ * is adapted here, in one place, to the styling and language of the project.
+ * Registry merges are language-converted too; they never contain class lists of
+ * their own, only the user's code, so styling leaves them alone.
  *
- * @param {object} plan
+ * @param {object} modulePlan
  * @param {object} manifest
  */
-export function applyFrontendLanguage(plan, manifest) {
+export function applyFrontendLanguage(modulePlan, manifest) {
+  const files = applyBootstrapClasses(modulePlan.files ?? [], manifest?.frontend?.styling);
+  const plan = files === modulePlan.files ? modulePlan : { ...modulePlan, files };
   const isJavaScript =
     manifest?.frontend?.enabled === true &&
     manifest.frontend.library === 'react' &&
@@ -34,7 +39,7 @@ export function applyFrontendLanguage(plan, manifest) {
 
   return {
     ...plan,
-    files: (plan.files ?? []).map((file) =>
+    files: plan.files.map((file) =>
       isTypeScriptSource(file.relativePath)
         ? {
             ...file,

@@ -6,6 +6,7 @@ import { copyTemplate, pathExists, templatesRoot, writeFile, writeFileIfMissing 
 import { logger } from '../../../../utils/logger.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../../client-setup.js';
 import { installReactCommonPackages, overlayReactCommon, writeReactProviders, finalizeReactLanguage } from '../react-common.generator.js';
+import { BOOTSTRAP_STYLESHEET } from '../../bootstrap-classes.js';
 import { setupShadcn } from '../shadcn.js';
 
 /**
@@ -81,11 +82,7 @@ export async function generateNextFrontend(options) {
   if (isTailwind) {
     await writeFileIfMissing(path.join(clientDir, 'src', 'app', 'globals.css'), '@import "tailwindcss";\n');
   } else {
-    // Bootstrap styling import
-    await writeFile(
-      path.join(clientDir, 'src', 'app', 'globals.css'),
-      '@import "bootstrap/dist/css/bootstrap.min.css";\n\nbody { margin: 0; padding: 0; }\n',
-    );
+    await writeFile(path.join(clientDir, 'src', 'app', 'globals.css'), BOOTSTRAP_STYLESHEET);
   }
 
   if (frontend.componentSystem === 'shadcn') {

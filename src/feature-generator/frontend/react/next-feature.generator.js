@@ -1,4 +1,4 @@
-import { describeField, storedImageImport } from './field-view.js';
+import { describeField, storedMediaImports } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
@@ -197,7 +197,7 @@ function renderPublicListPage(config) {
 
   return `import Link from "next/link";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedImageImport(fields)}${enumOptionImport}${typeImport}
+${storedMediaImports(fields)}${enumOptionImport}${typeImport}
 export default async function ${Plural}PublicPage() {
 ${loadCall}
 
@@ -281,21 +281,28 @@ function renderPublicDetailPage(config) {
   return `import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedImageImport(fields)}${enumOptionImport}
+${storedMediaImports(fields)}${enumOptionImport}
 type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };
+
+/** An unknown id is a 404; any other failure is shown on the page itself. */
+async function load${Singular}(id: string) {
+  try {
+    return await ${camel}ServerService.getById(id);
+  } catch (error) {
+    if (error instanceof Error && "status" in error && error.status === 404) {
+      notFound();
+    }
+    return null;
+  }
+}
 
 export default async function ${Singular}PublicDetailPage({
   params,
 }: ${Singular}DetailPageProps) {
   const { id } = await params;
-
-  const item = await ${camel}ServerService.getById(id).catch(() => null);
-
-  if (!item) {
-    notFound();
-  }
+  const item = await load${Singular}(id);
 
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-8 px-6 py-16">
@@ -308,13 +315,17 @@ export default async function ${Singular}PublicDetailPage({
         <h1 className="mt-4 text-4xl font-semibold text-zinc-900">${enSingular}</h1>
       </header>
 
-      <dl className="flex flex-col gap-4">
+      {item ? (
+        <dl className="flex flex-col gap-4">
 ${rows}
         <div>
           <dt className="text-sm text-zinc-500">Created</dt>
           <dd className="mt-1 text-base text-zinc-900">{item.createdAtUtc}</dd>
         </div>
-      </dl>
+        </dl>
+      ) : (
+        <p className="text-sm text-zinc-600">This ${enSingular.toLowerCase()} could not be loaded.</p>
+      )}
     </main>
   );
 }
