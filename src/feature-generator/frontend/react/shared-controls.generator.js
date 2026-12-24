@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { templatesRoot } from '../../../utils/filesystem.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
@@ -10,64 +13,247 @@ import { frontendSourceName } from '../emit-language.js';
  * @returns {{ relativePath: string, contents: string, writeMode: 'ifMissing' }[]}
  */
 export function planSharedReactControls(config = {}) {
-  const src = (name) => frontendSourceName(config, name);
   const formsBase = (...segments) =>
     getFrontendFilePath(config, 'src', 'shared', 'components', 'forms', ...segments);
+  const componentsBase = (...segments) =>
+    getFrontendFilePath(config, 'src', 'shared', 'components', ...segments);
   const typesBase = (...segments) =>
     getFrontendFilePath(config, 'src', 'shared', 'types', ...segments);
 
+  const hooksBase = (...segments) =>
+    getFrontendFilePath(config, 'src', 'shared', 'hooks', ...segments);
+
   return [
-    {
-      relativePath: typesBase(src('stored-file.types.ts')),
-      contents: STORED_FILE_TYPES,
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: typesBase(src('lookup.types.ts')),
-      contents: LOOKUP_TYPES,
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: formsBase(src('EnumSelect.tsx')),
-      contents: ENUM_SELECT,
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: formsBase(src('LookupSelect.tsx')),
-      contents: LOOKUP_SELECT,
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: formsBase(src('MultiLookupSelect.tsx')),
-      contents: MULTI_LOOKUP_SELECT,
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: formsBase(src('FileUploadField.tsx')),
-      contents: FILE_UPLOAD_FIELD,
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: formsBase(src('ImageUploadField.tsx')),
-      contents: IMAGE_UPLOAD_FIELD,
-      writeMode: 'ifMissing',
-    },
-  ];
+    [typesBase('stored-file.types.ts'), STORED_FILE_TYPES],
+    [typesBase('lookup.types.ts'), LOOKUP_TYPES],
+    [componentsBase('StoredImage.tsx'), STORED_IMAGE],
+    [hooksBase('use-confirm-dialog.tsx'), readConfirmDialogHook()],
+    [hooksBase('use-lookup-options.ts'), USE_LOOKUP_OPTIONS],
+    [hooksBase('use-file-upload.ts'), USE_FILE_UPLOAD],
+    [formsBase('EnumSelect.tsx'), ENUM_SELECT],
+    [formsBase('DateTimeField.tsx'), DATE_TIME_FIELD],
+    [formsBase('LookupSelect.tsx'), LOOKUP_SELECT],
+    [formsBase('MultiLookupSelect.tsx'), MULTI_LOOKUP_SELECT],
+    [formsBase('FileUploadField.tsx'), renderUploadField('FileUploadField')],
+    [formsBase('ImageUploadField.tsx'), renderUploadField('ImageUploadField')],
+  ].map(([relativePath, contents]) => ({
+    relativePath: frontendSourceName(config, relativePath),
+    contents,
+    writeMode: 'ifMissing',
+  }));
+}
+
+/**
+ * The scaffold ships this hook, but projects created by earlier versions do not
+ * have it yet, so features bring it along from the same template.
+ */
+function readConfirmDialogHook() {
+  return readFileSync(
+    path.join(
+      templatesRoot(),
+      'frontend/react/common/src/shared/hooks/use-confirm-dialog.tsx',
+    ),
+    'utf8',
+  );
 }
 
 const STORED_FILE_TYPES = `export type StoredFileDto = {
   id: string;
   fileName: string;
   contentType: string;
-  sizeBytes: number;
-  url: string;
+  size: number;
 };
+`;
+
+const STORED_IMAGE = `"use client";
+
+import { useEffect, useState } from "react";
+import { apiClient } from "@/lib/api/api-client";
+
+type StoredImageProps = {
+  fileId: string;
+  alt?: string;
+  className?: string;
+};
+
+type LoadedImage = {
+  fileId: string;
+  url: string | null;
+};
+
+/**
+ * Shows an uploaded image. The files endpoint requires the signed-in user, which
+ * a plain image URL cannot provide, so the image is loaded through the API client.
+ */
+export function StoredImage({ fileId, alt = "", className }: StoredImageProps) {
+  const [loaded, setLoaded] = useState<LoadedImage | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    apiClient
+      .get<Blob>("/api/v1/Files/" + fileId, { responseType: "blob" })
+      .then((response) => {
+        if (active) {
+          objectUrl = URL.createObjectURL(response.data);
+          setLoaded({ fileId, url: objectUrl });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLoaded({ fileId, url: null });
+        }
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [fileId]);
+
+  const image = loaded?.fileId === fileId ? loaded : null;
+  if (!image?.url) {
+    return (
+      <span className="text-xs text-zinc-500">
+        {image ? "Image unavailable" : "Loading..."}
+      </span>
+    );
+  }
+  return <img src={image.url} alt={alt} className={className} />;
+}
 `;
 
 const LOOKUP_TYPES = `export type LookupOption = {
   id: string;
   displayName: string;
 };
+`;
+
+const USE_LOOKUP_OPTIONS = `"use client";
+
+import { useEffect, useState } from "react";
+import { apiClient } from "@/lib/api/api-client";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import type { LookupOption } from "@/shared/types/lookup.types";
+
+type LookupState = {
+  endpoint: string | null;
+  options: LookupOption[];
+  error: string | null;
+};
+
+const emptyState: LookupState = { endpoint: null, options: [], error: null };
+
+/** Loads the options behind a lookup endpoint, reloading when it changes. */
+export function useLookupOptions(endpoint: string) {
+  const [state, setState] = useState<LookupState>(emptyState);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get<LookupOption[]>(endpoint)
+      .then((response) => {
+        if (active) {
+          setState({ endpoint, options: response.data, error: null });
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setState({ endpoint, options: [], error: getErrorMessage(cause) });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [endpoint]);
+
+  const isLoading = state.endpoint !== endpoint;
+  const { options, error } = isLoading ? emptyState : state;
+  return { options, error, isLoading };
+}
+`;
+
+const USE_FILE_UPLOAD = `"use client";
+
+import { useState } from "react";
+import { apiClient } from "@/lib/api/api-client";
+import { getErrorMessage } from "@/shared/utils/get-error-message";
+import type { StoredFileDto } from "@/shared/types/stored-file.types";
+
+type UseFileUploadOptions = {
+  ids: string[];
+  onChange: (ids: string[]) => void;
+  multiple: boolean;
+  maxFiles?: number;
+  maxSizeBytes?: number;
+};
+
+async function uploadFile(file: File): Promise<StoredFileDto> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await apiClient.post<StoredFileDto>("/api/v1/Files", formData);
+  return response.data;
+}
+
+/**
+ * Uploads files and keeps the selected ids in sync with the form. Files that
+ * were saved earlier are listed by id because their details are not loaded.
+ */
+export function useFileUpload({
+  ids,
+  onChange,
+  multiple,
+  maxFiles,
+  maxSizeBytes,
+}: UseFileUploadOptions) {
+  const [uploaded, setUploaded] = useState<StoredFileDto[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const upload = async (selected: File[]) => {
+    if (selected.length === 0) {
+      return;
+    }
+
+    const oversized = selected.find((file) => maxSizeBytes && file.size > maxSizeBytes);
+    if (oversized) {
+      setError(oversized.name + " exceeds the maximum file size.");
+      return;
+    }
+    if (multiple && maxFiles && ids.length + selected.length > maxFiles) {
+      setError("You can attach at most " + maxFiles + " files.");
+      return;
+    }
+
+    setError(null);
+    setIsUploading(true);
+    try {
+      const files: StoredFileDto[] = [];
+      for (const file of selected) {
+        files.push(await uploadFile(file));
+      }
+      const newIds = files.map((file) => file.id);
+      setUploaded((current) => [...current, ...files]);
+      onChange(multiple ? [...ids, ...newIds] : newIds.slice(0, 1));
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const remove = (id: string) => onChange(ids.filter((item) => item !== id));
+
+  const entries = ids.map((id) => ({
+    id,
+    file: uploaded.find((item) => item.id === id) ?? null,
+  }));
+
+  return { entries, error, isUploading, upload, remove };
+}
 `;
 
 const ENUM_SELECT = `"use client";
@@ -79,7 +265,7 @@ type EnumSelectOption = {
 
 type EnumSelectProps = {
   value: number | null;
-  onChange: (value: number) => void;
+  onChange: (value: number | null) => void;
   options: readonly EnumSelectOption[];
   placeholder?: string;
   id?: string;
@@ -99,12 +285,12 @@ export function EnumSelect({
       id={id}
       disabled={disabled}
       value={value ?? ""}
-      onChange={(event) => onChange(Number(event.target.value))}
+      onChange={(event) =>
+        onChange(event.target.value === "" ? null : Number(event.target.value))
+      }
       className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
     >
-      <option value="" disabled>
-        {placeholder}
-      </option>
+      <option value="">{placeholder}</option>
       {options.map((option) => (
         <option key={option.value} value={option.value}>
           {option.label}
@@ -115,12 +301,51 @@ export function EnumSelect({
 }
 `;
 
+const DATE_TIME_FIELD = `"use client";
+
+type DateTimeFieldProps = {
+  /** ISO 8601 timestamp. */
+  value: string | null;
+  onChange: (value: string | null) => void;
+  id?: string;
+  disabled?: boolean;
+};
+
+/** Converts an API timestamp to the local format of a datetime-local input. */
+function toInputValue(value: string | null) {
+  if (!value) {
+    return "";
+  }
+
+  // The API stores UTC; timestamps without an offset are UTC as well.
+  const hasOffset = /(?:Z|[+-]\\d{2}:\\d{2})$/i.test(value);
+  const date = new Date(hasOffset || !value.includes("T") ? value : value + "Z");
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+export function DateTimeField({ value, onChange, id, disabled }: DateTimeFieldProps) {
+  return (
+    <input
+      id={id}
+      type="datetime-local"
+      disabled={disabled}
+      className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+      value={toInputValue(value)}
+      onChange={(event) =>
+        onChange(event.target.value ? new Date(event.target.value).toISOString() : null)
+      }
+    />
+  );
+}
+`;
+
 const LOOKUP_SELECT = `"use client";
 
-import { useEffect, useState } from "react";
-import { apiClient } from "@/lib/api/api-client";
-import { getErrorMessage } from "@/shared/utils/get-error-message";
-import type { LookupOption } from "@/shared/types/lookup.types";
+import { useLookupOptions } from "@/shared/hooks/use-lookup-options";
 
 type LookupSelectProps = {
   value: string | null;
@@ -139,36 +364,7 @@ export function LookupSelect({
   id,
   disabled,
 }: LookupSelectProps) {
-  const [options, setOptions] = useState<LookupOption[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    setIsLoading(true);
-    apiClient
-      .get<LookupOption[]>(endpoint)
-      .then((response) => {
-        if (active) {
-          setOptions(response.data);
-          setError(null);
-        }
-      })
-      .catch((cause) => {
-        if (active) {
-          setError(getErrorMessage(cause));
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [endpoint]);
+  const { options, error, isLoading } = useLookupOptions(endpoint);
 
   return (
     <div className="flex flex-col gap-1">
@@ -176,9 +372,7 @@ export function LookupSelect({
         id={id}
         disabled={disabled || isLoading}
         value={value ?? ""}
-        onChange={(event) =>
-          onChange(event.target.value ? event.target.value : null)
-        }
+        onChange={(event) => onChange(event.target.value || null)}
         className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
       >
         <option value="">{isLoading ? "Loading..." : placeholder}</option>
@@ -200,10 +394,7 @@ export function LookupSelect({
 
 const MULTI_LOOKUP_SELECT = `"use client";
 
-import { useEffect, useState } from "react";
-import { apiClient } from "@/lib/api/api-client";
-import { getErrorMessage } from "@/shared/utils/get-error-message";
-import type { LookupOption } from "@/shared/types/lookup.types";
+import { useLookupOptions } from "@/shared/hooks/use-lookup-options";
 
 type MultiLookupSelectProps = {
   value: string[];
@@ -218,36 +409,7 @@ export function MultiLookupSelect({
   endpoint,
   disabled,
 }: MultiLookupSelectProps) {
-  const [options, setOptions] = useState<LookupOption[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    setIsLoading(true);
-    apiClient
-      .get<LookupOption[]>(endpoint)
-      .then((response) => {
-        if (active) {
-          setOptions(response.data);
-          setError(null);
-        }
-      })
-      .catch((cause) => {
-        if (active) {
-          setError(getErrorMessage(cause));
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [endpoint]);
+  const { options, error, isLoading } = useLookupOptions(endpoint);
 
   const toggle = (id: string) => {
     if (value.includes(id)) {
@@ -294,270 +456,117 @@ export function MultiLookupSelect({
 }
 `;
 
-const FILE_UPLOAD_FIELD = `"use client";
-
-import { useState } from "react";
-import { apiClient } from "@/lib/api/api-client";
-import { getErrorMessage } from "@/shared/utils/get-error-message";
-import type { StoredFileDto } from "@/shared/types/stored-file.types";
-
-type BaseUploadProps = {
-  accept?: string;
-  maxFiles?: number;
-  maxSizeBytes?: number;
-  disabled?: boolean;
-};
-
-type SingleFileProps = BaseUploadProps & {
-  multiple?: false;
-  value: string | null;
-  onChange: (value: string | null) => void;
-};
-
-type MultiFileProps = BaseUploadProps & {
-  multiple: true;
-  value: string[];
-  onChange: (value: string[]) => void;
-};
-
-type FileUploadFieldProps = SingleFileProps | MultiFileProps;
-
-async function uploadFile(file: File): Promise<StoredFileDto> {
-  const formData = new FormData();
-  formData.append("file", file);
-  const response = await apiClient.post<StoredFileDto>("/api/v1/Files", formData);
-  return response.data;
-}
-
-export function FileUploadField(props: FileUploadFieldProps) {
-  const { accept, maxFiles, maxSizeBytes, disabled } = props;
-  const [files, setFiles] = useState<StoredFileDto[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-
-  const emit = (next: StoredFileDto[]) => {
-    if (props.multiple) {
-      props.onChange(next.map((item) => item.id));
-    } else {
-      props.onChange(next.length > 0 ? next[0].id : null);
-    }
-  };
-
-  const handleSelect = async (selected: FileList | null) => {
-    if (!selected || selected.length === 0) {
-      return;
-    }
-
-    setError(null);
-    setIsUploading(true);
-    try {
-      const incoming = Array.from(selected);
-      for (const file of incoming) {
-        if (maxSizeBytes && file.size > maxSizeBytes) {
-          throw new Error(file.name + " exceeds the maximum file size.");
-        }
-      }
-
-      const uploaded: StoredFileDto[] = [];
-      for (const file of incoming) {
-        uploaded.push(await uploadFile(file));
-      }
-
-      if (props.multiple) {
-        const merged = [...files, ...uploaded];
-        const next =
-          typeof maxFiles === "number" ? merged.slice(0, maxFiles) : merged;
-        setFiles(next);
-        emit(next);
-      } else {
-        const next = uploaded.slice(0, 1);
-        setFiles(next);
-        emit(next);
-      }
-    } catch (cause) {
-      setError(getErrorMessage(cause));
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const removeFile = (id: string) => {
-    const next = files.filter((item) => item.id !== id);
-    setFiles(next);
-    emit(next);
-  };
-
-  return (
-    <div className="flex flex-col gap-2">
-      <input
-        type="file"
-        accept={accept}
-        multiple={props.multiple}
-        disabled={disabled || isUploading}
-        onChange={(event) => {
-          void handleSelect(event.target.files);
-        }}
-        className="block text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-1.5 file:text-sm file:text-white"
-      />
-      {isUploading ? (
-        <p className="text-xs text-zinc-500">Uploading...</p>
-      ) : null}
-      {files.length > 0 ? (
-        <ul className="flex flex-col gap-1">
-          {files.map((file) => (
-            <li
-              key={file.id}
-              className="flex items-center justify-between rounded-md border border-zinc-200 px-3 py-1.5 text-sm text-zinc-800"
-            >
-              <span className="truncate">{file.fileName}</span>
-              <button
-                type="button"
-                className="text-xs text-red-600 underline"
-                onClick={() => removeFile(file.id)}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {error ? (
-        <p className="text-xs text-red-600" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-`;
-
-const IMAGE_UPLOAD_FIELD = `"use client";
-
-import { useState } from "react";
-import { apiClient } from "@/lib/api/api-client";
-import { getErrorMessage } from "@/shared/utils/get-error-message";
-import type { StoredFileDto } from "@/shared/types/stored-file.types";
-
-type BaseUploadProps = {
-  accept?: string;
-  maxFiles?: number;
-  maxSizeBytes?: number;
-  disabled?: boolean;
-};
-
-type SingleImageProps = BaseUploadProps & {
-  multiple?: false;
-  value: string | null;
-  onChange: (value: string | null) => void;
-};
-
-type MultiImageProps = BaseUploadProps & {
-  multiple: true;
-  value: string[];
-  onChange: (value: string[]) => void;
-};
-
-type ImageUploadFieldProps = SingleImageProps | MultiImageProps;
-
-async function uploadFile(file: File): Promise<StoredFileDto> {
-  const formData = new FormData();
-  formData.append("file", file);
-  const response = await apiClient.post<StoredFileDto>("/api/v1/Files", formData);
-  return response.data;
-}
-
-export function ImageUploadField(props: ImageUploadFieldProps) {
-  const { accept = "image/*", maxFiles, maxSizeBytes, disabled } = props;
-  const [files, setFiles] = useState<StoredFileDto[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
-
-  const emit = (next: StoredFileDto[]) => {
-    if (props.multiple) {
-      props.onChange(next.map((item) => item.id));
-    } else {
-      props.onChange(next.length > 0 ? next[0].id : null);
-    }
-  };
-
-  const handleSelect = async (selected: FileList | null) => {
-    if (!selected || selected.length === 0) {
-      return;
-    }
-
-    setError(null);
-    setIsUploading(true);
-    try {
-      const incoming = Array.from(selected);
-      for (const file of incoming) {
-        if (maxSizeBytes && file.size > maxSizeBytes) {
-          throw new Error(file.name + " exceeds the maximum file size.");
-        }
-      }
-
-      const uploaded: StoredFileDto[] = [];
-      for (const file of incoming) {
-        uploaded.push(await uploadFile(file));
-      }
-
-      if (props.multiple) {
-        const merged = [...files, ...uploaded];
-        const next =
-          typeof maxFiles === "number" ? merged.slice(0, maxFiles) : merged;
-        setFiles(next);
-        emit(next);
-      } else {
-        const next = uploaded.slice(0, 1);
-        setFiles(next);
-        emit(next);
-      }
-    } catch (cause) {
-      setError(getErrorMessage(cause));
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const removeFile = (id: string) => {
-    const next = files.filter((item) => item.id !== id);
-    setFiles(next);
-    emit(next);
-  };
-
-  return (
-    <div className="flex flex-col gap-2">
-      <input
-        type="file"
-        accept={accept}
-        multiple={props.multiple}
-        disabled={disabled || isUploading}
-        onChange={(event) => {
-          void handleSelect(event.target.files);
-        }}
-        className="block text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-1.5 file:text-sm file:text-white"
-      />
-      {isUploading ? (
-        <p className="text-xs text-zinc-500">Uploading...</p>
-      ) : null}
-      {files.length > 0 ? (
-        <div className="flex flex-wrap gap-3">
-          {files.map((file) => (
-            <div key={file.id} className="flex flex-col items-center gap-1">
-              <img
-                src={file.url}
-                alt={file.fileName}
+/**
+ * File and image uploads share their behaviour and only differ in how the
+ * selected files are listed.
+ *
+ * @param {'FileUploadField' | 'ImageUploadField'} name
+ */
+function renderUploadField(name) {
+  const isImage = name === 'ImageUploadField';
+  const list = isImage
+    ? `        <div className="flex flex-wrap gap-3">
+          {entries.map(({ id, file }) => (
+            <div key={id} className="flex flex-col items-center gap-1">
+              <StoredImage
+                fileId={id}
+                alt={file?.fileName}
                 className="h-20 w-20 rounded-md border border-zinc-200 object-cover"
               />
               <button
                 type="button"
                 className="text-xs text-red-600 underline"
-                onClick={() => removeFile(file.id)}
+                onClick={() => remove(id)}
               >
                 Remove
               </button>
             </div>
           ))}
-        </div>
+        </div>`
+    : `        <ul className="flex flex-col gap-1">
+          {entries.map(({ id, file }) => (
+            <li
+              key={id}
+              className="flex items-center justify-between rounded-md border border-zinc-200 px-3 py-1.5 text-sm text-zinc-800"
+            >
+              <span className="truncate">{file?.fileName ?? "Saved file"}</span>
+              <button
+                type="button"
+                className="text-xs text-red-600 underline"
+                onClick={() => remove(id)}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>`;
+
+  return `"use client";
+
+${isImage ? 'import { StoredImage } from "@/shared/components/StoredImage";\n' : ''}import { useFileUpload } from "@/shared/hooks/use-file-upload";
+
+type BaseUploadProps = {
+  accept?: string;
+  maxFiles?: number;
+  maxSizeBytes?: number;
+  disabled?: boolean;
+};
+
+type SingleUploadProps = BaseUploadProps & {
+  multiple?: false;
+  value: string | null;
+  onChange: (value: string | null) => void;
+};
+
+type MultiUploadProps = BaseUploadProps & {
+  multiple: true;
+  value: string[];
+  onChange: (value: string[]) => void;
+};
+
+type ${name}Props = SingleUploadProps | MultiUploadProps;
+
+function selectedIds(props: ${name}Props) {
+  if (props.multiple) {
+    return props.value;
+  }
+  return props.value ? [props.value] : [];
+}
+
+export function ${name}(props: ${name}Props) {
+  const { accept${isImage ? ' = "image/*"' : ''}, maxFiles, maxSizeBytes, disabled } = props;
+  const { entries, error, isUploading, upload, remove } = useFileUpload({
+    ids: selectedIds(props),
+    multiple: props.multiple === true,
+    maxFiles,
+    maxSizeBytes,
+    onChange: (ids) => {
+      if (props.multiple) {
+        props.onChange(ids);
+      } else {
+        props.onChange(ids[0] ?? null);
+      }
+    },
+  });
+
+  return (
+    <div className="flex flex-col gap-2">
+      <input
+        type="file"
+        accept={accept}
+        multiple={props.multiple}
+        disabled={disabled || isUploading}
+        onChange={(event) => {
+          void upload(Array.from(event.target.files ?? []));
+          event.target.value = "";
+        }}
+        className="block text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-1.5 file:text-sm file:text-white"
+      />
+      {isUploading ? (
+        <p className="text-xs text-zinc-500">Uploading...</p>
+      ) : null}
+      {entries.length > 0 ? (
+${list}
       ) : null}
       {error ? (
         <p className="text-xs text-red-600" role="alert">
@@ -568,3 +577,4 @@ export function ImageUploadField(props: ImageUploadFieldProps) {
   );
 }
 `;
+}

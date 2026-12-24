@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { describeField } from './field-view.js';
+import { describeField, storedImageImport } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 import {
@@ -9,6 +9,7 @@ import {
   usesReactHookForm,
 } from '../../feature-profile.js';
 import {
+  deleteMessage,
   renderLocalController,
   renderZustandController,
   renderZustandStore,
@@ -26,11 +27,13 @@ export function planReactModuleFiles(config) {
   /** @type {{ relativePath: string, contents: string }[]} */
   const files = [];
 
+  const hasForm = Boolean(ctx.ops.create || ctx.ops.update);
+
   files.push({
     relativePath: path.join(base, 'types', src(`${ctx.camel}.types.ts`)),
     contents: renderTypes(ctx),
   });
-  if (ctx.forms === 'rhf') {
+  if (ctx.forms === 'rhf' && hasForm) {
     files.push({
       relativePath: path.join(base, 'schemas', src(`${ctx.camel}.schema.ts`)),
       contents: renderSchema(ctx),
@@ -95,10 +98,16 @@ export function planReactModuleFiles(config) {
     });
   }
 
-  files.push({
-    relativePath: path.join(base, 'hooks', src(`use${ctx.Singular}Form.ts`)),
-    contents: renderFormHook(ctx),
-  });
+  if (hasForm) {
+    files.push({
+      relativePath: path.join(base, 'hooks', src(`use${ctx.Singular}Form.ts`)),
+      contents: renderFormHook(ctx),
+    });
+    files.push({
+      relativePath: path.join(base, 'components', src(`${ctx.Singular}Form.tsx`)),
+      contents: renderFormComponent(ctx),
+    });
+  }
   files.push({
     relativePath: path.join(base, 'hooks', src(`use${ctx.Plural}Controller.ts`)),
     contents:
@@ -109,17 +118,15 @@ export function planReactModuleFiles(config) {
           : renderControllerHook(ctx),
   });
   files.push({
-    relativePath: path.join(base, 'components', src(`${ctx.Singular}Form.tsx`)),
-    contents: renderFormComponent(ctx),
-  });
-  files.push({
     relativePath: path.join(base, 'components', src(`${ctx.Singular}Table.tsx`)),
     contents: renderTableComponent(ctx),
   });
-  files.push({
-    relativePath: path.join(base, 'components', src(`${ctx.Singular}Filters.tsx`)),
-    contents: renderFiltersComponent(ctx),
-  });
+  if (ctx.ops.search) {
+    files.push({
+      relativePath: path.join(base, 'components', src(`${ctx.Singular}Filters.tsx`)),
+      contents: renderFiltersComponent(ctx),
+    });
+  }
   files.push({
     relativePath: path.join(base, 'pages', src(`${ctx.Plural}Page.tsx`)),
     contents: renderListPage(ctx),
@@ -170,7 +177,7 @@ function buildContext(config) {
   const state = isZustandState(config) ? 'zustand' : isNoneState(config) ? 'none' : 'redux';
   const httpClient = usesFetchClient(config) ? 'fetch' : 'axios';
 
-  const needsStoredFile = fields.some((field) => field.needsStoredFile);
+  const needsLookupType = fields.some((field) => field.needsLookupType);
   const enumDecls = fields
     .filter((field) => field.enumDecl)
     .map((field) => field.enumDecl);
@@ -191,7 +198,7 @@ function buildContext(config) {
     state,
     httpClient,
     forms,
-    needsStoredFile,
+    needsLookupType,
     enumDecls,
     enumOptionConsts,
     enSingular: config.labels?.enSingular ?? Singular,
@@ -202,28 +209,19 @@ function buildContext(config) {
 
 /**
  * @param {ReturnType<typeof buildContext>} ctx
- * @param {{ needParams?: boolean, needLink?: boolean }} [options]
+ * @param {{ needParams?: boolean }} [options]
  */
 function navHelpers(ctx, options = {}) {
   const needParams = options.needParams === true;
-  const needLink = options.needLink === true;
 
   if (ctx.framework === 'next') {
-    /** @type {string[]} */
-    const importLines = [];
-    if (needLink) {
-      importLines.push('import Link from "next/link";');
-    }
     const navImports = ['useRouter'];
     if (needParams) {
       navImports.unshift('useParams');
     }
-    importLines.push(
-      `import { ${navImports.join(', ')} } from "next/navigation";`,
-    );
 
     return {
-      imports: importLines.join('\n'),
+      imports: `import { ${navImports.join(', ')} } from "next/navigation";`,
       linkProp: 'href',
       useNavSetup: needParams
         ? `const router = useRouter();
@@ -236,9 +234,6 @@ function navHelpers(ctx, options = {}) {
 
   /** @type {string[]} */
   const rrImports = ['useNavigate'];
-  if (needLink) {
-    rrImports.unshift('Link');
-  }
   if (needParams) {
     rrImports.push('useParams');
   }
@@ -270,9 +265,9 @@ function renderTypes(ctx) {
   /** @type {string[]} */
   const parts = [];
 
-  if (ctx.needsStoredFile) {
+  if (ctx.needsLookupType) {
     parts.push(
-      'import type { StoredFileDto } from "@/shared/types/stored-file.types";\n',
+      'import type { LookupOption } from "@/shared/types/lookup.types";\n',
     );
   }
 
@@ -310,6 +305,17 @@ ${updateFields}
 };`);
   }
 
+  if (ctx.forms === 'none' && (ctx.ops.create || ctx.ops.update)) {
+    parts.push(
+      ctx.ops.create
+        ? `export type ${ctx.Singular}FormValues = Create${ctx.Singular}Request;`
+        : `export type ${ctx.Singular}FormValues = Omit<
+  Update${ctx.Singular}Request,
+  "id" | "rowVersion"
+>;`,
+    );
+  }
+
   return `${parts.join('\n\n')}
 `;
 }
@@ -320,46 +326,14 @@ ${updateFields}
 function renderSchema(ctx) {
   const createFields = ctx.fields.flatMap((field) => field.schemaLines).join('\n');
 
-  /** @type {string[]} */
-  const parts = [`import { z } from "zod";`, ''];
+  return `import { z } from "zod";
 
-  if (ctx.ops.search || ctx.ops.list) {
-    parts.push(`export const ${ctx.camel}SearchSchema = z.object({
-  page: z.number().int().min(1),
-  pageSize: z.number().int().min(1).max(100),
-  searchTerm: z.string().optional().nullable(),
-  sortBy: z.string().optional().nullable(),
-  sortDirection: z.string().optional().nullable(),
-});
-`);
-  }
-
-  if (ctx.ops.create || ctx.ops.update) {
-    parts.push(`export const create${ctx.Singular}Schema = z.object({
+/** Form values; the page adds the id and row version when updating. */
+export const ${ctx.camel}FormSchema = z.object({
 ${createFields}
 });
-`);
-  }
 
-  if (ctx.ops.update) {
-    parts.push(`export const update${ctx.Singular}Schema = create${ctx.Singular}Schema.extend({
-  id: z.string().uuid(),
-  rowVersion: z.string().min(1),
-});
-`);
-  }
-
-  if (ctx.ops.create || ctx.ops.update) {
-    parts.push(`export type Create${ctx.Singular}FormValues = z.infer<typeof create${ctx.Singular}Schema>;`);
-  }
-  if (ctx.ops.update) {
-    parts.push(`export type Update${ctx.Singular}FormValues = z.infer<typeof update${ctx.Singular}Schema>;`);
-  }
-  if (ctx.ops.search || ctx.ops.list) {
-    parts.push(`export type ${ctx.Singular}SearchFormValues = z.infer<typeof ${ctx.camel}SearchSchema>;`);
-  }
-
-  return `${parts.join('\n')}
+export type ${ctx.Singular}FormValues = z.infer<typeof ${ctx.camel}FormSchema>;
 `;
 }
 
@@ -865,50 +839,30 @@ export default ${ctx.camelPlural}Slice.reducer;
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderFormHook(ctx) {
-  if (!ctx.ops.create && !ctx.ops.update) {
-    return `"use client";
-
-export function use${ctx.Singular}Form() {
-  return null;
-}
-`;
-  }
-
+  const { Singular, camel } = ctx;
   const defaults = ctx.fields.flatMap((field) => field.defaultLines).join('\n');
+  const defaultValues = `const defaultValues: ${Singular}FormValues = {
+${defaults}
+};`;
 
   if (ctx.forms === 'none') {
     return `"use client";
 
 import { useState } from "react";
-import type { Create${ctx.Singular}Request } from "../types/${ctx.camel}.types";
+import type { ${Singular}FormValues } from "../types/${camel}.types";
 
-const defaultValues: Create${ctx.Singular}Request = {
-${defaults}
-};
+${defaultValues}
 
-export function use${ctx.Singular}Form(
-  initialValues?: Partial<Create${ctx.Singular}Request>,
-) {
-  const [values, setValues] = useState<Create${ctx.Singular}Request>({
-    ...defaultValues,
-    ...initialValues,
-  });
+export function use${Singular}Form(initialValues?: ${Singular}FormValues) {
+  const [values, setValues] = useState(initialValues ?? defaultValues);
 
-  const onChange = (name: keyof Create${ctx.Singular}Request, value: unknown) => {
-    setValues((current) => ({ ...current, [name]: value }));
+  // A required input reports null while it is empty; the form blocks submitting then.
+  const onChange = (name: keyof ${Singular}FormValues, value: unknown) => {
+    setValues((current) => ({ ...current, [name]: value }) as ${Singular}FormValues);
   };
 
-  const reset = (next?: Partial<Create${ctx.Singular}Request>) => {
-    setValues({
-      ...defaultValues,
-      ...next,
-    });
-  };
-
-  return { values, onChange, reset };
+  return { values, onChange };
 }
-
-export { defaultValues as ${ctx.camel}FormDefaults };
 `;
   }
 
@@ -916,28 +870,16 @@ export { defaultValues as ${ctx.camel}FormDefaults };
 
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  create${ctx.Singular}Schema,
-  type Create${ctx.Singular}FormValues,
-} from "../schemas/${ctx.camel}.schema";
+import { ${camel}FormSchema, type ${Singular}FormValues } from "../schemas/${camel}.schema";
 
-const defaultValues: Create${ctx.Singular}FormValues = {
-${defaults}
-};
+${defaultValues}
 
-export function use${ctx.Singular}Form(
-  initialValues?: Partial<Create${ctx.Singular}FormValues>,
-) {
-  return useForm<Create${ctx.Singular}FormValues>({
-    resolver: zodResolver(create${ctx.Singular}Schema),
-    defaultValues: {
-      ...defaultValues,
-      ...initialValues,
-    },
+export function use${Singular}Form(initialValues?: ${Singular}FormValues) {
+  return useForm<${Singular}FormValues>({
+    resolver: zodResolver(${camel}FormSchema),
+    defaultValues: initialValues ?? defaultValues,
   });
 }
-
-export { defaultValues as ${ctx.camel}FormDefaults };
 `;
 }
 
@@ -1041,7 +983,7 @@ function renderControllerHook(ctx) {
     async (id: string) => {
       const confirmed = await confirm(
         "Delete ${ctx.enSingular}",
-        "Are you sure you want to delete this ${ctx.enSingular.toLowerCase()}? This action can be undone if restore is available.",
+        ${JSON.stringify(deleteMessage(ctx))},
       );
       if (!confirmed) {
         return false;
@@ -1076,8 +1018,13 @@ function renderControllerHook(ctx) {
     returns.push('    restore');
   }
 
+  const notifyImport =
+    ctx.ops.create || ctx.ops.update || ctx.ops.delete || ctx.ops.restore
+      ? 'import { notify } from "@/shared/utils/toast";\n'
+      : '';
+
   const confirmImport = ctx.ops.delete
-    ? `import { useConfirmDialog } from "@/shared/components/ConfirmDialog";
+    ? `import { useConfirmDialog } from "@/shared/hooks/use-confirm-dialog";
 `
     : '';
 
@@ -1107,8 +1054,7 @@ function renderControllerHook(ctx) {
 
 import { useCallback } from "react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { notify } from "@/shared/utils/toast";
-${confirmImport}${thunkImports.join('\n')}
+${notifyImport}${confirmImport}${thunkImports.join('\n')}
 ${typeImportBlock}
 export function use${ctx.Plural}Controller() {
   const dispatch = useAppDispatch();
@@ -1137,9 +1083,15 @@ function renderFormComponent(ctx) {
   const needsEnum = ctx.fields.some((field) => field.controls.enumSelect);
   const needsImage = ctx.fields.some((field) => field.controls.imageUpload);
   const needsFile = ctx.fields.some((field) => field.controls.fileUpload);
+  const needsDateTime = ctx.fields.some((field) => field.controls.dateTime);
 
   /** @type {string[]} */
   const controlImports = [];
+  if (needsDateTime) {
+    controlImports.push(
+      'import { DateTimeField } from "@/shared/components/forms/DateTimeField";',
+    );
+  }
   if (needsLookup) {
     controlImports.push(
       'import { LookupSelect } from "@/shared/components/forms/LookupSelect";',
@@ -1177,12 +1129,12 @@ function renderFormComponent(ctx) {
   if (ctx.forms === 'none') {
     return `"use client";
 
-${controlImportBlock}${enumOptionImport}import type { Create${ctx.Singular}Request } from "../types/${ctx.camel}.types";
+${controlImportBlock}${enumOptionImport}import type { ${ctx.Singular}FormValues } from "../types/${ctx.camel}.types";
 
 type ${ctx.Singular}FormProps = {
-  values: Create${ctx.Singular}Request;
-  onChange: (name: keyof Create${ctx.Singular}Request, value: unknown) => void;
-  onSubmit: (values: Create${ctx.Singular}Request) => void | Promise<void>;
+  values: ${ctx.Singular}FormValues;
+  onChange: (name: keyof ${ctx.Singular}FormValues, value: unknown) => void;
+  onSubmit: (values: ${ctx.Singular}FormValues) => void | Promise<void>;
   submitLabel: string;
   isSubmitting?: boolean;
   onCancel?: () => void;
@@ -1203,7 +1155,6 @@ export function ${ctx.Singular}Form({
         event.preventDefault();
         void onSubmit(values);
       }}
-      noValidate
     >
 ${fields}
 
@@ -1239,11 +1190,11 @@ ${fields}
   return `"use client";
 
 ${rhfImport}
-${controlImportBlock}${enumOptionImport}import type { Create${ctx.Singular}FormValues } from "../schemas/${ctx.camel}.schema";
+${controlImportBlock}${enumOptionImport}import type { ${ctx.Singular}FormValues } from "../schemas/${ctx.camel}.schema";
 
 type ${ctx.Singular}FormProps = {
-  form: UseFormReturn<Create${ctx.Singular}FormValues>;
-  onSubmit: (values: Create${ctx.Singular}FormValues) => void | Promise<void>;
+  form: UseFormReturn<${ctx.Singular}FormValues>;
+  onSubmit: (values: ${ctx.Singular}FormValues) => void | Promise<void>;
   submitLabel: string;
   isSubmitting?: boolean;
   onCancel?: () => void;
@@ -1295,7 +1246,7 @@ ${fields}
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderTableComponent(ctx) {
-  const nav = navHelpers(ctx, { needParams: false, needLink: true });
+  const nav = navHelpers(ctx);
   const columns = ctx.fields.slice(0, 4);
 
   const headerCells = columns
@@ -1333,7 +1284,7 @@ function renderTableComponent(ctx) {
                   type="button"
                   className="text-sm text-red-700 underline"
                   onClick={() => {
-                    void onDelete?.(item.id);
+                    void onDelete(item.id);
                   }}
                 >
                   Delete
@@ -1344,7 +1295,7 @@ function renderTableComponent(ctx) {
                   type="button"
                   className="text-sm text-zinc-700 underline"
                   onClick={() => {
-                    void onRestore?.(item.id);
+                    void onRestore(item.id);
                   }}
                 >
                   Restore
@@ -1367,6 +1318,12 @@ ${actionBits.join('\n')}
             </td>`
       : '';
 
+  const tableProps = [
+    'items',
+    ...(ctx.ops.delete ? ['onDelete'] : []),
+    ...(ctx.ops.restore ? ['onRestore'] : []),
+  ].join(', ');
+
   const linkImport = ctx.ops.update
     ? ctx.framework === 'next'
       ? 'import Link from "next/link";\n'
@@ -1385,19 +1342,13 @@ ${actionBits.join('\n')}
 
   return `"use client";
 
-${linkImport}${routesImport}${enumOptionImport}import type { ${ctx.Singular} } from "../types/${ctx.camel}.types";
+${linkImport}${storedImageImport(columns)}${routesImport}${enumOptionImport}import type { ${ctx.Singular} } from "../types/${ctx.camel}.types";
 
 type ${ctx.Singular}TableProps = {
   items: ${ctx.Singular}[];
-  onDelete?: (id: string) => unknown;
-  onRestore?: (id: string) => unknown;
-};
+${ctx.ops.delete ? '  onDelete: (id: string) => unknown;\n' : ''}${ctx.ops.restore ? '  onRestore: (id: string) => unknown;\n' : ''}};
 
-export function ${ctx.Singular}Table({
-  items,
-  onDelete,
-  onRestore,
-}: ${ctx.Singular}TableProps) {
+export function ${ctx.Singular}Table({ ${tableProps} }: ${ctx.Singular}TableProps) {
   if (items.length === 0) {
     return (
       <p className="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
@@ -1411,15 +1362,13 @@ export function ${ctx.Singular}Table({
       <table className="min-w-full divide-y divide-zinc-200 text-sm">
         <thead className="bg-zinc-50 text-zinc-700">
           <tr>
-${headerCells}
-${actionsHeader}
+${[headerCells, actionsHeader].filter(Boolean).join('\n')}
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100 bg-white text-zinc-900">
           {items.map((item) => (
             <tr key={item.id}>
-${bodyCells}
-${actionsCell}
+${[bodyCells, actionsCell].filter(Boolean).join('\n')}
             </tr>
           ))}
         </tbody>
@@ -1481,35 +1430,120 @@ export function ${ctx.Singular}Filters({
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderListPage(ctx) {
-  const nav = navHelpers(ctx, { needParams: false, needLink: true });
+  const { Singular, Plural, camel, ops } = ctx;
+  const nav = navHelpers(ctx);
+  const plural = ctx.enPlural.toLowerCase();
+  const hasList = Boolean(ops.search || ops.list);
+  const hasSearch = Boolean(ops.search);
+  const hasPager = Boolean(ops.pagination && hasList);
+  const needsQueryState = hasSearch || hasPager;
 
-  const createButton = ctx.ops.create
-    ? `        <Link
-          ${nav.linkProp}={${ctx.camel}AppRoutes.dashboard.create}
+  const reactImports = [
+    ...(hasList ? ['useEffect'] : []),
+    ...(needsQueryState ? ['useState'] : []),
+  ];
+  const imports = [
+    ...(reactImports.length > 0 ? [`import { ${reactImports.join(', ')} } from "react";`] : []),
+    ...(ops.create
+      ? [
+          ctx.framework === 'next'
+            ? 'import Link from "next/link";'
+            : 'import { Link } from "react-router-dom";',
+          `import { ${camel}AppRoutes } from "../services/${camel}.routes";`,
+        ]
+      : []),
+    ...(hasSearch
+      ? [`import { ${Singular}Filters } from "../components/${Singular}Filters";`]
+      : []),
+    `import { ${Singular}Table } from "../components/${Singular}Table";`,
+    `import { use${Plural}Controller } from "../hooks/use${Plural}Controller";`,
+  ];
+
+  const controller = [
+    'items',
+    ...(hasPager ? ['pagination'] : []),
+    ...(hasList ? ['load'] : []),
+    'isLoading',
+    'error',
+    ...(ops.delete ? ['remove', 'dialog'] : []),
+    ...(ops.restore ? ['restore'] : []),
+  ];
+
+  /** @type {string[]} */
+  const setup = [`  const { ${controller.join(', ')} } = use${Plural}Controller();`];
+  if (hasSearch) {
+    setup.push('  const [searchTerm, setSearchTerm] = useState("");');
+  }
+  if (needsQueryState) {
+    setup.push(
+      `  const [query, setQuery] = useState({ page: 1${hasSearch ? ', searchTerm: ""' : ''} });`,
+    );
+  }
+  if (hasList) {
+    const request = [
+      `page: ${needsQueryState ? 'query.page' : '1'},`,
+      'pageSize: PAGE_SIZE,',
+      ...(hasSearch ? ['searchTerm: query.searchTerm || null,'] : []),
+    ].join('\n      ');
+    setup.push(`
+  useEffect(() => {
+    load({
+      ${request}
+    });
+  }, [load${needsQueryState ? ', query' : ''}]);`);
+  }
+
+  const goTo = (page) =>
+    `setQuery(${hasSearch ? `(current) => ({ ...current, page: ${page} })` : `{ page: ${page} }`})`;
+
+  const features = [
+    ...(hasSearch ? ['search'] : []),
+    ...(hasPager ? ['pagination'] : []),
+    ...(ops.create || ops.update || ops.delete ? ['editing'] : []),
+  ];
+  const summary = features.length
+    ? `Manage ${plural} with ${new Intl.ListFormat('en').format(features)}.`
+    : `Browse ${plural}.`;
+
+  const headerAction = ops.create
+    ? `
+        <Link
+          ${nav.linkProp}={${camel}AppRoutes.dashboard.create}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white"
         >
           Create ${ctx.enSingular}
         </Link>`
     : '';
 
-  const filtersBlock = ctx.ops.search
-    ? `      <${ctx.Singular}Filters
+  const tableProps = [
+    'items={items}',
+    ...(ops.delete ? ['onDelete={remove}'] : []),
+    ...(ops.restore ? ['onRestore={restore}'] : []),
+  ].join(' ');
+
+  const sections = [
+    ...(hasSearch
+      ? [
+          `      <${Singular}Filters
         searchTerm={searchTerm}
         onSearchTermChange={setSearchTerm}
-        onSubmit={() => {
-          setPage(1);
-          load({
-            page: 1,
-            pageSize,
-            searchTerm: searchTerm.trim() || null,
-          });
-        }}
-      />`
-    : '';
-
-  const paginationBlock =
-    ctx.ops.pagination && (ctx.ops.search || ctx.ops.list)
-      ? `      {pagination ? (
+        onSubmit={() => setQuery({ page: 1, searchTerm: searchTerm.trim() })}
+      />`,
+        ]
+      : []),
+    `      {error ? (
+        <p className="text-sm text-red-600" role="alert">
+          {error}
+        </p>
+      ) : null}`,
+    `      {isLoading ? (
+        <p className="text-sm text-zinc-600">Loading ${plural}...</p>
+      ) : (
+        <${Singular}Table ${tableProps} />
+      )}`,
+    ...(hasPager
+      ? [
+          `      {pagination ? (
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700">
           <p>
             Page {pagination.currentPage} of {pagination.totalPages} ·{" "}
@@ -1520,15 +1554,7 @@ function renderListPage(ctx) {
               type="button"
               className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
               disabled={!pagination.hasPreviousPage || isLoading}
-              onClick={() => {
-                const nextPage = Math.max(1, page - 1);
-                setPage(nextPage);
-                load({
-                  page: nextPage,
-                  pageSize,
-                  searchTerm: searchTerm.trim() || null,
-                });
-              }}
+              onClick={() => ${goTo('Math.max(1, query.page - 1)')}}
             >
               Previous
             </button>
@@ -1536,104 +1562,38 @@ function renderListPage(ctx) {
               type="button"
               className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
               disabled={!pagination.hasNextPage || isLoading}
-              onClick={() => {
-                const nextPage = page + 1;
-                setPage(nextPage);
-                load({
-                  page: nextPage,
-                  pageSize,
-                  searchTerm: searchTerm.trim() || null,
-                });
-              }}
+              onClick={() => ${goTo('query.page + 1')}}
             >
               Next
             </button>
           </div>
         </div>
-      ) : null}`
-      : '';
+      ) : null}`,
+        ]
+      : []),
+    ...(ops.delete ? ['      {dialog}'] : []),
+  ];
 
-  const tableProps = [
-    'items={items}',
-    ...(ctx.ops.delete ? ['onDelete={remove}'] : []),
-    ...(ctx.ops.restore ? ['onRestore={restore}'] : []),
-  ].join('\n        ');
-
-  const dialogRender = ctx.ops.delete ? `\n      {dialog}` : '';
-
-  const loadEffect =
-    ctx.ops.search || ctx.ops.list
-      ? `
-  useEffect(() => {
-    load({ page, pageSize, searchTerm: searchTerm.trim() || null });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-`
-      : '';
-
-  const linkImportLine = ctx.ops.create
-    ? ctx.framework === 'next'
-      ? 'import Link from "next/link";\n'
-      : 'import { Link } from "react-router-dom";\n'
-    : '';
-
-  const routesImport = ctx.ops.create
-    ? `import { ${ctx.camel}AppRoutes } from "../services/${ctx.camel}.routes";
-`
-    : '';
-
-  const controllerDestructure = [
-    'items',
-    ...(ctx.ops.search || ctx.ops.list ? ['pagination', 'load'] : []),
-    'isLoading',
-    'error',
-    ...(ctx.ops.delete ? ['remove', 'dialog'] : []),
-    ...(ctx.ops.restore ? ['restore'] : []),
-  ].join(', ');
+  // Without a pager the page has to show everything the API returns at once.
+  const pageSize = hasList ? `\nconst PAGE_SIZE = ${hasPager ? 10 : 100};\n` : '';
 
   return `"use client";
 
-import { useEffect, useState } from "react";
-${linkImportLine}${routesImport}import { ${ctx.Singular}Filters } from "../components/${ctx.Singular}Filters";
-import { ${ctx.Singular}Table } from "../components/${ctx.Singular}Table";
-import { use${ctx.Plural}Controller } from "../hooks/use${ctx.Plural}Controller";
+${imports.join('\n')}
+${pageSize}
+export default function ${Plural}Page() {
+${setup.join('\n')}
 
-export default function ${ctx.Plural}Page() {
-  const { ${controllerDestructure} } = use${ctx.Plural}Controller();
-  const [searchTerm, setSearchTerm] = useState("");
-  const [page, setPage] = useState(1);
-  const pageSize = 10;
-${loadEffect}
   return (
     <main className="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-10">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold text-zinc-900">${ctx.enPlural}</h1>
-          <p className="mt-1 text-sm text-zinc-600">
-            Manage ${ctx.enPlural.toLowerCase()} with search, pagination, and CRUD actions.
-          </p>
-        </div>
-${createButton}
+          <p className="mt-1 text-sm text-zinc-600">${summary}</p>
+        </div>${headerAction}
       </header>
 
-${filtersBlock}
-
-      {error ? (
-        <p className="text-sm text-red-600" role="alert">
-          {error}
-        </p>
-      ) : null}
-
-      {isLoading ? (
-        <p className="text-sm text-zinc-600">Loading ${ctx.enPlural.toLowerCase()}...</p>
-      ) : (
-        <${ctx.Singular}Table
-        ${tableProps}
-        />
-      )}
-
-${paginationBlock}
-${dialogRender}
+${sections.join('\n\n')}
     </main>
   );
 }
@@ -1644,7 +1604,7 @@ ${dialogRender}
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderCreatePage(ctx) {
-  const nav = navHelpers(ctx, { needParams: false, needLink: false });
+  const nav = navHelpers(ctx);
 
   return `"use client";
 
@@ -1692,24 +1652,27 @@ export default function Create${ctx.Singular}Page() {
  * @param {ReturnType<typeof buildContext>} ctx
  */
 function renderEditPage(ctx) {
-  const nav = navHelpers(ctx, { needParams: true, needLink: false });
-  const resetFields = ctx.fields.flatMap((field) => field.resetLines).join('\n');
+  const { Singular, Plural, camel } = ctx;
+  const nav = navHelpers(ctx, { needParams: true });
+  const initialFields = ctx.fields.flatMap((field) => field.initialLines).join('\n');
+  const singular = ctx.enSingular.toLowerCase();
+  const backToList = nav.push(`${camel}AppRoutes.dashboard.list`);
 
   return `"use client";
 
 import { useEffect } from "react";
 ${nav.imports}
-import { ${ctx.Singular}Form } from "../components/${ctx.Singular}Form";
-import { use${ctx.Plural}Controller } from "../hooks/use${ctx.Plural}Controller";
-import { use${ctx.Singular}Form } from "../hooks/use${ctx.Singular}Form";
-import { ${ctx.camel}AppRoutes } from "../services/${ctx.camel}.routes";
+import { ${Singular}Form } from "../components/${Singular}Form";
+import { use${Plural}Controller } from "../hooks/use${Plural}Controller";
+import { use${Singular}Form } from "../hooks/use${Singular}Form";
+import { ${camel}AppRoutes } from "../services/${camel}.routes";
+import type { ${Singular}, Update${Singular}Request } from "../types/${camel}.types";
 
-export default function Edit${ctx.Singular}Page() {
+export default function Edit${Singular}Page() {
   ${nav.useNavSetup}
   const id = ${nav.idExpr};
-  const { selected, loadById, update, isLoading, isSubmitting, error } =
-    use${ctx.Plural}Controller();
-  const form = use${ctx.Singular}Form();
+  const { selected, loadById, update, isSubmitting, error } = use${Plural}Controller();
+  const item = selected?.id === id ? selected : null;
 
   useEffect(() => {
     if (id) {
@@ -1717,22 +1680,16 @@ export default function Edit${ctx.Singular}Page() {
     }
   }, [id, loadById]);
 
-  useEffect(() => {
-    if (!selected || selected.id !== id) {
-      return;
-    }
-
-    form.reset({
-${resetFields}
-    });
-  }, [selected, id, form]);
+  const backToList = () => {
+    ${backToList};
+  };
 
   return (
     <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
       <header>
         <h1 className="text-3xl font-semibold text-zinc-900">Edit ${ctx.enSingular}</h1>
         <p className="mt-1 text-sm text-zinc-600">
-          Update the ${ctx.enSingular.toLowerCase()} and save your changes.
+          Update the ${singular} and save your changes.
         </p>
       </header>
 
@@ -1742,34 +1699,46 @@ ${resetFields}
         </p>
       ) : null}
 
-      {isLoading && !selected ? (
-        <p className="text-sm text-zinc-600">Loading ${ctx.enSingular.toLowerCase()}...</p>
-      ) : (
-        <${ctx.Singular}Form
-          ${ctx.forms === 'none' ? 'values={form.values}\n          onChange={form.onChange}' : 'form={form}'}
-          submitLabel="Save changes"
+      {item ? (
+        <Edit${Singular}Form
+          key={\`\${item.id}:\${item.rowVersion}\`}
+          item={item}
           isSubmitting={isSubmitting}
-          onCancel={() => {
-            ${nav.push(`${ctx.camel}AppRoutes.dashboard.list`)};
-          }}
-          onSubmit={async (values) => {
-            if (!selected) {
-              return;
-            }
-
-            const updated = await update({
-              id: selected.id,
-              rowVersion: selected.rowVersion,
-              ...values,
-            });
-
-            if (updated) {
-              ${nav.push(`${ctx.camel}AppRoutes.dashboard.list`)};
+          onCancel={backToList}
+          onSave={async (input) => {
+            if (await update(input)) {
+              backToList();
             }
           }}
         />
+      ) : error ? null : (
+        <p className="text-sm text-zinc-600">Loading ${singular}...</p>
       )}
     </main>
+  );
+}
+
+type Edit${Singular}FormProps = {
+  item: ${Singular};
+  isSubmitting: boolean;
+  onCancel: () => void;
+  onSave: (input: Update${Singular}Request) => Promise<void>;
+};
+
+/** Keyed by row version, so the form always starts from the loaded record. */
+function Edit${Singular}Form({ item, isSubmitting, onCancel, onSave }: Edit${Singular}FormProps) {
+  const form = use${Singular}Form({
+${initialFields.replace(/^ {8}/gm, '    ')}
+  });
+
+  return (
+    <${Singular}Form
+      ${ctx.forms === 'none' ? 'values={form.values}\n      onChange={form.onChange}' : 'form={form}'}
+      submitLabel="Save changes"
+      isSubmitting={isSubmitting}
+      onCancel={onCancel}
+      onSubmit={(values) => onSave({ ...values, id: item.id, rowVersion: item.rowVersion })}
+    />
   );
 }
 `;
@@ -1802,22 +1771,22 @@ function renderPublicListPage(ctx) {
       ? `import { ${enumOptionConsts.join(', ')} } from "../types/${ctx.camel}.types";\n`
       : '';
 
+  const hasList = Boolean(ctx.ops.search || ctx.ops.list);
+  const loadEffect = hasList
+    ? `
+  useEffect(() => {
+    load({ page: 1, pageSize: 20 });
+  }, [load]);
+`
+    : '';
+
   return `"use client";
 
-import { useEffect } from "react";
-import { use${ctx.Plural}Controller } from "../hooks/use${ctx.Plural}Controller";
-${enumOptionImport}import type { ${ctx.Singular} } from "../types/${ctx.camel}.types";
-
+${hasList ? 'import { useEffect } from "react";\n' : ''}import { use${ctx.Plural}Controller } from "../hooks/use${ctx.Plural}Controller";
+${storedImageImport(fields)}${enumOptionImport}
 export default function ${ctx.Plural}PublicPage() {
-  const { items, load, isLoading, error } = use${ctx.Plural}Controller();
-
-  useEffect(() => {
-    load?.({
-      page: 1,
-      pageSize: 20,
-    });
-  }, [load]);
-
+  const { items${hasList ? ', load' : ''}, isLoading, error } = use${ctx.Plural}Controller();
+${loadEffect}
   return (
     <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-8 px-6 py-16">
       <header>
@@ -1839,7 +1808,7 @@ export default function ${ctx.Plural}PublicPage() {
         <p className="text-sm text-zinc-600">No ${ctx.enPlural.toLowerCase()} available.</p>
       ) : (
         <ul className="flex flex-col gap-4">
-          {items.map((item: ${ctx.Singular}) => (
+          {items.map((item) => (
             <li key={item.id} className="rounded-md border border-zinc-200 p-4">
               <dl className="grid gap-3 sm:grid-cols-3">
 ${cells}
