@@ -1,4 +1,3 @@
-import { applyBootstrapClasses } from '../generators/frontend/bootstrap-classes.js';
 import {
   convertTypeScriptToJavaScript,
   toJavaScriptFile,
@@ -7,9 +6,7 @@ import {
 import { getFrontendRelativePath } from '../utils/project-paths.js';
 import { toPortablePath } from '../utils/project-transaction.js';
 
-export function applyFrontendLanguage(modulePlan, manifest) {
-  const files = applyBootstrapClasses(modulePlan.files ?? [], manifest?.frontend?.styling);
-  const plan = files === modulePlan.files ? modulePlan : { ...modulePlan, files };
+export function applyFrontendLanguage(plan, manifest) {
   const isJavaScript =
     manifest?.frontend?.enabled === true &&
     manifest.frontend.library === 'react' &&
@@ -28,7 +25,7 @@ export function applyFrontendLanguage(modulePlan, manifest) {
 
   return {
     ...plan,
-    files: plan.files.map((file) =>
+    files: (plan.files ?? []).map((file) =>
       isTypeScriptSource(file.relativePath)
         ? toJavaScriptFile(file)
         : file,

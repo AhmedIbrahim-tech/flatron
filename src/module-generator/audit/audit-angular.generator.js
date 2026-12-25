@@ -1,9 +1,15 @@
-import { modulePaths } from '../modules-orchestrator-helpers.js';
+import { modulePaths, sharedAngularFiles } from '../modules-orchestrator-helpers.js';
 
 export function planAuditAngular(config) {
   const paths = modulePaths(config.manifest);
   const base = (...segments) => paths.angularFeature('audit', ...segments);
   return [
+    ...sharedAngularFiles(
+      config,
+      'components/modal.component.ts',
+      'components/pager.component.ts',
+      'utils/format.ts',
+    ),
     { relativePath: base('models', 'audit-log.model.ts'), contents: ngAuditModel() },
     { relativePath: base('services', 'audit-log.service.ts'), contents: ngAuditService() },
     { relativePath: base('store', 'audit-log.state.ts'), contents: ngAuditState() },
@@ -208,6 +214,10 @@ export const selectSelectedAuditLog = createSelector(
   selectAuditLogsState,
   (state) => state.selected,
 );
+export const selectAuditLogsStatus = createSelector(
+  selectAuditLogsState,
+  (state) => state.status,
+);
 export const selectAuditLogsError = createSelector(
   selectAuditLogsState,
   (state) => state.error,
@@ -220,14 +230,20 @@ export const selectAuditLogsPagination = createSelector(
 }
 
 function ngAuditPage() {
-  return `import { Component, OnInit, inject, signal } from "@angular/core";
+  return `import { Component, OnInit, computed, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Store } from "@ngrx/store";
+import { EmptyStateComponent } from "../../../../shared/components/empty-state.component";
+import { ModalComponent } from "../../../../shared/components/modal.component";
+import { PageHeaderComponent } from "../../../../shared/components/page-header.component";
+import { PagerComponent } from "../../../../shared/components/pager.component";
+import { formatDate } from "../../../../shared/utils/format";
 import { AuditLogActions } from "../../store/audit-log.actions";
 import {
   selectAuditLogs,
   selectAuditLogsError,
   selectAuditLogsPagination,
+  selectAuditLogsStatus,
   selectSelectedAuditLog,
 } from "../../store/audit-log.selectors";
 
@@ -236,132 +252,85 @@ const ACTIONS = ["", "Created", "Updated", "Deleted", "Restored"];
 @Component({
   selector: "app-audit-dashboard-page",
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, EmptyStateComponent, ModalComponent, PageHeaderComponent, PagerComponent],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
-      <header>
-        <h1 class="text-3xl font-semibold text-zinc-900">Audit trail</h1>
-        <p class="mt-1 text-sm text-zinc-600">
-          Review entity changes. Sensitive values are redacted at capture time.
-        </p>
-      </header>
-
-      <form class="flex flex-wrap items-end gap-3" (ngSubmit)="applyFilters(1)">
-        <label class="flex flex-col gap-1 text-sm text-zinc-800">
+    <div class="ui-page">
+      <app-page-header title="Audit trail" description="Sensitive values are hidden before they are recorded." />
+      <form class="ui-toolbar" (ngSubmit)="applyFilters(1)">
+        <label class="ui-field">
           Entity
           <input
             type="text"
-            class="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-            placeholder="e.g. Product"
+            name="entityName"
+            class="ui-input"
+            placeholder="Product"
             [ngModel]="entityName()"
             (ngModelChange)="entityName.set($event)"
-            name="entityName"
           />
         </label>
-        <label class="flex flex-col gap-1 text-sm text-zinc-800">
+        <label class="ui-field">
           Action
-          <select
-            class="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-            [ngModel]="action()"
-            (ngModelChange)="action.set($event)"
-            name="action"
-          >
+          <select name="action" class="ui-input" [ngModel]="action()" (ngModelChange)="action.set($event)">
             @for (value of actions; track value) {
-              <option [value]="value">{{ value || "All" }}</option>
+              <option [value]="value">{{ value || "All actions" }}</option>
             }
           </select>
         </label>
-        <button
-          type="submit"
-          class="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
-        >
-          Apply
-        </button>
+        <button type="submit" class="ui-btn ui-btn-ghost">Apply</button>
       </form>
-
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
-
-      <div class="overflow-x-auto rounded-md border border-zinc-200">
-        <table class="min-w-full divide-y divide-zinc-200 text-sm">
-          <thead class="bg-zinc-50 text-zinc-700">
-            <tr>
-              <th class="px-3 py-2 text-left font-medium">When</th>
-              <th class="px-3 py-2 text-left font-medium">Entity</th>
-              <th class="px-3 py-2 text-left font-medium">Entity Id</th>
-              <th class="px-3 py-2 text-left font-medium">Action</th>
-              <th class="px-3 py-2 text-left font-medium">User</th>
-              <th class="px-3 py-2 text-right font-medium">Details</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-100 bg-white text-zinc-900">
-            @for (log of logs(); track log.id) {
+      @if (logs().length > 0) {
+        <div class="ui-table-wrap" [attr.aria-busy]="loading()">
+          <table class="ui-table">
+            <thead>
               <tr>
-                <td class="px-3 py-2">{{ log.createdAtUtc }}</td>
-                <td class="px-3 py-2">{{ log.entityName }}</td>
-                <td class="px-3 py-2">{{ log.entityId }}</td>
-                <td class="px-3 py-2">{{ log.action }}</td>
-                <td class="px-3 py-2">{{ log.userId ?? "—" }}</td>
-                <td class="px-3 py-2 text-right">
-                  <button
-                    type="button"
-                    class="text-sm text-zinc-900 underline"
-                    (click)="view(log.id)"
-                  >
-                    View
-                  </button>
-                </td>
+                <th scope="col">Entity</th>
+                <th scope="col">Record</th>
+                <th scope="col">Action</th>
+                <th scope="col">User</th>
+                <th scope="col">When</th>
+                <th scope="col"><span class="ui-sr-only">Details</span></th>
               </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-
-      @if (pagination(); as page) {
-        <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700">
-          <p>Page {{ page.currentPage }} of {{ page.totalPages }} · {{ page.totalCount }} total</p>
-          <div class="flex gap-2">
-            <button
-              type="button"
-              class="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              [disabled]="!page.hasPreviousPage"
-              (click)="applyFilters(page.currentPage - 1)"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              class="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              [disabled]="!page.hasNextPage"
-              (click)="applyFilters(page.currentPage + 1)"
-            >
-              Next
-            </button>
-          </div>
+            </thead>
+            <tbody>
+              @for (log of logs(); track log.id) {
+                <tr>
+                  <td data-label="Entity">{{ log.entityName }}</td>
+                  <td data-label="Record"><span [title]="log.entityId">{{ log.entityId.slice(0, 8) }}</span></td>
+                  <td data-label="Action"><span class="ui-tag">{{ log.action }}</span></td>
+                  <td data-label="User">
+                    <span [title]="log.userId ?? ''">{{ log.userId?.slice(0, 8) ?? "—" }}</span>
+                  </td>
+                  <td data-label="When" class="ui-nowrap">{{ formatDate(log.createdAtUtc) }}</td>
+                  <td class="ui-cell-actions">
+                    <div class="ui-row-actions">
+                      <button type="button" class="ui-link" (click)="view(log.id)">View</button>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
         </div>
+      } @else if (loading() || (!pagination() && !error())) {
+        <p class="ui-loading" role="status">Loading the audit trail…</p>
+      } @else if (!error()) {
+        <app-empty-state title="No changes recorded" description="Changes that match these filters will appear here." />
       }
+      <app-pager [pagination]="pagination()" [disabled]="loading()" (pageChange)="applyFilters($event)" />
 
       @if (selected(); as detail) {
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div class="w-full max-w-2xl rounded-md bg-white p-6 shadow-lg">
-            <div class="flex items-center justify-between">
-              <h2 class="text-lg font-semibold text-zinc-900">
-                {{ detail.entityName }} · {{ detail.action }}
-              </h2>
-              <button
-                type="button"
-                class="text-sm text-zinc-600 underline"
-                (click)="close()"
-              >
-                Close
-              </button>
-            </div>
-            <pre class="mt-4 max-h-96 overflow-auto rounded-md bg-zinc-50 p-4 text-xs text-zinc-800">{{ formatChanges(detail.changesJson) }}</pre>
+        <app-modal labelledBy="audit-detail" (closed)="close()">
+          <h2 id="audit-detail">{{ detail.entityName }}: {{ detail.action.toLowerCase() }}</h2>
+          <pre class="ui-modal-body ui-code" tabindex="0">{{ formatChanges(detail.changesJson) }}</pre>
+          <div class="ui-modal-actions">
+            <button type="button" class="ui-btn ui-btn-ghost" (click)="close()">Close</button>
           </div>
-        </div>
+        </app-modal>
       }
-    </main>
+    </div>
   \`,
 })
 export class AuditDashboardPageComponent implements OnInit {
@@ -371,6 +340,9 @@ export class AuditDashboardPageComponent implements OnInit {
   readonly pagination = this.store.selectSignal(selectAuditLogsPagination);
   readonly error = this.store.selectSignal(selectAuditLogsError);
   readonly selected = this.store.selectSignal(selectSelectedAuditLog);
+  private readonly status = this.store.selectSignal(selectAuditLogsStatus);
+  readonly loading = computed(() => this.status() === "loading");
+  protected readonly formatDate = formatDate;
 
   readonly entityName = signal("");
   readonly action = signal("");
@@ -434,7 +406,7 @@ export const auditLogsRoutes: Routes = [
       provideState(auditLogsFeatureKey, auditLogsReducer),
       provideEffects(AuditLogEffects),
     ],
-    children: [{ path: "", component: AuditDashboardPageComponent }],
+    children: [{ path: "", title: "Audit trail", component: AuditDashboardPageComponent }],
   },
 ];
 `;

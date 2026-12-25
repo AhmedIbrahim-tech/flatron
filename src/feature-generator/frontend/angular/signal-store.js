@@ -1,5 +1,9 @@
 export function renderSignalStore({ Singular, kebab, ops }) {
-  const writes = ops.create || ops.update;
+  const subjects = [
+    ...(ops.create || ops.update ? ['saved$ = new Subject<void>()'] : []),
+    ...(ops.delete ? ['removed$ = new Subject<string>()'] : []),
+    ...(ops.restore ? ['restored$ = new Subject<void>()'] : []),
+  ];
   const methods = [
     `  load(query: ${Singular}Query): void {
     this.search?.unsubscribe();
@@ -36,6 +40,7 @@ export function renderSignalStore({ Singular, kebab, ops }) {
     methods.push(`  delete(id: string): void {
     this.run(this.service.delete(id), () => {
       this.items.update((items) => items.filter((item) => item.id !== id));
+      this.removed$.next(id);
     });
   }`);
   }
@@ -47,6 +52,7 @@ export function renderSignalStore({ Singular, kebab, ops }) {
           ? items.map((current) => (current.id === item.id ? item : current))
           : [item, ...items],
       );
+      this.restored$.next();
     });
   }`);
   }
@@ -59,7 +65,7 @@ export function renderSignalStore({ Singular, kebab, ops }) {
   if (ops.update) types.push(`Update${Singular}Input`);
 
   return `import { Injectable, inject, signal } from "@angular/core";
-import { type Observable, ${writes ? 'Subject, ' : ''}type Subscription } from "rxjs";
+import { type Observable, ${subjects.length > 0 ? 'Subject, ' : ''}type Subscription } from "rxjs";
 import type { PaginationResult } from "../../../shared/models/pagination";
 import { getErrorMessage } from "../../../shared/utils/get-error-message";
 import type {
@@ -79,7 +85,7 @@ export class ${Singular}Store {
   readonly pagination = signal<PaginationResult<${Singular}> | null>(null);
   readonly status = signal<RequestStatus>("idle");
   readonly error = signal<string | null>(null);
-${writes ? '\n  readonly saved$ = new Subject<void>();\n' : ''}
+${subjects.length > 0 ? `\n${subjects.map((subject) => `  readonly ${subject};\n`).join('')}` : ''}
 ${methods.join('\n\n')}
 
   private run<T>(request: Observable<T>, onSuccess: (value: T) => void): Subscription {

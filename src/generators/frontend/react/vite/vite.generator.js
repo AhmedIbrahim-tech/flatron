@@ -6,7 +6,7 @@ import { copyTemplate, pathExists, templatesRoot, writeFile } from '../../../../
 import { logger } from '../../../../utils/logger.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../../client-setup.js';
 import { installReactCommonPackages, overlayReactCommon, writeReactProviders, finalizeReactLanguage } from '../react-common.generator.js';
-import { BOOTSTRAP_STYLESHEET } from '../../bootstrap-classes.js';
+import { BOOTSTRAP_STYLESHEET } from '../../ui-styles.js';
 import { setupShadcn } from '../shadcn.js';
 
 export async function generateViteFrontend(options) {

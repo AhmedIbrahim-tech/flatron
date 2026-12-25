@@ -4,13 +4,13 @@ import { Component, input } from "@angular/core";
   selector: "app-stat-card",
   standalone: true,
   template: `
-    <article class="ui-card ui-stat">
-      <span>{{ label() }}</span>
-      <strong>{{ value() }}</strong>
+    <dl class="ui-stat">
+      <dt>{{ label() }}</dt>
+      <dd>{{ value() }}</dd>
       @if (hint()) {
-        <span>{{ hint() }}</span>
+        <dd class="ui-note">{{ hint() }}</dd>
       }
-    </article>
+    </dl>
   `,
 })
 export class StatCardComponent {

@@ -5,12 +5,17 @@ import { Category } from "../models/category.model";
   selector: "app-category-card",
   standalone: true,
   template: `
-    <article class="ui-card">
-      <h2 style="margin:0;font-size:1.05rem">{{ category().name }}</h2>
-      <p class="ui-note" style="margin-top:0.45rem">{{ category().description }}</p>
+    <div>
+      <h2>{{ category().name }}</h2>
+      @if (category().description) {
+        <p class="ui-note">{{ category().description }}</p>
+      }
+    </div>
+    <div class="ui-row-actions">
       <ng-content />
-    </article>
+    </div>
   `,
+  styles: ":host { display: contents; }",
 })
 export class CategoryCardComponent {
   readonly category = input.required<Category>();

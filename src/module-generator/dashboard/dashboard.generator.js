@@ -154,10 +154,12 @@ export default function DashboardOverviewPage() {
   standalone: true,
   template: \`
     <header class="ui-page-header">
-      <h1>{{ title }}</h1>
-      @if (description) {
-        <p>{{ description }}</p>
-      }
+      <div>
+        <h1>{{ title }}</h1>
+        @if (description) {
+          <p>{{ description }}</p>
+        }
+      </div>
     </header>
   \`,
 })

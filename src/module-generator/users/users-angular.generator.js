@@ -1,9 +1,10 @@
-import { modulePaths } from '../modules-orchestrator-helpers.js';
+import { modulePaths, sharedAngularFiles } from '../modules-orchestrator-helpers.js';
 
 export function planUsersAngular(config) {
   const paths = modulePaths(config.manifest);
   const base = (...segments) => paths.angularFeature('users', ...segments);
   return [
+    ...sharedAngularFiles(config, 'components/modal.component.ts', 'components/pager.component.ts'),
     { relativePath: base('models', 'user.model.ts'), contents: ngModel() },
     { relativePath: base('services', 'user.service.ts'), contents: ngService() },
     { relativePath: base('store', 'user.state.ts'), contents: ngState() },
@@ -318,95 +319,78 @@ export const selectUsersPagination = createSelector(
 }
 
 function ngListPage() {
-  return `import { Component, OnInit, inject, signal } from "@angular/core";
+  return `import { Component, OnInit, computed, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { Store } from "@ngrx/store";
+import { EmptyStateComponent } from "../../../../shared/components/empty-state.component";
+import { ModalComponent } from "../../../../shared/components/modal.component";
+import { PageHeaderComponent } from "../../../../shared/components/page-header.component";
+import { PagerComponent } from "../../../../shared/components/pager.component";
 import { UserActions } from "../../store/user.actions";
 import {
   selectUsers,
   selectUsersError,
   selectUsersPagination,
+  selectUsersStatus,
 } from "../../store/user.selectors";
 import type { UserSummary } from "../../models/user.model";
 
 const AVAILABLE_ROLES = ["Admin", "Editor", "User"];
+const PAGE_SIZE = 10;
 
 @Component({
   selector: "app-users-page",
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, EmptyStateComponent, ModalComponent, PageHeaderComponent, PagerComponent],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-10">
-      <header>
-        <h1 class="text-3xl font-semibold text-zinc-900">Users</h1>
-        <p class="mt-1 text-sm text-zinc-600">
-          Search users, manage roles, and enable or disable accounts.
-        </p>
-      </header>
-
-      <form class="flex flex-wrap items-end gap-3" (ngSubmit)="applySearch()">
-        <label class="flex min-w-[16rem] flex-1 flex-col gap-1 text-sm text-zinc-800">
-          Search
+    <div class="ui-page">
+      <app-page-header title="Users" />
+      <form class="ui-toolbar" role="search" (ngSubmit)="goTo(1)">
+        <div class="ui-searchbox">
           <input
             type="search"
-            class="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-            placeholder="Search users..."
+            name="search"
+            class="ui-input"
+            aria-label="Search users"
+            placeholder="Search users"
             [ngModel]="term()"
             (ngModelChange)="term.set($event)"
-            name="search"
           />
-        </label>
-        <button
-          type="submit"
-          class="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
-        >
-          Apply
-        </button>
+          <button type="submit" class="ui-btn ui-btn-ghost">Search</button>
+        </div>
       </form>
-
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
-
-      @if (users().length === 0) {
-        <p class="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
-          No users found.
-        </p>
-      } @else {
-        <div class="overflow-x-auto rounded-md border border-zinc-200">
-          <table class="min-w-full divide-y divide-zinc-200 text-sm">
-            <thead class="bg-zinc-50 text-zinc-700">
+      @if (users().length > 0) {
+        <div class="ui-table-wrap" [attr.aria-busy]="loading()">
+          <table class="ui-table">
+            <thead>
               <tr>
-                <th class="px-3 py-2 text-left font-medium">User</th>
-                <th class="px-3 py-2 text-left font-medium">Email</th>
-                <th class="px-3 py-2 text-left font-medium">Roles</th>
-                <th class="px-3 py-2 text-left font-medium">Status</th>
-                <th class="px-3 py-2 text-right font-medium">Actions</th>
+                <th scope="col">User</th>
+                <th scope="col">Email</th>
+                <th scope="col">Roles</th>
+                <th scope="col">Status</th>
+                <th scope="col"><span class="ui-sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-zinc-100 bg-white text-zinc-900">
+            <tbody>
               @for (user of users(); track user.id) {
                 <tr>
-                  <td class="px-3 py-2">{{ user.userName }}</td>
-                  <td class="px-3 py-2">{{ user.email }}</td>
-                  <td class="px-3 py-2">{{ user.roles.join(", ") || "—" }}</td>
-                  <td class="px-3 py-2">
-                    <span [class]="user.isActive ? 'text-green-700' : 'text-red-700'">
+                  <td data-label="User">{{ user.userName }}</td>
+                  <td data-label="Email">{{ user.email }}</td>
+                  <td data-label="Roles">{{ user.roles.join(", ") || "—" }}</td>
+                  <td data-label="Status">
+                    <span [class]="user.isActive ? 'ui-tag-ok' : 'ui-tag-danger'">
                       {{ user.isActive ? "Active" : "Disabled" }}
                     </span>
                   </td>
-                  <td class="px-3 py-2">
-                    <div class="flex justify-end gap-3">
+                  <td class="ui-cell-actions">
+                    <div class="ui-row-actions">
+                      <button type="button" class="ui-link" (click)="openRoles(user)">Roles</button>
                       <button
                         type="button"
-                        class="text-sm text-zinc-900 underline"
-                        (click)="openRoles(user)"
-                      >
-                        Roles
-                      </button>
-                      <button
-                        type="button"
-                        class="text-sm text-zinc-700 underline"
+                        [class]="user.isActive ? 'ui-link-danger' : 'ui-link'"
                         (click)="toggleActive(user)"
                       >
                         {{ user.isActive ? "Disable" : "Enable" }}
@@ -418,47 +402,31 @@ const AVAILABLE_ROLES = ["Admin", "Editor", "User"];
             </tbody>
           </table>
         </div>
+      } @else if (loading() || (!pagination() && !error())) {
+        <p class="ui-loading" role="status">Loading users…</p>
+      } @else if (!error()) {
+        <app-empty-state title="No users found" description="Try a different name or email address." />
       }
+      <app-pager [pagination]="pagination()" [disabled]="loading()" (pageChange)="goTo($event)" />
 
       @if (rolesTarget(); as target) {
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div class="w-full max-w-md rounded-md bg-white p-6 shadow-lg">
-            <h2 class="text-lg font-semibold text-zinc-900">
-              Roles for {{ target.userName }}
-            </h2>
-            <div class="mt-4 flex flex-col gap-2">
-              @for (role of availableRoles; track role) {
-                <label class="flex items-center gap-2 text-sm text-zinc-800">
-                  <input
-                    type="checkbox"
-                    class="h-4 w-4 rounded border-zinc-300"
-                    [checked]="draftRoles().includes(role)"
-                    (change)="toggleRole(role)"
-                  />
-                  {{ role }}
-                </label>
-              }
-            </div>
-            <div class="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                class="rounded-md border border-zinc-300 px-4 py-2 text-sm text-zinc-800"
-                (click)="closeRoles()"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white"
-                (click)="saveRoles()"
-              >
-                Save
-              </button>
-            </div>
+        <app-modal labelledBy="user-roles" (closed)="closeRoles()">
+          <h2 id="user-roles">Roles for {{ target.userName }}</h2>
+          <div class="ui-modal-body">
+            @for (role of availableRoles; track role) {
+              <label class="ui-check">
+                <input type="checkbox" [checked]="draftRoles().includes(role)" (change)="toggleRole(role)" />
+                {{ role }}
+              </label>
+            }
           </div>
-        </div>
+          <div class="ui-modal-actions">
+            <button type="button" class="ui-btn ui-btn-ghost" (click)="closeRoles()">Cancel</button>
+            <button type="button" class="ui-btn ui-btn-primary" (click)="saveRoles()">Save roles</button>
+          </div>
+        </app-modal>
       }
-    </main>
+    </div>
   \`,
 })
 export class UsersPageComponent implements OnInit {
@@ -467,22 +435,24 @@ export class UsersPageComponent implements OnInit {
   readonly users = this.store.selectSignal(selectUsers);
   readonly pagination = this.store.selectSignal(selectUsersPagination);
   readonly error = this.store.selectSignal(selectUsersError);
+  private readonly status = this.store.selectSignal(selectUsersStatus);
+  readonly loading = computed(() => this.status() === "loading");
 
   readonly term = signal("");
   readonly rolesTarget = signal<UserSummary | null>(null);
   readonly draftRoles = signal<string[]>([]);
   readonly availableRoles = AVAILABLE_ROLES;
 
-  private page = 1;
-  private readonly pageSize = 10;
-
   ngOnInit(): void {
-    this.load();
+    this.goTo(1);
   }
 
-  applySearch(): void {
-    this.page = 1;
-    this.load();
+  goTo(page: number): void {
+    this.store.dispatch(
+      UserActions.loadUsers({
+        query: { page, pageSize: PAGE_SIZE, searchTerm: this.term().trim() || null },
+      }),
+    );
   }
 
   toggleActive(user: UserSummary): void {
@@ -526,18 +496,6 @@ export class UsersPageComponent implements OnInit {
     );
     this.closeRoles();
   }
-
-  private load(): void {
-    this.store.dispatch(
-      UserActions.loadUsers({
-        query: {
-          page: this.page,
-          pageSize: this.pageSize,
-          searchTerm: this.term().trim() || null,
-        },
-      }),
-    );
-  }
 }
 `;
 }
@@ -558,7 +516,7 @@ export const usersRoutes: Routes = [
       provideState(usersFeatureKey, usersReducer),
       provideEffects(UserEffects),
     ],
-    children: [{ path: "", component: UsersPageComponent }],
+    children: [{ path: "", title: "Users", component: UsersPageComponent }],
   },
 ];
 `;

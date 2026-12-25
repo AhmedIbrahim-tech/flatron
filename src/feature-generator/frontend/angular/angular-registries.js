@@ -19,6 +19,23 @@ export const generatedDashboardNav: DashboardNavItem[] = [
 ];
 `;
 
+const SAMPLE_NAV_ENTRY = /^ {2}\{\n(?: {4}.*\n)*? {4}path: "\/dashboard\/category",\n(?: {4}.*\n)*? {2}\},\n/m;
+
+export function buildAngularPublicNav(config, existingContents) {
+  const { kebabPluralName, pluralName } = config.feature;
+  const navPath = `/${kebabPluralName}`;
+  return insertBeforeArrayClose(
+    existingContents,
+    'export const generatedPublicNav: PublicNavItem[] = [',
+    `  {
+    label: ${JSON.stringify(config.labels?.enPlural ?? pluralName)},
+    path: "${navPath}",
+  },
+`,
+    `path: "${navPath}"`,
+  );
+}
+
 export function buildAngularGeneratedRoutes(config, existingContents) {
   const { kebabName, kebabPluralName, camelName } = config.feature;
   const surface = config.surface ?? { dashboard: true, public: false };
@@ -92,6 +109,9 @@ export function buildAngularDashboardNav(config, existingContents) {
     path: "${navPath}",
   },
 `;
+    if (navPath === '/dashboard/categories') {
+      contents = contents.replace(SAMPLE_NAV_ENTRY, '');
+    }
     contents = insertBeforeArrayClose(
       contents,
       'export const generatedDashboardNav: DashboardNavItem[] = [',

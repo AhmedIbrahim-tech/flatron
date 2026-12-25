@@ -1,3 +1,4 @@
+import { readAngularSharedTemplate } from '../feature-generator/frontend/angular/shared-controls.generator.js';
 import { readSharedTemplate } from '../feature-generator/frontend/react/shared-controls.generator.js';
 import { getBackendFilePath, getFrontendFilePath } from '../utils/project-paths.js';
 import {
@@ -95,6 +96,14 @@ export function sharedReactFiles(config, ...names) {
   return names.map((name) => ({
     relativePath: modulePaths(config.manifest).client('shared', ...name.split('/')),
     contents: readSharedTemplate(name),
+    writeMode: 'ifMissing',
+  }));
+}
+
+export function sharedAngularFiles(config, ...names) {
+  return names.map((name) => ({
+    relativePath: modulePaths(config.manifest).client('app', 'shared', ...name.split('/')),
+    contents: readAngularSharedTemplate(name),
     writeMode: 'ifMissing',
   }));
 }

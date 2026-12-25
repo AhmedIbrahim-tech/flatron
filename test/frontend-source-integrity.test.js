@@ -19,7 +19,7 @@ import {
   overlayReactCommon,
   writeReactProviders,
 } from '../src/generators/frontend/react/react-common.generator.js';
-import { BOOTSTRAP_STYLESHEET } from '../src/generators/frontend/bootstrap-classes.js';
+import { addMissingUiStyles, readUiStylesheet } from '../src/generators/frontend/ui-styles.js';
 import { renderComponentsJson, setupShadcn } from '../src/generators/frontend/react/shadcn.js';
 import { ANGULAR_SIGNALR_SERVICE } from '../src/generators/frontend/angular/signalr.js';
 import { applyFrontendLanguage } from '../src/module-generator/frontend-language.js';
@@ -626,31 +626,27 @@ function classTokens(source) {
     lists.push(quoted);
   }
   for (const [, expression] of source.matchAll(/(?:className|\[class\])=(?:\{|")([^}>]*)/g)) {
-    lists.push(...[...expression.matchAll(/["'`]([^"'`]*)["'`]/g)].map((match) => match[1]));
+    lists.push(...[...expression.replace(/\$\{[^"]*/g, ' ').matchAll(/["'`]([^"'`]*)["'`]/g)].map((match) => match[1]));
   }
   return new Set(lists.flatMap((list) => list.split(/\s+/)).filter(Boolean));
 }
 
-const TAILWIND_ONLY =
-  /^(?:.*:.*|flex|inline-flex|flex-col|items-.*|justify-(?!content-).*|gap-y?-?.*\.\d|.*-(?:zinc|red|green|black)\b.*|rounded-(?:md|lg|full)|divide-.*|space-.*|text-(?:xs|sm|lg|xl|\dxl|left|right)|font-(?:medium|semibold)|(?:min-|max-)?[wh]-(?!100$|auto$).*|whitespace-.*|sr-only|truncate|underline|uppercase|absolute|relative|fixed|grid|[mp][rl]-.*|m[tb]?-\d\d|p[xy]?-(?:[6-9]|\d\d|\d\.\d))$/;
-
-test('Bootstrap projects contain no utility classes of the other styling option', async () => {
-  const manifestFor = (library) => {
+test('generated pages are styled only by the shared stylesheet', async () => {
+  const stylesheet = readUiStylesheet();
+  for (const library of ['react', 'angular']) {
     const manifest = buildManifest({ framework: 'vite', state: 'zustand', httpClient: 'axios', styling: 'bootstrap', componentSystem: 'none', language: 'typescript', forms: 'react-hook-form-zod', realtime: 'signalr' });
     if (library === 'angular') {
       manifest.frontend = { enabled: true, library, state: 'ngrx', styling: 'bootstrap', localization: true, realtime: 'signalr' };
     }
-    return manifest;
-  };
-  const stylesheet =
-    BOOTSTRAP_STYLESHEET +
-    fs.readFileSync(path.join(templatesRoot(), 'frontend/shared/src/styles/app-shell.css'), 'utf8');
-
-  for (const library of ['react', 'angular']) {
-    const manifest = manifestFor(library);
     const strategy = { library, framework: library === 'react' ? 'vite' : undefined };
     const moduleConfig = { projectName: 'AcmeApp', projectRoot: os.tmpdir(), manifest, frontendStrategy: strategy, frontend: manifest.frontend };
-    const files = [];
+    const templates = path.join(templatesRoot(), 'frontend');
+    const files = fs
+      .readdirSync(templates, { recursive: true })
+      .filter((file) => file.startsWith(library))
+      .map((file) => path.join(templates, file))
+      .filter((file) => /\.tsx?$/.test(file))
+      .map((file) => ({ relativePath: file, contents: fs.readFileSync(file, 'utf8') }));
     const auth = library === 'react' ? planAuthReactModule : planAuthAngularModule;
     for (const plan of [auth, planUsersModule, planNotificationsModule, planAuditModule, planLocalizationModule, planRichTextModule, planDashboardModule]) {
       files.push(...applyFrontendLanguage(await plan(moduleConfig), manifest).files);
@@ -662,17 +658,29 @@ test('Bootstrap projects contain no utility classes of the other styling option'
       files.push(...(await planFrontendFeature(config)).files);
     }
 
-    const foreign = new Set();
+    const unknown = new Set();
     for (const file of files.filter((entry) => /\.tsx?$/.test(entry.relativePath))) {
       for (const token of classTokens(file.contents)) {
-        const undefinedShellClass = token.startsWith('ui-') && !stylesheet.includes(`.${token}`);
-        if (TAILWIND_ONLY.test(token) || undefinedShellClass) {
-          foreign.add(`${path.basename(file.relativePath)}: ${token}`);
+        if (/^[a-z][\w-]*$/.test(token) && !new RegExp(`\\.${token}(?![\\w-])`).test(stylesheet)) {
+          unknown.add(`${path.basename(file.relativePath)}: ${token}`);
         }
       }
     }
-    assert.deepEqual([...foreign], [], library);
+    assert.deepEqual([...unknown], [], library);
   }
+});
+
+test('an older stylesheet receives only the rules it lacks, once', () => {
+  const older = ':root {\r\n  --ui-ink: #18181b;\r\n}\r\n\r\n.ui-btn {\r\n  color: rebeccapurple;\r\n}\r\n';
+  const upgraded = addMissingUiStyles(older);
+  assert.ok(upgraded.startsWith(older.trimEnd()));
+  assert.match(upgraded, /\.ui-table-wrap \{/);
+  assert.match(upgraded, /var\(--ui-ink\)/);
+  assert.doesNotMatch(upgraded, /var\(--ui-accent\)/);
+  assert.equal(upgraded.match(/^\.ui-btn \{/gm).length, 1);
+  assert.doesNotMatch(upgraded, /[^\r]\n/);
+  assert.equal(addMissingUiStyles(upgraded), upgraded);
+  assert.equal(addMissingUiStyles(readUiStylesheet()), readUiStylesheet());
 });
 
 test('signing out ends the server session, clears the client and opens the login page', () => {

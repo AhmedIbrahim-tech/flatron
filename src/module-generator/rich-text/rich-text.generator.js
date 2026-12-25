@@ -332,7 +332,7 @@ interface RichTextNode {
 @Component({
   selector: "app-rich-text-renderer",
   standalone: true,
-  template: \`<pre class="whitespace-pre-wrap text-sm text-zinc-800">{{ plain }}</pre>\`,
+  template: \`<p class="ui-prose">{{ plain }}</p>\`,
 })
 export class RichTextRendererComponent {
   @Input() documentJson = "";

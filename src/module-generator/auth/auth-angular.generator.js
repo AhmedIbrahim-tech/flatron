@@ -1,7 +1,7 @@
 import { ensureImport } from '../../utils/ts-source.js';
 import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular/signalr.js';
 import { isCookieAuthMode } from '../../models/backend.js';
-import { modulePaths } from '../modules-orchestrator-helpers.js';
+import { modulePaths, sharedAngularFiles } from '../modules-orchestrator-helpers.js';
 import { planAccountStyles } from '../dashboard/dashboard-shell-slots.js';
 import { mergeAngularAuthPage } from './auth-existing-files.js';
 
@@ -29,6 +29,7 @@ export function planAuthAngularModule(config) {
     { relativePath: coreBase('auth.guard.ts'), contents: renderAuthGuard() },
     { relativePath: coreBase('permission.guard.ts'), contents: renderPermissionGuard() },
     { relativePath: coreBase('auth.providers.ts'), contents: renderProviders() },
+    ...sharedAngularFiles(config, 'directives/dismiss.directive.ts'),
     { relativePath: coreBase('account-menu.component.ts'), contents: ACCOUNT_MENU },
     {
       relativePath: paths.client('app', 'core', 'services', 'access-token.provider.ts'),
@@ -687,14 +688,16 @@ export const authGuard: CanActivateFn = () => {
 
 const ACCOUNT_MENU = `import { Component, inject, signal } from "@angular/core";
 import { Store } from "@ngrx/store";
+import { DismissDirective } from "../../shared/directives/dismiss.directive";
 import { AuthActions } from "./auth.actions";
 import { selectAuthUser } from "./auth.selectors";
 
 @Component({
   selector: "app-account-menu",
   standalone: true,
+  imports: [DismissDirective],
   template: \`
-    <div class="ui-relative">
+    <div class="ui-relative" (appDismiss)="open.set(false)">
       <button type="button" class="ui-btn ui-btn-ghost" [attr.aria-expanded]="open()" (click)="open.set(!open())">
         Account
       </button>
@@ -807,29 +810,35 @@ import { AuthFrameComponent } from "../../shared/components/auth-frame.component
   template: \`
     <app-auth-frame title="Sign in" description="Enter your credentials to continue.">
       @if (error(); as message) {
-        <p class="ui-error-text" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
 
       <form class="ui-form-stack" [formGroup]="form" (ngSubmit)="submit()">
         <label class="ui-field">
           Email
           <input type="email" autocomplete="email" class="ui-input" formControlName="email" />
+          @if (form.controls.email.touched && form.controls.email.invalid) {
+            <span class="ui-error-text" role="alert">Enter a valid email address.</span>
+          }
         </label>
 
         <label class="ui-field">
           Password
           <input type="password" autocomplete="current-password" class="ui-input" formControlName="password" />
+          @if (form.controls.password.touched && form.controls.password.invalid) {
+            <span class="ui-error-text" role="alert">Enter your password.</span>
+          }
         </label>
 
         <button type="submit" class="ui-btn ui-btn-primary" [disabled]="submitting()">
-          {{ submitting() ? "Signing in..." : "Sign in" }}
+          {{ submitting() ? "Signing in…" : "Sign in" }}
         </button>
 
         <p class="ui-form-foot">
-          Need an account?
-          <a routerLink="/register">Create one</a>
-          <br />
-          <a routerLink="/forgot-password">Forgot password</a>
+          <a routerLink="/forgot-password">Forgot password?</a>
+        </p>
+        <p class="ui-form-foot">
+          No account yet? <a routerLink="/register">Create one</a>
         </p>
       </form>
     </app-auth-frame>
@@ -893,23 +902,32 @@ function passwordsMatch(group: AbstractControl): ValidationErrors | null {
   template: \`
     <app-auth-frame title="Create account" description="Set up workspace access for this application.">
       @if (error(); as message) {
-        <p class="ui-error-text" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
 
       <form class="ui-form-stack" [formGroup]="form" (ngSubmit)="submit()">
         <label class="ui-field">
           Name
           <input type="text" autocomplete="name" class="ui-input" formControlName="displayName" />
+          @if (form.controls.displayName.touched && form.controls.displayName.invalid) {
+            <span class="ui-error-text" role="alert">Enter your name.</span>
+          }
         </label>
 
         <label class="ui-field">
           Email
           <input type="email" autocomplete="email" class="ui-input" formControlName="email" />
+          @if (form.controls.email.touched && form.controls.email.invalid) {
+            <span class="ui-error-text" role="alert">Enter a valid email address.</span>
+          }
         </label>
 
         <label class="ui-field">
           Password
           <input type="password" autocomplete="new-password" class="ui-input" formControlName="password" />
+          @if (form.controls.password.touched && form.controls.password.invalid) {
+            <span class="ui-error-text" role="alert">Use at least 8 characters.</span>
+          }
         </label>
 
         <label class="ui-field">
@@ -927,12 +945,11 @@ function passwordsMatch(group: AbstractControl): ValidationErrors | null {
         }
 
         <button type="submit" class="ui-btn ui-btn-primary" [disabled]="submitting()">
-          {{ submitting() ? "Creating account..." : "Create account" }}
+          {{ submitting() ? "Creating account…" : "Create account" }}
         </button>
 
         <p class="ui-form-foot">
-          Already have an account?
-          <a routerLink="/login">Sign in</a>
+          Already registered? <a routerLink="/login">Sign in</a>
         </p>
       </form>
     </app-auth-frame>

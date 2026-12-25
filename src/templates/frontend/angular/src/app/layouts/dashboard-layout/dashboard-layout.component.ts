@@ -1,114 +1,91 @@
-import { Component, inject, signal } from "@angular/core";
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from "@angular/router";
+import { NgTemplateOutlet } from "@angular/common";
+import { Component, computed, inject, signal } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from "@angular/router";
+import { filter, map } from "rxjs";
 import { generatedDashboardNav } from "../../navigation/generated-dashboard-nav";
-import { BreadcrumbsComponent } from "../../shared/components/breadcrumbs.component";
+import { BreadcrumbsComponent, type BreadcrumbItem } from "../../shared/components/breadcrumbs.component";
+import { IconComponent, type IconName } from "../../shared/components/icon.component";
+import { ModalComponent } from "../../shared/components/modal.component";
+
+const ICONS: Record<string, IconName> = {
+  "/dashboard": "overview",
+  "/dashboard/users": "users",
+  "/dashboard/audit": "history",
+  "/dashboard/notifications": "bell",
+};
+
+const ACTIONS: Record<string, string> = { create: "New", edit: "Edit" };
+
+const OVERVIEW = { label: "Overview", path: "/dashboard" };
 
 @Component({
   selector: "app-dashboard-layout",
   standalone: true,
-  imports: [RouterLink, RouterLinkActive, RouterOutlet, BreadcrumbsComponent],
+  imports: [NgTemplateOutlet, RouterLink, RouterOutlet, BreadcrumbsComponent, IconComponent, ModalComponent],
   template: `
-    <div class="ui-dash">
-      <aside class="ui-sidebar" [class.is-collapsed]="collapsed()">
-        <a routerLink="/dashboard" class="ui-sidebar-brand">
-          <span class="ui-brand-mark" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-              <rect x="1" y="1" width="5" height="5" rx="1.2" fill="currentColor" />
-              <rect x="8" y="8" width="5" height="5" rx="1.2" fill="currentColor" />
-            </svg>
-          </span>
-          <span>__DISPLAY_NAME__</span>
+    <ng-template #navigation>
+      <a routerLink="/dashboard" class="ui-sidebar-brand" (click)="mobileOpen.set(false)">
+        <span class="ui-brand-mark" aria-hidden="true">{{ productName.charAt(0) }}</span>
+        <span class="ui-side-label">{{ productName }}</span>
+      </a>
+      <nav class="ui-side-nav" aria-label="Dashboard">
+        @for (item of navItems; track item.path) {
+          <a
+            [routerLink]="item.path"
+            class="ui-side-link"
+            [class.is-active]="item.path === activePath()"
+            [attr.aria-label]="item.label"
+            (click)="mobileOpen.set(false)"
+          >
+            <app-icon [name]="item.icon" />
+            <span class="ui-side-label">{{ item.label }}</span>
+          </a>
+        }
+      </nav>
+      <div class="ui-side-foot">
+        <a routerLink="/" class="ui-side-link" aria-label="Back to site" (click)="mobileOpen.set(false)">
+          <app-icon class="ui-flip" name="back" />
+          <span class="ui-side-label">Back to site</span>
         </a>
-        <nav class="ui-side-nav" aria-label="Dashboard">
-          <a routerLink="/dashboard" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" class="ui-side-link">
-            <svg class="ui-nav-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <rect x="3" y="3" width="7" height="9" rx="1.5" />
-              <rect x="14" y="3" width="7" height="5" rx="1.5" />
-              <rect x="14" y="12" width="7" height="9" rx="1.5" />
-              <rect x="3" y="16" width="7" height="5" rx="1.5" />
-            </svg>
-            <span class="ui-side-label">Overview</span>
-          </a>
-          @for (item of navItems; track item.path) {
-            <a [routerLink]="item.path" routerLinkActive="is-active" class="ui-side-link">
-              <svg class="ui-nav-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <path d="M4 19.5V6.4c0-.8.6-1.4 1.4-1.4H12v14.5" />
-                <path d="M12 5h6.6c.8 0 1.4.6 1.4 1.4v13.1" />
-                <path d="M8 9h2M8 13h2" />
-              </svg>
-              <span class="ui-side-label">{{ item.label }}</span>
-            </a>
-          }
-        </nav>
-        <div class="ui-side-foot">
-          <a routerLink="/" class="ui-side-link">
-            <svg class="ui-nav-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M19 12H5" />
-              <path d="M12 19l-7-7 7-7" />
-            </svg>
-            <span class="ui-side-label">Back to site</span>
-          </a>
-          <button type="button" class="ui-side-link" (click)="collapsed.set(!collapsed())" [attr.aria-label]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'">
-            <svg class="ui-nav-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" [style.transform]="collapsed() ? 'rotate(180deg)' : null">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-            <span class="ui-side-label">{{ collapsed() ? "Expand" : "Collapse" }}</span>
-          </button>
-        </div>
-      </aside>
+      </div>
+    </ng-template>
 
+    <div class="ui-dash">
+      <a class="ui-skip" [href]="url() + '#content'">Skip to content</a>
+      <aside class="ui-sidebar" [class.is-collapsed]="collapsed()">
+        <ng-container [ngTemplateOutlet]="navigation" />
+      </aside>
       @if (mobileOpen()) {
-        <button type="button" class="ui-backdrop" (click)="mobileOpen.set(false)" aria-label="Close navigation"></button>
-        <aside class="ui-drawer">
-          <a routerLink="/dashboard" class="ui-sidebar-brand" (click)="mobileOpen.set(false)">
-            <span class="ui-brand-mark" aria-hidden="true">◆</span>
-            <span>__DISPLAY_NAME__</span>
-          </a>
-          <nav class="ui-side-nav" aria-label="Dashboard">
-            <a routerLink="/dashboard" class="ui-side-link" (click)="mobileOpen.set(false)">Overview</a>
-            @for (item of navItems; track item.path) {
-              <a [routerLink]="item.path" class="ui-side-link" (click)="mobileOpen.set(false)">{{ item.label }}</a>
-            }
-          </nav>
-        </aside>
+        <app-modal panelClass="ui-drawer" label="Navigation" (closed)="mobileOpen.set(false)">
+          <ng-container [ngTemplateOutlet]="navigation" />
+        </app-modal>
       }
 
       <div class="ui-dash-main">
         <header class="ui-topbar">
-          <button type="button" class="ui-icon-btn ui-top-mobile" (click)="mobileOpen.set(true)" aria-label="Open navigation">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <path d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
+          <button
+            type="button"
+            class="ui-icon-btn ui-top-mobile"
+            aria-label="Open navigation"
+            (click)="mobileOpen.set(true)"
+          >
+            <app-icon name="menu" [size]="20" />
+          </button>
+          <button
+            type="button"
+            class="ui-icon-btn ui-top-desktop"
+            [attr.aria-label]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
+            (click)="collapsed.set(!collapsed())"
+          >
+            <app-icon class="ui-flip" name="panel" />
           </button>
           <app-breadcrumbs [items]="crumbs()" />
-          <label class="ui-searchbox">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path d="M20 20l-3-3" />
-            </svg>
-            <input type="search" placeholder="Search workspace…" aria-label="Search workspace" />
-          </label>
           <div class="ui-top-actions">
-            <div class="ui-relative">
-              <button type="button" class="ui-icon-btn" (click)="notifyOpen.set(!notifyOpen())" aria-label="Notifications">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <path d="M6 8a6 6 0 1 1 12 0c0 7 3 7 3 9H3s3-2 3-9" />
-                  <path d="M10 20a2 2 0 0 0 4 0" />
-                </svg>
-              </button>
-              @if (notifyOpen()) {
-                <div class="ui-popover">
-                  <strong>Notifications</strong>
-                  <p class="ui-note" style="margin-top: 0.4rem">
-                    You are all caught up. Alerts from generated modules will appear here.
-                  </p>
-                </div>
-              }
-            </div>
             <a routerLink="/login" class="ui-btn ui-btn-ghost">Sign in</a>
           </div>
         </header>
-        <main class="ui-dash-content ui-page">
+        <main id="content" class="ui-dash-content" tabindex="-1">
           <router-outlet />
         </main>
       </div>
@@ -117,24 +94,43 @@ import { BreadcrumbsComponent } from "../../shared/components/breadcrumbs.compon
 })
 export class DashboardLayoutComponent {
   private readonly router = inject(Router);
-  readonly navItems = generatedDashboardNav;
+
+  readonly productName = "__DISPLAY_NAME__";
+  readonly navItems = [OVERVIEW, ...generatedDashboardNav].map(({ label, path }) => ({
+    label,
+    path,
+    icon: ICONS[path] ?? "records",
+  }));
   readonly collapsed = signal(false);
   readonly mobileOpen = signal(false);
-  readonly notifyOpen = signal(false);
 
-  crumbs() {
-    const parts = this.router.url.split("?")[0].split("/").filter(Boolean);
-    const items: { label: string; path?: string }[] = [{ label: "Workspace", path: "/dashboard" }];
-    for (let index = 1; index < parts.length; index += 1) {
-      const href = `/${parts.slice(0, index + 1).join("/")}`;
-      items.push({
-        label: parts[index].replace(/-/g, " "),
-        path: index === parts.length - 1 ? undefined : href,
-      });
+  readonly url = toSignal(
+    this.router.events.pipe(
+      filter((event) => event instanceof NavigationEnd),
+      map(() => this.readUrl()),
+    ),
+    { initialValue: this.readUrl() },
+  );
+  private readonly current = computed(() =>
+    generatedDashboardNav.find(
+      ({ path }) => this.url() === path || this.url().startsWith(`${path}/`),
+    ),
+  );
+  readonly activePath = computed(() => this.current()?.path ?? this.url());
+  readonly crumbs = computed<BreadcrumbItem[]>(() => {
+    const current = this.current();
+    if (!current) {
+      return [OVERVIEW];
     }
-    if (parts.length <= 1) {
-      items.push({ label: "Overview" });
-    }
-    return items;
+    const action = this.url().slice(current.path.length).split("/").filter(Boolean).at(-1);
+    return [
+      OVERVIEW,
+      { label: current.label, path: current.path },
+      ...(action ? [{ label: ACTIONS[action] ?? "Details" }] : []),
+    ];
+  });
+
+  private readUrl(): string {
+    return this.router.url.split(/[?#]/)[0];
   }
 }

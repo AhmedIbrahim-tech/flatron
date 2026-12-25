@@ -7,7 +7,7 @@ export interface DashboardNavItem {
 export const generatedDashboardNav: DashboardNavItem[] = [
   {
     labelKey: "nav.category",
-    label: "Category",
+    label: "Categories",
     path: "/dashboard/category",
   },
 ];

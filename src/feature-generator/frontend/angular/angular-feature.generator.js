@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { toTypeScriptType } from '../../fields/field-types.js';
+import { arrangeFields, recordFields, toLabel } from '../react/field-view.js';
+import { deleteMessage } from '../react/react-feature-state.js';
 import { pluralizePascal, toCamelCase } from '../../utils/feature-naming.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { renderSignalStore } from './signal-store.js';
@@ -71,7 +73,7 @@ export function planAngularFeatureFiles(config) {
       `${ctx.kebabPlural}-page`,
       `${ctx.kebabPlural}-page.component.ts`,
     ),
-    contents: renderListPage(ctx),
+    contents: renderListPage(ctx, { isPublic: false }),
   });
   if (ctx.ops.create) {
     files.push({
@@ -105,6 +107,15 @@ export function planAngularFeatureFiles(config) {
       relativePath: path.join(
         base,
         'pages',
+        `public-${ctx.kebabPlural}-page`,
+        `public-${ctx.kebabPlural}-page.component.ts`,
+      ),
+      contents: renderListPage(ctx, { isPublic: true }),
+    });
+    files.push({
+      relativePath: path.join(
+        base,
+        'pages',
         `${ctx.kebab}-details-page`,
         `${ctx.kebab}-details-page.component.ts`,
       ),
@@ -131,19 +142,23 @@ function buildContext(config) {
 
   const ops = config.operations;
 
-  const fields = (config.fields ?? []).map((field) => normalizeNgField(field));
+  const normalized = (config.fields ?? []).map((field) => normalizeNgField(field));
   const surface = config.surface ?? { dashboard: true, public: false };
 
   const enumMap = new Map();
-  for (const field of fields) {
+  for (const field of normalized) {
     if (field.kind === 'enum' && !enumMap.has(field.enumName)) {
       enumMap.set(field.enumName, {
         enumName: field.enumName,
-        camelName: toCamelCase(field.enumName),
+        labelName: `${toCamelCase(field.enumName)}Label`,
         values: field.enumValues,
       });
     }
   }
+
+  const enums = Array.from(enumMap.values());
+  const optionLabels = Object.fromEntries(enums.map(({ enumName, labelName }) => [enumName, labelName]));
+  const fields = normalized.map((field) => ({ ...field, ...describeDisplay(field, optionLabels) }));
 
   return {
     Singular,
@@ -155,12 +170,75 @@ function buildContext(config) {
     ops,
     fields,
     surface,
-    enums: Array.from(enumMap.values()),
+    enums,
+    optionLabels,
     enSingular: config.labels?.enSingular ?? Singular,
     enPlural: config.labels?.enPlural ?? Plural,
     listUrl: surface.dashboard ? `/dashboard/${kebabPlural}` : `/${kebabPlural}`,
     featureKey: camel,
     usesNgRx: config.frontend?.state !== 'none',
+  };
+}
+
+function describeDisplay(field, optionLabels) {
+  const value = `item.${field.control}`;
+  if (field.kind === 'enum') {
+    return {
+      display: 'enum',
+      value: `<span class="ui-tag">{{ ${optionLabels[field.enumName]}(${value}) }}</span>`,
+    };
+  }
+  if (field.kind === 'relationship') {
+    return {
+      display: 'relation',
+      value: field.multiple
+        ? `@for (related of item.${field.displayProp}; track related.id) {
+{{ related.displayName }}@if (!$last) {, }
+} @empty { — }`
+        : `{{ item.${field.displayProp} || "—" }}`,
+    };
+  }
+  if (field.kind === 'image') {
+    return {
+      display: 'image',
+      imageId: field.multiple ? `${value}[0]` : value,
+      value: field.multiple
+        ? `<span class="ui-choices">
+  @for (fileId of ${value}; track fileId) {
+    <app-stored-image class="ui-thumb" [fileId]="fileId" />
+  } @empty { — }
+</span>`
+        : `@if (${value}; as fileId) {
+  <app-stored-image class="ui-thumb" [fileId]="fileId" />
+} @else { — }`,
+    };
+  }
+  if (field.kind === 'file') {
+    return {
+      display: 'file',
+      value: field.multiple
+        ? `<span class="ui-choices">
+  @for (fileId of ${value}; track fileId) {
+    <app-stored-file-link [fileId]="fileId" [label]="'File ' + ($index + 1)" />
+  } @empty { — }
+</span>`
+        : `@if (${value}; as fileId) {
+  <app-stored-file-link [fileId]="fileId" />
+} @else { — }`,
+    };
+  }
+  if (field.type === 'boolean') {
+    return { display: 'boolean', value: `{{ ${value} ? "Yes" : "No" }}` };
+  }
+  if (isDateTime(field)) {
+    return { display: 'date', cellClass: 'ui-nowrap', value: `{{ formatDate(${value}) }}` };
+  }
+  if (isNumber(field)) {
+    return { display: 'number', cellClass: 'ui-num', value: `{{ formatNumber(${value}) }}` };
+  }
+  return {
+    display: field.richText ? 'richText' : field.type === 'string' ? 'text' : 'id',
+    value: `{{ ${value} || "—" }}`,
   };
 }
 
@@ -321,12 +399,6 @@ function resolveKind(field) {
   return 'scalar';
 }
 
-function toLabel(pascal) {
-  return pascal
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
-}
-
 function toPascal(value) {
   if (!value) {
     return value;
@@ -415,6 +487,10 @@ ${options}] as const;`);
       parts.push(
         `export type ${meta.enumName} = (typeof ${meta.enumName}Options)[number]["value"];`,
       );
+      parts.push('');
+      parts.push(`export function ${meta.labelName}(value: ${meta.enumName} | null): string {
+  return ${meta.enumName}Options.find((option) => option.value === value)?.label ?? "—";
+}`);
       parts.push('');
     }
   }
@@ -887,96 +963,119 @@ function isDateTime(field) {
   return field.kind === 'scalar' && ['DateTime', 'DateTimeOffset'].includes(field.type);
 }
 
-function renderNativeSelect(control, id, options) {
-  return `        <select
-          id="${id}"
-          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
-          formControlName="${control}"
-        >
-          <option [ngValue]="null">Select...</option>
-          @for (option of ${options}; track option.value) {
-            <option [ngValue]="option.value">{{ option.label }}</option>
-          }
-        </select>`;
+function isNumber(field) {
+  return field.kind === 'scalar' && ['int', 'long', 'decimal', 'double'].includes(field.type);
+}
+
+function indentLines(source, indent) {
+  return source
+    .split('\n')
+    .map((line) => (line ? `${indent}${line}` : line))
+    .join('\n');
+}
+
+function renderNativeSelect(field, attributes, options) {
+  return `<select
+  ${attributes}
+>
+  <option [ngValue]="null">Select ${field.label.toLowerCase()}</option>
+  @for (option of ${options}; track option.value) {
+    <option [ngValue]="option.value">{{ option.label }}</option>
+  }
+</select>`;
+}
+
+function limitMessage(field) {
+  const [low, high] = isNumber(field) ? [field.minimum, field.maximum] : [field.minLength, field.maxLength];
+  if (isNumber(field)) {
+    if (low != null && high != null) return `Enter a number from ${low} to ${high}.`;
+    return low != null ? `Enter ${low} or more.` : high != null ? `Enter ${high} or less.` : null;
+  }
+  if (low != null && high != null) return `Use ${low} to ${high} characters.`;
+  return low != null ? `Use at least ${low} characters.` : high != null ? `Use ${high} characters or fewer.` : null;
 }
 
 function renderFormControlBlock(field) {
-  const control = field.control;
+  const { control } = field;
   const id = `field-${control}`;
-  const errorBlock = `      @if (form.get("${control}")?.touched && form.get("${control}")?.invalid) {
-        <p class="text-sm text-red-600" role="alert">${field.label} is required.</p>
-      }`;
+  const validators = scalarValidators(field);
+  const isInvalid = `form.controls.${control}.touched && form.controls.${control}.invalid`;
+  const required = `${field.label} is required.`;
+  const limit = validators.some((validator) => validator !== 'Validators.required') ? limitMessage(field) : null;
+  const message = !limit
+    ? required
+    : validators.includes('Validators.required')
+      ? `{{ form.controls.${control}.hasError("required") ? "${required}" : "${limit}" }}`
+      : limit;
+  const error = validators.length > 0
+    ? `
+        @if (${isInvalid}) {
+          <p id="${id}-error" class="ui-error-text" role="alert">${message}</p>
+        }`
+    : '';
 
   if (field.kind === 'scalar' && field.type === 'boolean') {
-    return `      <label class="flex items-center gap-2 text-sm text-zinc-800">
-        <input
-          type="checkbox"
-          class="h-4 w-4 rounded border-zinc-300"
-          formControlName="${control}"
-        />
+    return `      <label class="ui-check">
+        <input type="checkbox" formControlName="${control}" />
         ${field.label}
       </label>`;
   }
 
-  let controlEl;
+  const invalid = error
+    ? `\n  [attr.aria-invalid]="${isInvalid}"\n  aria-describedby="${id}-error"`
+    : '';
+  const attributes = (className = 'ui-input') =>
+    `id="${id}"\n  class="${className}"\n  formControlName="${control}"${invalid}`;
+  const isMedia = field.kind === 'file' || field.kind === 'image';
 
+  let element;
   if (field.kind === 'enum') {
-    controlEl = renderNativeSelect(control, id, `${field.enumName}Options`);
+    element = renderNativeSelect(field, attributes(), `${field.enumName}Options`);
   } else if (field.kind === 'relationship' && field.multiple) {
-    controlEl = `        <app-multi-lookup-select role="group" aria-labelledby="${id}" formControlName="${control}" [options]="${field.optionsMember}()" />`;
+    element = `<app-multi-lookup-select role="group" aria-labelledby="${id}" formControlName="${control}" [options]="${field.optionsMember}()" />`;
   } else if (field.kind === 'relationship') {
-    controlEl = renderNativeSelect(control, id, `${field.optionsMember}()`);
-  } else if ((field.kind === 'file' || field.kind === 'image') && field.multiple) {
-    const attributes = [
+    element = renderNativeSelect(field, attributes(), `${field.optionsMember}()`);
+  } else if (isMedia && field.multiple) {
+    const options = [
       field.kind === 'image' ? ' [images]="true"' : '',
       typeof field.maxFiles === 'number' ? ` [maxFiles]="${field.maxFiles}"` : '',
     ].join('');
-    controlEl = `        <app-multi-file-upload-field inputId="${id}" formControlName="${control}"${attributes} />`;
-  } else if (field.kind === 'file') {
-    controlEl = `        <app-file-upload-field inputId="${id}" formControlName="${control}" />`;
-  } else if (field.kind === 'image') {
-    controlEl = `        <app-image-upload-field inputId="${id}" formControlName="${control}" />`;
-  } else if (['int', 'long', 'decimal', 'double'].includes(field.type)) {
+    element = `<app-multi-file-upload-field inputId="${id}" formControlName="${control}"${options} />`;
+  } else if (isMedia) {
+    element = `<app-${field.kind}-upload-field inputId="${id}" formControlName="${control}" />`;
+  } else if (isNumber(field)) {
     const step = field.type === 'int' || field.type === 'long' ? '1' : 'any';
-    controlEl = `        <input
-          id="${id}"
-          type="number"
-          step="${step}"
-          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
-          formControlName="${control}"
-        />`;
+    element = `<input
+  type="number"
+  step="${step}"
+  ${attributes('ui-input ui-input-short')}
+/>`;
   } else if (field.richText) {
-    controlEl = `        <textarea
-          id="${id}"
-          rows="6"
-          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
-          formControlName="${control}"
-        ></textarea>`;
+    element = `<textarea
+  rows="8"
+  ${attributes()}
+></textarea>`;
   } else if (isDateTime(field)) {
-    controlEl = `        <input
-          id="${id}"
-          type="datetime-local"
-          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
-          formControlName="${control}"
-        />`;
+    element = `<input
+  type="datetime-local"
+  ${attributes('ui-input ui-input-short')}
+/>`;
   } else {
-    controlEl = `        <input
-          id="${id}"
-          type="text"
-          class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
-          formControlName="${control}"
-        />`;
+    element = `<input
+  type="text"
+  ${attributes()}
+/>`;
   }
 
-  const labelEl =
+  const caption = field.required && !field.nullable ? field.label : `${field.label} <small>(optional)</small>`;
+  const label =
     field.kind === 'relationship' && field.multiple
-      ? `        <span id="${id}" class="text-sm font-medium text-zinc-800">${field.label}</span>`
-      : `        <label for="${id}" class="text-sm font-medium text-zinc-800">${field.label}</label>`;
+      ? `<span id="${id}">${caption}</span>`
+      : `<label for="${id}">${caption}</label>`;
 
-  return `      <div class="flex flex-col gap-1">
-${labelEl}
-${controlEl}
-${errorBlock}
+  return `      <div class="ui-field">
+        ${label}
+${indentLines(element, '        ')}${error}
       </div>`;
 }
 
@@ -1115,23 +1214,14 @@ ${controlImportLines.length ? `${controlImportLines.join('\n')}\n` : ''}${valueI
   standalone: true,
   imports: [${componentImports.join(', ')}],
   template: \`
-    <form class="flex max-w-2xl flex-col gap-4" [formGroup]="form" (ngSubmit)="submit()">
+    <form class="ui-form" [formGroup]="form" (ngSubmit)="submit()">
 ${fieldBlocks}
 
-      <div class="mt-2 flex gap-3">
-        <button
-          type="submit"
-          class="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white disabled:opacity-60"
-          [disabled]="submitting()"
-        >
-          {{ submitting() ? "Saving..." : submitLabel() }}
+      <div class="ui-form-actions">
+        <button type="submit" class="ui-btn ui-btn-primary" [disabled]="submitting()">
+          {{ submitting() ? "Saving…" : submitLabel() }}
         </button>
-        <button
-          type="button"
-          class="rounded-md border border-zinc-300 px-4 py-2 text-sm text-zinc-800"
-          [disabled]="submitting()"
-          (click)="cancelled.emit()"
-        >
+        <button type="button" class="ui-btn ui-btn-ghost" [disabled]="submitting()" (click)="cancelled.emit()">
           Cancel
         </button>
       </div>
@@ -1174,46 +1264,13 @@ ${groupEntries}
 `;
 }
 
-function tableCellExpression(field) {
-  if (field.kind === 'scalar' && field.type === 'boolean') {
-    return `{{ item.${field.control} ? "Yes" : "No" }}`;
-  }
-  if (field.kind === 'enum') {
-    return `@for (option of ${field.enumName}Options; track option.value) {
-                  @if (option.value === item.${field.control}) { {{ option.label }} }
-                }`;
-  }
-  if (field.kind === 'relationship' && field.multiple) {
-    return `@for (related of item.${field.displayProp}; track related.id) {
-                  {{ related.displayName }}@if (!$last) {,}
-                } @empty { — }`;
-  }
-  if (field.kind === 'relationship') {
-    return `{{ item.${field.displayProp} || "—" }}`;
-  }
-  if (field.kind === 'image') {
-    const id = `item.${field.control}${field.multiple ? '[0]' : ''}`;
-    return `@if (${id}; as fileId) {
-                  <app-stored-image class="block h-8 w-8" [fileId]="fileId" />
-                } @else { — }`;
-  }
-  if (field.kind === 'file') {
-    return field.multiple
-      ? `@for (fileId of item.${field.control}; track fileId) {
-                  <app-stored-file-link class="mr-2" [fileId]="fileId" [label]="'File ' + ($index + 1)" />
-                } @empty { — }`
-      : `@if (item.${field.control}; as fileId) {
-                  <app-stored-file-link [fileId]="fileId" />
-                } @else { — }`;
-  }
-  return field.readType.includes('null')
-    ? `{{ item.${field.control} ?? "—" }}`
-    : `{{ item.${field.control} }}`;
-}
-
 function displaySupport(ctx, fields) {
-  const enumOptions = [
-    ...new Set(fields.filter((field) => field.kind === 'enum').map((field) => `${field.enumName}Options`)),
+  const labels = [
+    ...new Set(fields.filter((field) => field.kind === 'enum').map((field) => ctx.optionLabels[field.enumName])),
+  ];
+  const formatters = [
+    ...(fields.some((field) => field.display === 'date') ? ['formatDate'] : []),
+    ...(fields.some((field) => field.display === 'number') ? ['formatNumber'] : []),
   ];
   const storedMedia = [
     { kind: 'file', component: 'StoredFileLinkComponent', file: 'stored-file-link' },
@@ -1225,150 +1282,113 @@ function displaySupport(ctx, fields) {
       ...storedMedia.map(
         ({ component, file }) => `import { ${component} } from "../../../../shared/components/${file}.component";\n`,
       ),
-      ...(enumOptions.length > 0
-        ? [`import { ${enumOptions.join(', ')} } from "../../models/${ctx.kebab}.model";\n`]
+      ...(formatters.length > 0
+        ? [`import { ${formatters.join(', ')} } from "../../../../shared/utils/format";\n`]
+        : []),
+      ...(labels.length > 0
+        ? [`import { ${labels.join(', ')} } from "../../models/${ctx.kebab}.model";\n`]
         : []),
     ].join(''),
-    members: enumOptions.map((name) => `  protected readonly ${name} = ${name};\n`).join(''),
+    members: [...formatters, ...labels].map((name) => `  protected readonly ${name} = ${name};\n`).join(''),
   };
 }
 
+function renderFacts(fields, indent) {
+  return fields
+    .map((field) =>
+      indentLines(
+        `<div>
+  <dt>${field.label}</dt>
+  <dd>
+${indentLines(field.value, '    ')}
+  </dd>
+</div>`,
+        indent,
+      ),
+    )
+    .join('\n');
+}
+
+function titleText({ title }, ctx) {
+  return title
+    ? `{{ item.${title.control} || "Untitled ${ctx.enSingular.toLowerCase()}" }}`
+    : ctx.enSingular;
+}
+
 function renderTableComponent(ctx) {
-  const columns = ctx.fields.slice(0, 4);
-  const showActions = ctx.ops.update || ctx.ops.delete || ctx.ops.restore;
+  const { columns } = arrangeFields(ctx.fields);
+  const cellClass = (field) => (field.cellClass ? ` class="${field.cellClass}"` : '');
 
   const headerCells = columns
-    .map(
-      (field) =>
-        `            <th scope="col" class="px-3 py-2 text-left font-medium">${field.label}</th>`,
-    )
+    .map((field) => `            <th scope="col"${cellClass(field)}>${field.label}</th>`)
     .join('\n');
-
   const bodyCells = columns
-    .map(
-      (field) =>
-        `              <td class="px-3 py-2">${tableCellExpression(field)}</td>`,
-    )
+    .map((field) => {
+      const cell = `<td data-label="${field.label}"${cellClass(field)}>`;
+      return field.value.includes('\n')
+        ? `              ${cell}\n${indentLines(field.value, '                ')}\n              </td>`
+        : `              ${cell}${field.value}</td>`;
+    })
     .join('\n');
 
-  const actionButtons = [];
-  if (ctx.ops.update) {
-    actionButtons.push(`                <button
-                  type="button"
-                  class="text-sm text-zinc-900 underline"
-                  (click)="edit.emit(item.id)"
-                >
-                  Edit
-                </button>`);
-  }
-  if (ctx.ops.delete) {
-    actionButtons.push(`                <button
-                  type="button"
-                  class="text-sm text-red-700 underline"
-                  (click)="remove.emit(item.id)"
-                >
-                  Delete
-                </button>`);
-  }
-  if (ctx.ops.restore) {
-    actionButtons.push(`                <button
-                  type="button"
-                  class="text-sm text-zinc-700 underline"
-                  (click)="restore.emit(item.id)"
-                >
-                  Restore
-                </button>`);
-  }
-
-  const isPublic = ctx.surface.public;
-  const actionsHeading = '<th scope="col" class="px-3 py-2 text-right font-medium">Actions</th>';
-  const actionsHeader = showActions
-    ? isPublic
-      ? `              ${actionsHeading}`
-      : `            @if (!readOnly()) {
-              ${actionsHeading}
-            }`
-    : isPublic
-      ? `            @if (readOnly()) {
-              ${actionsHeading}
-            }`
-      : '';
-
-  const detailsLink = isPublic
-    ? `              @if (readOnly()) {
-              <td class="px-3 py-2 text-right">
-                <a class="text-sm text-zinc-900 underline" [routerLink]="['/${ctx.kebabPlural}', item.id]">
-                  View details
-                </a>
-              </td>
-              }`
+  const actions = [
+    ...(ctx.ops.update
+      ? [`                  <a [routerLink]="['${ctx.listUrl}', item.id, 'edit']" class="ui-link">Edit</a>`]
+      : []),
+    ...(ctx.ops.delete
+      ? ['                  <button type="button" class="ui-link-danger" (click)="remove.emit(item.id)">Delete</button>']
+      : []),
+  ];
+  const actionsHeader = actions.length > 0
+    ? '\n            <th scope="col"><span class="ui-sr-only">Actions</span></th>'
     : '';
-  const actionsCell = [
-    detailsLink,
-    showActions
-      ? `              @if (!readOnly()) {
-              <td class="px-3 py-2">
-                <div class="flex justify-end gap-3">
-${actionButtons.join('\n')}
+  const actionsCell = actions.length > 0
+    ? `
+              <td class="ui-cell-actions">
+                <div class="ui-row-actions">
+${actions.join('\n')}
                 </div>
-              </td>
-              }`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const outputs = [];
-  if (showActions || isPublic) outputs.push('  readonly readOnly = input(false);');
-  if (ctx.ops.update) outputs.push('  readonly edit = output<string>();');
-  if (ctx.ops.delete) outputs.push('  readonly remove = output<string>();');
-  if (ctx.ops.restore) outputs.push('  readonly restore = output<string>();');
+              </td>`
+    : '';
 
   const display = displaySupport(ctx, columns);
-  const imports = [...(isPublic ? ['RouterLink'] : []), ...display.components];
+  const imports = [...(ctx.ops.update ? ['RouterLink'] : []), ...display.components];
 
-  return `import { Component, input${showActions ? ', output' : ''} } from "@angular/core";
-${isPublic ? 'import { RouterLink } from "@angular/router";\n' : ''}${display.imports}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
+  return `import { Component, input${ctx.ops.delete ? ', output' : ''} } from "@angular/core";
+${ctx.ops.update ? 'import { RouterLink } from "@angular/router";\n' : ''}${display.imports}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
 
 @Component({
   selector: "app-${ctx.kebab}-table",
   standalone: true,
 ${imports.length ? `  imports: [${imports.join(', ')}],\n` : ''}  template: \`
-    @if (items().length === 0) {
-      <p class="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
-        No ${ctx.enPlural.toLowerCase()} found.
-      </p>
-    } @else {
-      <div class="overflow-x-auto rounded-md border border-zinc-200">
-        <table class="min-w-full divide-y divide-zinc-200 text-sm">
-          <thead class="bg-zinc-50 text-zinc-700">
+    <div class="ui-table-wrap" [attr.aria-busy]="loading()">
+      <table class="ui-table">
+        <thead>
+          <tr>
+${headerCells}${actionsHeader}
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of items(); track item.id) {
             <tr>
-${headerCells}
-${actionsHeader}
+${bodyCells}${actionsCell}
             </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-100 bg-white text-zinc-900">
-            @for (item of items(); track item.id) {
-              <tr>
-${bodyCells}
-${actionsCell}
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    }
+          }
+        </tbody>
+      </table>
+    </div>
   \`,
 })
 export class ${ctx.Singular}TableComponent {
-${display.members}  readonly items = input<${ctx.Singular}[]>([]);
-${outputs.join('\n')}
-}
+${display.members}  readonly items = input.required<${ctx.Singular}[]>();
+  readonly loading = input(false);
+${ctx.ops.delete ? '  readonly remove = output<string>();\n' : ''}}
 `;
 }
 
 function renderFiltersComponent(ctx) {
-  return `import { Component, output, signal } from "@angular/core";
+  const label = `Search ${ctx.enPlural.toLowerCase()}`;
+  return `import { Component, input, linkedSignal, output } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 
 @Component({
@@ -1376,202 +1396,278 @@ import { FormsModule } from "@angular/forms";
   standalone: true,
   imports: [FormsModule],
   template: \`
-    <form
-      class="flex flex-wrap items-end gap-3"
-      (ngSubmit)="apply()"
-    >
-      <label class="flex min-w-[16rem] flex-1 flex-col gap-1 text-sm text-zinc-800">
-        Search
+    <form class="ui-toolbar" role="search" (ngSubmit)="searched.emit(term().trim())">
+      <div class="ui-searchbox">
         <input
           type="search"
-          class="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
-          placeholder="Search ${ctx.enPlural.toLowerCase()}..."
+          name="search"
+          class="ui-input"
+          aria-label="${label}"
+          placeholder="${label}"
           [ngModel]="term()"
           (ngModelChange)="term.set($event)"
-          name="search"
         />
-      </label>
-      <button
-        type="submit"
-        class="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
-      >
-        Apply
-      </button>
+        <button type="submit" class="ui-btn ui-btn-ghost">Search</button>
+      </div>
     </form>
   \`,
 })
 export class ${ctx.Singular}FiltersComponent {
-  protected readonly term = signal("");
+  readonly value = input("");
   readonly searched = output<string>();
 
-  protected apply(): void {
-    this.searched.emit(this.term().trim());
-  }
+  protected readonly term = linkedSignal(() => this.value());
 }
 `;
 }
 
-function renderListPage(ctx) {
-  const tableBindings = ['[items]="items()"'];
-  if (ctx.surface.public || ctx.ops.update || ctx.ops.delete || ctx.ops.restore) {
-    tableBindings.push('[readOnly]="isPublic"');
-  }
-  if (ctx.ops.update) tableBindings.push('(edit)="edit($event)"');
-  if (ctx.ops.delete) tableBindings.push('(remove)="remove($event)"');
-  if (ctx.ops.restore) tableBindings.push('(restore)="restore($event)"');
+function renderListPage(ctx, { isPublic }) {
+  const { Singular, Plural, kebab, ops, usesNgRx } = ctx;
+  const plural = ctx.enPlural.toLowerCase();
+  const singular = ctx.enSingular.toLowerCase();
+  const canCreate = ops.create && !isPublic;
+  const canDelete = ops.delete && !isPublic;
+  const canRestore = ops.restore && canDelete;
+  const view = arrangeFields(ctx.fields);
+  const display = isPublic ? displaySupport(ctx, recordFields(view)) : { components: [], imports: '', members: '' };
+  const shared = (name, file) => `import { ${name} } from "../../../../shared/components/${file}.component";`;
 
-  const createButton = ctx.ops.create
-    ? `        @if (!isPublic) {
-        <button
-          type="button"
-          class="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white"
-          (click)="create()"
-        >
-          Create ${ctx.enSingular}
-        </button>
-        }`
+  const storeImports = renderStoreImports(
+    ctx,
+    ['Error', 'Items', 'Pagination', 'Status'].map((name) => `select${Singular}${name}`),
+    { actions$: canDelete },
+  );
+  const componentImports = [
+    ...(canCreate || isPublic ? ['RouterLink'] : []),
+    'EmptyStateComponent',
+    ...(canDelete ? ['ModalComponent'] : []),
+    ...(isPublic ? display.components : ['PageHeaderComponent']),
+    'PagerComponent',
+    ...(ops.search ? [`${Singular}FiltersComponent`] : []),
+    ...(isPublic ? [] : [`${Singular}TableComponent`]),
+  ];
+
+  const thumbnail = view.image
+    ? `
+              @if (${view.image.imageId}; as fileId) {
+                <app-stored-image class="ui-thumb" [fileId]="fileId" />
+              }`
+    : '';
+  const facts = view.summary.length > 0
+    ? `
+                <dl class="ui-record-facts">
+${renderFacts(view.summary, '                  ')}
+                </dl>`
+    : '';
+  const results = isPublic
+    ? `        <ul class="ui-records" [attr.aria-busy]="loading()">
+          @for (item of items(); track item.id) {
+            <li>${thumbnail}
+              <div>
+                <h2><a [routerLink]="['/${ctx.kebabPlural}', item.id]">${titleText(view, ctx)}</a></h2>${facts}
+              </div>
+            </li>
+          }
+        </ul>`
+    : `        <app-${kebab}-table [items]="items()" [loading]="loading()"${canDelete ? ' (remove)="pendingId.set($event)"' : ''} />`;
+
+  const header = isPublic
+    ? `      <header class="ui-public-header">
+        <h1>${ctx.enPlural}</h1>
+      </header>`
+    : canCreate
+      ? `      <app-page-header title="${ctx.enPlural}">
+        <a routerLink="${ctx.listUrl}/create" class="ui-btn ui-btn-primary">Create ${singular}</a>
+      </app-page-header>`
+      : `      <app-page-header title="${ctx.enPlural}" />`;
+
+  const sections = [
+    header,
+    ...(ops.search ? [`      <app-${kebab}-filters (searched)="onSearch($event)" [value]="term()" />`] : []),
+    `      @if (error(); as message) {
+        <p class="ui-alert" role="alert">
+          {{ message }}
+          <button type="button" class="ui-link-danger" (click)="load()">Try again</button>
+        </p>
+      }`,
+    ...(canRestore
+      ? [
+          `      @if (deletedId(); as id) {
+        <p class="ui-alert-ok" role="status">
+          ${ctx.enSingular} deleted.
+          <button type="button" class="ui-link" (click)="restore(id)">Undo</button>
+        </p>
+      }`,
+        ]
+      : []),
+    `      @if (items().length > 0) {
+${results}
+      } @else if (loading() || (!pagination() && !error())) {
+        <p class="ui-loading" role="status">Loading ${plural}…</p>
+      }${
+        ops.search
+          ? ` @else if (term() && !error()) {
+        <app-empty-state title="No matches" [description]="'Nothing matches “' + term() + '”.'">
+          <button type="button" class="ui-btn ui-btn-ghost" (click)="onSearch('')">Clear search</button>
+        </app-empty-state>
+      }`
+          : ''
+      } @else if (!error()) {
+        <app-empty-state
+          title="No ${plural} yet"
+          description="${
+            isPublic
+              ? 'Published records will appear here.'
+              : canCreate
+                ? `Create the first ${singular} to start this list.`
+                : `${ctx.enPlural} will appear here.`
+          }"
+        />
+      }`,
+    '      <app-pager [pagination]="pagination()" [disabled]="loading()" (pageChange)="goTo($event)" />',
+    ...(canDelete
+      ? [
+          `      @if (pendingId(); as id) {
+        <app-modal labelledBy="delete-${kebab}" (closed)="pendingId.set(null)">
+          <h2 id="delete-${kebab}">Delete ${singular}</h2>
+          <p>${deleteMessage(ctx)}</p>
+          <div class="ui-modal-actions">
+            <button type="button" class="ui-btn ui-btn-ghost" (click)="pendingId.set(null)">Cancel</button>
+            <button type="button" class="ui-btn ui-btn-danger" (click)="remove(id)">Delete</button>
+          </div>
+        </app-modal>
+      }`,
+        ]
+      : []),
+  ];
+
+  const dispatch = (name, payload) =>
+    usesNgRx ? `this.store.dispatch(${Singular}Actions.${name}${Singular}({ ${payload} }));` : `this.store.${name}(${payload});`;
+  const after = (operation, handler) =>
+    usesNgRx
+      ? `    actions$
+      .pipe(ofType(${Singular}Actions.${operation}${Singular}Success), takeUntilDestroyed())
+      .subscribe(${handler});`
+      : `    this.store.${operation === 'delete' ? 'removed$' : 'restored$'}.pipe(takeUntilDestroyed()).subscribe(${handler});`;
+
+  const constructorBody = canDelete
+    ? `
+  constructor() {
+${usesNgRx ? '    const actions$ = inject(Actions);\n' : ''}${after(
+        'delete',
+        `(${canRestore ? (usesNgRx ? '{ id }' : 'id') : ''}) => {
+${canRestore ? '      this.deletedId.set(id);\n' : ''}      if (this.items().length === 0 && this.page > 1) {
+        this.page -= 1;
+      }
+      this.load();
+    }`,
+      )}${
+        canRestore
+          ? `\n${after(
+              'restore',
+              `() => {
+      this.deletedId.set(null);
+      this.load();
+    }`,
+            )}`
+          : ''
+      }
+  }
+`
     : '';
 
-  const methods = [];
-  methods.push(`  private load(): void {
+  const query = `page: this.page, pageSize: PAGE_SIZE${ops.search ? ', search: this.term() || undefined' : ''}`;
+  const methods = [
+    `  load(): void {
     ${
-      ctx.usesNgRx
+      usesNgRx
         ? `this.store.dispatch(
-      ${ctx.Singular}Actions.load${ctx.Plural}({
-        query: {
-          page: this.page,
-          pageSize: this.pageSize,${
-            ctx.ops.search ? '\n          search: this.search ?? undefined,' : ''
-          }
-        },
+      ${Singular}Actions.load${Plural}({
+        query: { ${query} },
       }),
     );`
-        : `this.store.load({
-      page: this.page,
-      pageSize: this.pageSize,${ctx.ops.search ? '\n      search: this.search ?? undefined,' : ''}
-    });`
+        : `this.store.load({ ${query} });`
     }
-  }`);
-  if (ctx.ops.search) {
-    methods.push(`  onSearch(term: string): void {
-    this.search = term || null;
-    this.page = 1;
+  }`,
+    `  goTo(page: number): void {
+    this.page = page;
     this.load();
-  }`);
-  }
-  methods.push(`  previous(): void {
-    if (this.page > 1) {
-      this.page -= 1;
-      this.load();
-    }
-  }`);
-  methods.push(`  next(): void {
-    this.page += 1;
-    this.load();
-  }`);
-  if (ctx.ops.create) {
-    methods.push(`  create(): void {
-    void this.router.navigateByUrl("${ctx.listUrl}/create");
-  }`);
-  }
-  if (ctx.ops.update) {
-    methods.push(`  edit(id: string): void {
-    void this.router.navigateByUrl(\`${ctx.listUrl}/\${id}/edit\`);
-  }`);
-  }
-  if (ctx.ops.delete) {
-    methods.push(`  remove(id: string): void {
-    ${ctx.usesNgRx ? `this.store.dispatch(${ctx.Singular}Actions.delete${ctx.Singular}({ id }));` : 'this.store.delete(id);'}
-  }`);
-  }
-  if (ctx.ops.restore) {
-    methods.push(`  restore(id: string): void {
-    ${ctx.usesNgRx ? `this.store.dispatch(${ctx.Singular}Actions.restore${ctx.Singular}({ id }));` : 'this.store.restore(id);'}
-  }`);
-  }
+  }`,
+    ...(ops.search
+      ? [
+          `  onSearch(term: string): void {
+    this.term.set(term);
+    this.goTo(1);
+  }`,
+        ]
+      : []),
+    ...(canDelete
+      ? [
+          `  remove(id: string): void {
+    this.pendingId.set(null);
+    ${dispatch('delete', 'id')}
+  }`,
+        ]
+      : []),
+    ...(canRestore
+      ? [
+          `  restore(id: string): void {
+    ${dispatch('restore', 'id')}
+  }`,
+        ]
+      : []),
+  ];
 
-  const needsRouter = ctx.ops.create || ctx.ops.update;
-  const routerImport = `import { ActivatedRoute${needsRouter ? ', Router' : ''} } from "@angular/router";\n`;
-  const routerField = `  private readonly route = inject(ActivatedRoute);\n  readonly isPublic = this.route.snapshot.data["readonly"] === true;\n${
-    needsRouter ? '  private readonly router = inject(Router);\n' : ''
-  }`;
+  const signals = [
+    ...(ops.search ? ['  readonly term = signal("");'] : []),
+    ...(canDelete ? ['  readonly pendingId = signal<string | null>(null);'] : []),
+    ...(canRestore ? ['  readonly deletedId = signal<string | null>(null);'] : []),
+  ];
+  const className = isPublic ? `Public${Plural}PageComponent` : `${Plural}PageComponent`;
+  const member = (name, selector) => `  readonly ${name} = ${readStore(ctx, name, `select${Singular}${selector}`)};`;
 
-  const storeImports = renderStoreImports(ctx, [
-    `select${ctx.Singular}Error`,
-    `select${ctx.Singular}Items`,
-    `select${ctx.Singular}Pagination`,
-  ]);
-
-  return `import { Component, OnInit, inject } from "@angular/core";
-${routerImport}${storeImports.framework}${
-    ctx.ops.search
-      ? `import { ${ctx.Singular}FiltersComponent } from "../../components/${ctx.kebab}-filters/${ctx.kebab}-filters.component";\n`
+  return `import { Component, OnInit, computed, inject${signals.length > 0 ? ', signal' : ''} } from "@angular/core";
+${canDelete ? 'import { takeUntilDestroyed } from "@angular/core/rxjs-interop";\n' : ''}${
+    canCreate || isPublic ? 'import { RouterLink } from "@angular/router";\n' : ''
+  }${storeImports.framework}${shared('EmptyStateComponent', 'empty-state')}
+${canDelete ? `${shared('ModalComponent', 'modal')}\n` : ''}${
+    isPublic ? '' : `${shared('PageHeaderComponent', 'page-header')}\n`
+  }${shared('PagerComponent', 'pager')}
+${display.imports}${
+    ops.search
+      ? `import { ${Singular}FiltersComponent } from "../../components/${kebab}-filters/${kebab}-filters.component";\n`
       : ''
-  }import { ${ctx.Singular}TableComponent } from "../../components/${ctx.kebab}-table/${ctx.kebab}-table.component";
-${storeImports.local}
+  }${
+    isPublic
+      ? ''
+      : `import { ${Singular}TableComponent } from "../../components/${kebab}-table/${kebab}-table.component";\n`
+  }${storeImports.local}
+
+const PAGE_SIZE = 10;
 
 @Component({
-  selector: "app-${ctx.kebabPlural}-page",
+  selector: "app-${isPublic ? 'public-' : ''}${ctx.kebabPlural}-page",
   standalone: true,
-  imports: [${ctx.ops.search ? `${ctx.Singular}FiltersComponent, ` : ''}${ctx.Singular}TableComponent],
+  imports: [
+${componentImports.map((name) => `    ${name},`).join('\n')}
+  ],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-10">
-      <header class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="text-3xl font-semibold text-zinc-900">${ctx.enPlural}</h1>
-          <p class="mt-1 text-sm text-zinc-600">
-            {{ isPublic ? "Browse" : "Manage" }} ${ctx.enPlural.toLowerCase()}.
-          </p>
-        </div>
-${createButton}
-      </header>
-
-${ctx.ops.search ? `      <app-${ctx.kebab}-filters (searched)="onSearch($event)" />\n\n` : ''}      @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
-      }
-
-      <app-${ctx.kebab}-table
-        ${tableBindings.join('\n        ')}
-      />
-
-      @if (pagination(); as page) {
-        <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700">
-          <p>
-            Page {{ page.currentPage }} of {{ page.totalPages }} · {{ page.totalCount }} total
-          </p>
-          <div class="flex gap-2">
-            <button
-              type="button"
-              class="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              [disabled]="!page.hasPreviousPage"
-              (click)="previous()"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              class="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              [disabled]="!page.hasNextPage"
-              (click)="next()"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      }
-    </main>
+    <div class="${isPublic ? 'ui-public' : 'ui-page'}">
+${sections.join('\n')}
+    </div>
   \`,
 })
-export class ${ctx.Plural}PageComponent implements OnInit {
-  private readonly store = inject(${ctx.usesNgRx ? 'Store' : `${ctx.Singular}Store`});
-${routerField}
-  readonly items = ${readStore(ctx, 'items', `select${ctx.Singular}Items`)};
-  readonly pagination = ${readStore(ctx, 'pagination', `select${ctx.Singular}Pagination`)};
-  readonly error = ${readStore(ctx, 'error', `select${ctx.Singular}Error`)};
+export class ${className} implements OnInit {
+  private readonly store = inject(${usesNgRx ? 'Store' : `${Singular}Store`});
 
+${display.members}${member('items', 'Items')}
+${member('pagination', 'Pagination')}
+${member('error', 'Error')}
+  private readonly status = ${readStore(ctx, 'status', `select${Singular}Status`)};
+  readonly loading = computed(() => this.status() === "loading");
+${signals.length > 0 ? `${signals.join('\n')}\n` : ''}
   private page = 1;
-  private readonly pageSize = 10;
-${ctx.ops.search ? '  private search: string | null = null;\n' : ''}
+${constructorBody}
   ngOnInit(): void {
     this.load();
   }
@@ -1591,34 +1687,29 @@ function renderCreatePage(ctx) {
   return `import { Component, computed, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { Router } from "@angular/router";
-${storeImports.framework}import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
+${storeImports.framework}import { PageHeaderComponent } from "../../../../shared/components/page-header.component";
+import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
 ${storeImports.local}
 import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model";
 
 @Component({
   selector: "app-create-${ctx.kebab}-page",
   standalone: true,
-  imports: [${ctx.Singular}FormComponent],
+  imports: [PageHeaderComponent, ${ctx.Singular}FormComponent],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
-      <header>
-        <h1 class="text-3xl font-semibold text-zinc-900">Create ${ctx.enSingular}</h1>
-        <p class="mt-1 text-sm text-zinc-600">
-          Fill in the fields below to create a new ${ctx.enSingular.toLowerCase()}.
-        </p>
-      </header>
-
+    <div class="ui-page">
+      <app-page-header title="Create ${ctx.enSingular.toLowerCase()}" />
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
 
       <app-${ctx.kebab}-form
-        submitLabel="Create ${ctx.enSingular}"
+        submitLabel="Create ${ctx.enSingular.toLowerCase()}"
         [submitting]="submitting()"
         (formSubmit)="save($event)"
         (cancelled)="cancel()"
       />
-    </main>
+    </div>
   \`,
 })
 export class Create${ctx.Singular}PageComponent {
@@ -1655,27 +1746,21 @@ function renderEditPage(ctx) {
   return `import { Component, OnInit, computed, inject } from "@angular/core";
 import { takeUntilDestroyed } from "@angular/core/rxjs-interop";
 import { ActivatedRoute, Router } from "@angular/router";
-${storeImports.framework}import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
+${storeImports.framework}import { PageHeaderComponent } from "../../../../shared/components/page-header.component";
+import { ${ctx.Singular}FormComponent } from "../../components/${ctx.kebab}-form/${ctx.kebab}-form.component";
 ${storeImports.local}
 import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model";
 
 @Component({
   selector: "app-edit-${ctx.kebab}-page",
   standalone: true,
-  imports: [${ctx.Singular}FormComponent],
+  imports: [PageHeaderComponent, ${ctx.Singular}FormComponent],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
-      <header>
-        <h1 class="text-3xl font-semibold text-zinc-900">Edit ${ctx.enSingular}</h1>
-        <p class="mt-1 text-sm text-zinc-600">
-          Update the ${ctx.enSingular.toLowerCase()} and save your changes.
-        </p>
-      </header>
-
+    <div class="ui-page">
+      <app-page-header title="Edit ${ctx.enSingular.toLowerCase()}" />
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
-
       @if (selected(); as current) {
         <app-${ctx.kebab}-form
           [model]="current"
@@ -1685,9 +1770,9 @@ import type { Create${ctx.Singular}Input } from "../../models/${ctx.kebab}.model
           (cancelled)="cancel()"
         />
       } @else if (!error()) {
-        <p class="text-sm text-zinc-600">Loading ${ctx.enSingular.toLowerCase()}...</p>
+        <p class="ui-loading" role="status">Loading ${ctx.enSingular.toLowerCase()}…</p>
       }
-    </main>
+    </div>
   \`,
 })
 export class Edit${ctx.Singular}PageComponent implements OnInit {
@@ -1746,54 +1831,54 @@ ${renderLeaveAfterSave(ctx, 'update')}
 }
 
 function renderDetailsPage(ctx) {
+  const singular = ctx.enSingular.toLowerCase();
+  const view = arrangeFields(ctx.fields);
+  const { title, image, details } = view;
   const storeImports = renderStoreImports(ctx, [
     `select${ctx.Singular}Error`,
     `selectSelected${ctx.Singular}`,
   ]);
-  const display = displaySupport(ctx, ctx.fields);
-  const rows = ctx.fields
-    .map(
-      (field) => `          <div>
-            <dt class="text-xs uppercase tracking-wide text-zinc-500">${field.label}</dt>
-            <dd class="mt-1 text-sm text-zinc-900">${tableCellExpression(field)}</dd>
-          </div>`,
-    )
-    .join('\n');
+  const display = displaySupport(ctx, [...ctx.fields, { display: 'date' }]);
+  const picture = image
+    ? `
+            @if (${image.imageId}; as fileId) {
+              <div>
+                <dt>${image.label}</dt>
+                <dd><app-stored-image [fileId]="fileId" ${title ? `[alt]="item.${title.control}${title.nullable ? " ?? ''" : ''}"` : 'alt=""'} /></dd>
+              </div>
+            }`
+    : '';
+  const facts = details.length > 0 ? `\n${renderFacts(details, '            ')}` : '';
 
-  return `import { DatePipe } from "@angular/common";
-import { Component, OnInit, computed, inject } from "@angular/core";
+  return `import { Component, OnInit, computed, inject } from "@angular/core";
 import { ActivatedRoute, RouterLink } from "@angular/router";
 ${storeImports.framework}${display.imports}${storeImports.local}
 
 @Component({
   selector: "app-${ctx.kebab}-details-page",
   standalone: true,
-  imports: [${['DatePipe', 'RouterLink', ...display.components].join(', ')}],
+  imports: [${['RouterLink', ...display.components].join(', ')}],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
-      <header>
-        <p class="text-sm text-zinc-500">
-          <a routerLink="/${ctx.kebabPlural}" class="underline">${ctx.enPlural}</a>
-        </p>
-        <h1 class="mt-4 text-3xl font-semibold text-zinc-900">${ctx.enSingular}</h1>
-      </header>
-
-      @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
-      }
-
+    <div class="ui-public">
+      <a routerLink="/${ctx.kebabPlural}" class="ui-back">All ${ctx.enPlural.toLowerCase()}</a>
       @if (selected(); as item) {
-        <dl class="flex flex-col gap-4">
-${rows}
-          <div>
-            <dt class="text-xs uppercase tracking-wide text-zinc-500">Created</dt>
-            <dd class="mt-1 text-sm text-zinc-900">{{ item.createdAtUtc | date: "medium" }}</dd>
-          </div>
-        </dl>
-      } @else if (!error()) {
-        <p class="text-sm text-zinc-600">Loading ${ctx.enSingular.toLowerCase()}...</p>
+        <article>
+          <header class="ui-public-header">
+            <h1>${titleText(view, ctx)}</h1>
+          </header>
+          <dl class="ui-facts">${picture}${facts}
+            <div>
+              <dt>Added</dt>
+              <dd>{{ formatDate(item.createdAtUtc) }}</dd>
+            </div>
+          </dl>
+        </article>
+      } @else if (error()) {
+        <p class="ui-alert" role="alert">{{ error() }}</p>
+      } @else {
+        <p class="ui-loading" role="status">Loading ${singular}…</p>
       }
-    </main>
+    </div>
   \`,
 })
 export class ${ctx.Singular}DetailsPageComponent implements OnInit {
@@ -1827,7 +1912,9 @@ function renderRoutes(ctx, options = {}) {
     ...(ctx.usesNgRx
       ? [`import { provideEffects } from "@ngrx/effects";`, `import { provideState } from "@ngrx/store";`]
       : []),
-    `import { ${ctx.Plural}PageComponent } from "./pages/${ctx.kebabPlural}-page/${ctx.kebabPlural}-page.component";`,
+    publicOnly
+      ? `import { Public${ctx.Plural}PageComponent } from "./pages/public-${ctx.kebabPlural}-page/public-${ctx.kebabPlural}-page.component";`
+      : `import { ${ctx.Plural}PageComponent } from "./pages/${ctx.kebabPlural}-page/${ctx.kebabPlural}-page.component";`,
   ];
   if (publicOnly) {
     imports.push(
@@ -1859,20 +1946,20 @@ function renderRoutes(ctx, options = {}) {
 
   const children = [
     publicOnly
-      ? `      { path: "", component: ${ctx.Plural}PageComponent, data: { readonly: true } },`
-      : `      { path: "", component: ${ctx.Plural}PageComponent },`,
+      ? `      { path: "", title: "${ctx.enPlural}", component: Public${ctx.Plural}PageComponent },`
+      : `      { path: "", title: "${ctx.enPlural}", component: ${ctx.Plural}PageComponent },`,
   ];
   if (publicOnly) {
-    children.push(`      { path: ":id", component: ${ctx.Singular}DetailsPageComponent },`);
+    children.push(`      { path: ":id", title: "${ctx.enSingular}", component: ${ctx.Singular}DetailsPageComponent },`);
   }
   if (!publicOnly && ctx.ops.create) {
     children.push(
-      `      { path: "create", component: Create${ctx.Singular}PageComponent },`,
+      `      { path: "create", title: "Create ${ctx.enSingular.toLowerCase()}", component: Create${ctx.Singular}PageComponent },`,
     );
   }
   if (!publicOnly && ctx.ops.update) {
     children.push(
-      `      { path: ":id/edit", component: Edit${ctx.Singular}PageComponent },`,
+      `      { path: ":id/edit", title: "Edit ${ctx.enSingular.toLowerCase()}", component: Edit${ctx.Singular}PageComponent },`,
     );
   }
 

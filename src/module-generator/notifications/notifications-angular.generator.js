@@ -1,10 +1,16 @@
-import { isRealtimeClient, modulePaths } from '../modules-orchestrator-helpers.js';
+import { isRealtimeClient, modulePaths, sharedAngularFiles } from '../modules-orchestrator-helpers.js';
 
 export function planNotificationsAngular(config) {
   const paths = modulePaths(config.manifest);
   const base = (...segments) => paths.angularFeature('notifications', ...segments);
   const realtime = isRealtimeClient(config);
   return [
+    ...sharedAngularFiles(
+      config,
+      'components/icon.component.ts',
+      'components/pager.component.ts',
+      'directives/dismiss.directive.ts',
+    ),
     { relativePath: base('models', 'notification.model.ts'), contents: ngModel() },
     { relativePath: base('services', 'notification.service.ts'), contents: ngService() },
     { relativePath: base('store', 'notification.state.ts'), contents: ngState(realtime) },
@@ -45,11 +51,14 @@ export function ngAppConfigUpdate(existing) {
 
 export function ngBellUpdate(existing) {
   const placeholder = /<div class="ui-relative">\s*<button[^>]*\(click\)="notifyOpen[\s\S]*?\n {12}<\/div>/;
-  if (!existing || existing.includes('NotificationBellComponent') || !placeholder.test(existing)) {
+  const actions = /^( *)<div class="ui-top-actions">\r?\n/m;
+  if (!existing || existing.includes('NotificationBellComponent') || !actions.test(existing)) {
     return existing;
   }
-  return `import { NotificationBellComponent } from "../../features/notifications/components/notification-bell/notification-bell.component";\n${existing}`
-    .replace(placeholder, '<app-notification-bell />')
+  const withBell = placeholder.test(existing)
+    ? existing.replace(placeholder, '<app-notification-bell />')
+    : existing.replace(actions, (line, indent) => `${line}${indent}  <app-notification-bell />\n`);
+  return `import { NotificationBellComponent } from "../../features/notifications/components/notification-bell/notification-bell.component";\n${withBell}`
     .replace(/^ *readonly notifyOpen = signal\(false\);\r?\n/m, '')
     .replace(/imports: \[/, 'imports: [NotificationBellComponent, ');
 }
@@ -438,6 +447,8 @@ export const selectNotificationsPagination = createSelector(
 function ngBell() {
   return `import { Component, OnInit, inject, signal } from "@angular/core";
 import { Store } from "@ngrx/store";
+import { IconComponent } from "../../../../shared/components/icon.component";
+import { DismissDirective } from "../../../../shared/directives/dismiss.directive";
 import { NotificationActions } from "../../store/notification.actions";
 import {
   selectNotifications,
@@ -447,50 +458,44 @@ import {
 @Component({
   selector: "app-notification-bell",
   standalone: true,
+  imports: [DismissDirective, IconComponent],
   template: \`
-    <div class="relative">
+    <div class="ui-relative" (appDismiss)="open.set(false)">
       <button
         type="button"
-        class="relative rounded-full p-2 text-zinc-700 hover:bg-zinc-100"
-        aria-label="Notifications"
+        class="ui-icon-btn"
+        [attr.aria-label]="unreadCount() > 0 ? 'Notifications, ' + unreadCount() + ' unread' : 'Notifications'"
+        [attr.aria-expanded]="open()"
         (click)="toggle()"
       >
-        <span aria-hidden="true">🔔</span>
+        <app-icon name="bell" />
         @if (unreadCount() > 0) {
-          <span
-            class="absolute -right-0.5 -top-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-red-600 px-1 text-xs font-medium text-white"
-          >
-            {{ unreadCount() > 99 ? "99+" : unreadCount() }}
-          </span>
+          <span class="ui-count" aria-hidden="true">{{ unreadCount() > 99 ? "99+" : unreadCount() }}</span>
         }
       </button>
 
       @if (open()) {
-        <div
-          class="absolute right-0 z-50 mt-2 w-80 rounded-md border border-zinc-200 bg-white shadow-lg"
-        >
-          <div class="flex items-center justify-between border-b border-zinc-100 px-4 py-2">
-            <span class="text-sm font-medium text-zinc-900">Notifications</span>
-            <button type="button" class="text-xs text-zinc-600 underline" (click)="readAll()">
-              Mark all read
-            </button>
+        <div class="ui-popover">
+          <div class="ui-popover-header">
+            <strong>Notifications</strong>
+            @if (unreadCount() > 0) {
+              <button type="button" class="ui-link" (click)="readAll()">Mark all read</button>
+            }
           </div>
-          <ul class="max-h-96 divide-y divide-zinc-100 overflow-auto">
-            @if (items().length === 0) {
-              <li class="px-4 py-6 text-center text-sm text-zinc-500">
-                You're all caught up.
-              </li>
-            } @else {
+          @if (items().length === 0) {
+            <p class="ui-note">Nothing new.</p>
+          } @else {
+            <ul class="ui-feed">
               @for (item of items(); track item.id) {
-                <li [class]="item.isRead ? 'px-4 py-3' : 'bg-zinc-50 px-4 py-3'">
-                  <button type="button" class="w-full text-left" (click)="read(item.id)">
-                    <p class="text-sm font-medium text-zinc-900">{{ item.title }}</p>
-                    <p class="mt-0.5 text-xs text-zinc-600">{{ item.message }}</p>
+                <li [class.is-unread]="!item.isRead">
+                  <button type="button" (click)="read(item.id)">
+                    <strong>{{ item.title }}</strong>
+                    <span class="ui-note">{{ item.message }}</span>
                   </button>
                 </li>
               }
-            }
-          </ul>
+            </ul>
+          }
         </div>
       }
     </div>
@@ -529,8 +534,11 @@ export class NotificationBellComponent implements OnInit {
 }
 
 function ngPage() {
-  return `import { Component, OnInit, inject } from "@angular/core";
+  return `import { Component, OnInit, computed, inject } from "@angular/core";
 import { Store } from "@ngrx/store";
+import { EmptyStateComponent } from "../../../../shared/components/empty-state.component";
+import { PageHeaderComponent } from "../../../../shared/components/page-header.component";
+import { PagerComponent } from "../../../../shared/components/pager.component";
 import { NotificationActions } from "../../store/notification.actions";
 import {
   selectNotifications,
@@ -541,94 +549,43 @@ import {
 @Component({
   selector: "app-notifications-page",
   standalone: true,
+  imports: [EmptyStateComponent, PageHeaderComponent, PagerComponent],
   template: \`
-    <main class="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
-      <header class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="text-3xl font-semibold text-zinc-900">Notifications</h1>
-          <p class="mt-1 text-sm text-zinc-600">Your recent notifications.</p>
-        </div>
-        <button
-          type="button"
-          class="rounded-md border border-zinc-300 px-4 py-2 text-sm text-zinc-900"
-          (click)="readAll()"
-        >
-          Mark all read
-        </button>
-      </header>
-
+    <div class="ui-page">
+      <app-page-header title="Notifications">
+        @if (hasUnread()) {
+          <button type="button" class="ui-btn ui-btn-ghost" (click)="readAll()">Mark all read</button>
+        }
+      </app-page-header>
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-alert" role="alert">{{ message }}</p>
       }
-
-      @if (items().length === 0) {
-        <p class="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
-          You have no notifications.
-        </p>
-      } @else {
-        <ul class="flex flex-col gap-2">
+      @if (items().length > 0) {
+        <ul class="ui-feed">
           @for (item of items(); track item.id) {
-            <li
-              [class]="
-                item.isRead
-                  ? 'rounded-md border border-zinc-200 px-4 py-3'
-                  : 'rounded-md border border-zinc-300 bg-zinc-50 px-4 py-3'
-              "
-            >
-              <div class="flex items-start justify-between gap-4">
-                <div>
-                  <p class="text-sm font-medium text-zinc-900">{{ item.title }}</p>
-                  <p class="mt-0.5 text-sm text-zinc-600">{{ item.message }}</p>
-                  @if (item.targetUrl) {
-                    <a
-                      [href]="item.targetUrl"
-                      class="mt-1 inline-block text-xs text-zinc-900 underline"
-                    >
-                      Open
-                    </a>
-                  }
-                </div>
+            <li [class.is-unread]="!item.isRead">
+              <div>
+                <strong>{{ item.title }}</strong>
+                <p class="ui-note">{{ item.message }}</p>
+              </div>
+              <div class="ui-row-actions">
+                @if (item.targetUrl) {
+                  <a [href]="item.targetUrl" class="ui-link">Open</a>
+                }
                 @if (!item.isRead) {
-                  <button
-                    type="button"
-                    class="text-xs text-zinc-700 underline"
-                    (click)="read(item.id)"
-                  >
-                    Mark read
-                  </button>
+                  <button type="button" class="ui-link" (click)="read(item.id)">Mark read</button>
                 }
               </div>
             </li>
           }
         </ul>
+      } @else if (pagination()) {
+        <app-empty-state title="No notifications" description="New notifications will appear here." />
+      } @else if (!error()) {
+        <p class="ui-loading" role="status">Loading notifications…</p>
       }
-
-      @if (pagination(); as page) {
-        @if (page.totalPages > 1) {
-          <div class="flex items-center justify-between gap-3 text-sm text-zinc-700">
-            <p>Page {{ page.currentPage }} of {{ page.totalPages }}</p>
-            <div class="flex gap-2">
-              <button
-                type="button"
-                class="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-                [disabled]="!page.hasPreviousPage"
-                (click)="load(page.currentPage - 1)"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                class="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-                [disabled]="!page.hasNextPage"
-                (click)="load(page.currentPage + 1)"
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        }
-      }
-    </main>
+      <app-pager [pagination]="pagination()" (pageChange)="load($event)" />
+    </div>
   \`,
 })
 export class NotificationsPageComponent implements OnInit {
@@ -637,16 +594,13 @@ export class NotificationsPageComponent implements OnInit {
   readonly items = this.store.selectSignal(selectNotifications);
   readonly pagination = this.store.selectSignal(selectNotificationsPagination);
   readonly error = this.store.selectSignal(selectNotificationsError);
+  readonly hasUnread = computed(() => this.items().some((item) => !item.isRead));
 
   ngOnInit(): void {
     this.load(1);
   }
 
   load(page: number): void {
-    if (page < 1) {
-      return;
-    }
-
     this.store.dispatch(
       NotificationActions.loadMine({ query: { page, pageSize: 20 } }),
     );
@@ -668,7 +622,7 @@ function ngRoutes() {
 import { NotificationsPageComponent } from "./pages/notifications-page/notifications-page.component";
 
 export const notificationsRoutes: Routes = [
-  { path: "", component: NotificationsPageComponent },
+  { path: "", title: "Notifications", component: NotificationsPageComponent },
 ];
 `;
 }

@@ -8,7 +8,7 @@ import { AuthFrameComponent } from "../../shared/components/auth-frame.component
   imports: [RouterLink, AuthFrameComponent],
   template: `
     <app-auth-frame title="Create account" description="Set up workspace access for this application.">
-      <form class="ui-form-stack" (submit)="submit($event)">
+      <form class="ui-form-stack" novalidate (submit)="submit($event)">
         <label class="ui-field">
           Name
           <input class="ui-input" type="text" autocomplete="name" [value]="name()" (input)="name.set($any($event.target).value)" />
@@ -22,10 +22,10 @@ import { AuthFrameComponent } from "../../shared/components/auth-frame.component
           <input class="ui-input" type="password" autocomplete="new-password" [value]="password()" (input)="password.set($any($event.target).value)" />
         </label>
         @if (error()) {
-          <p class="ui-error-text">{{ error() }}</p>
+          <p class="ui-alert" role="alert">{{ error() }}</p>
         }
         @if (notice()) {
-          <p class="ui-note">{{ notice() }}</p>
+          <p class="ui-note" role="status">{{ notice() }}</p>
         }
         <button class="ui-btn ui-btn-primary" type="submit" [disabled]="loading()">
           {{ loading() ? "Creating account…" : "Create account" }}
@@ -49,14 +49,14 @@ export class RegisterPageComponent {
     event.preventDefault();
     this.notice.set(null);
     if (!this.name().trim() || !this.email().trim() || this.password().length < 8) {
-      this.error.set("Name, email, and an 8+ character password are required.");
+      this.error.set("Enter your name, your email and a password of at least 8 characters.");
       return;
     }
     this.error.set(null);
     this.loading.set(true);
     window.setTimeout(() => {
       this.loading.set(false);
-      this.notice.set("Enable the auth module to create real accounts.");
+      this.notice.set("Registration is not connected yet. Enable the auth module to use it.");
     }, 400);
   }
 }

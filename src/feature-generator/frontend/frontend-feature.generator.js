@@ -14,10 +14,10 @@ import { planAngularFeatureFiles } from './angular/angular-feature.generator.js'
 import {
   buildAngularGeneratedRoutes,
   buildAngularDashboardNav,
+  buildAngularPublicNav,
 } from './angular/angular-registries.js';
 import { planSharedAngularControls } from './angular/shared-controls.generator.js';
 import { getFrontendFilePath } from '../../utils/project-paths.js';
-import { applyBootstrapClasses } from '../../generators/frontend/bootstrap-classes.js';
 import { emitFrontendLanguage, emitSource, frontendSourceName } from './emit-language.js';
 import { isReduxState } from '../feature-profile.js';
 
@@ -127,10 +127,18 @@ export async function planFrontendFeature(config) {
         update: (existing) => buildAngularDashboardNav(config, existing).contents,
       });
     }
+
+    const publicNavigation = getFrontendFilePath(config, 'src', 'app', 'navigation', 'generated-public-nav.ts');
+    if (config.surface.public && (await pathExists(path.join(config.projectRoot ?? '', publicNavigation)))) {
+      registryUpdates.push({
+        relativePath: publicNavigation,
+        update: (existing) => buildAngularPublicNav(config, existing),
+      });
+    }
   }
 
   return {
-    files: emitFrontendLanguage(applyBootstrapClasses(files, config.frontend?.styling), config),
+    files: emitFrontendLanguage(files, config),
     registryUpdates,
   };
 }

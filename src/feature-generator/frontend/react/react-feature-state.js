@@ -337,5 +337,5 @@ function renderLocalState(ctx, { hasList, hasUpsert, hasMutation }) {
 
 export function deleteMessage(ctx) {
   const question = `Are you sure you want to delete this ${ctx.enSingular.toLowerCase()}?`;
-  return ctx.ops.restore ? `${question} You can restore it later.` : question;
+  return ctx.ops.restore ? `${question} You can undo it right after.` : question;
 }

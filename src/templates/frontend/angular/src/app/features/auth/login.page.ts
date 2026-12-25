@@ -8,7 +8,7 @@ import { AuthFrameComponent } from "../../shared/components/auth-frame.component
   imports: [RouterLink, AuthFrameComponent],
   template: `
     <app-auth-frame title="Sign in" description="Enter your credentials to continue.">
-      <form class="ui-form-stack" (submit)="submit($event)">
+      <form class="ui-form-stack" novalidate (submit)="submit($event)">
         <label class="ui-field">
           Email
           <input class="ui-input" type="email" autocomplete="email" [value]="email()" (input)="email.set($any($event.target).value)" />
@@ -18,17 +18,19 @@ import { AuthFrameComponent } from "../../shared/components/auth-frame.component
           <input class="ui-input" type="password" autocomplete="current-password" [value]="password()" (input)="password.set($any($event.target).value)" />
         </label>
         @if (error()) {
-          <p class="ui-error-text">{{ error() }}</p>
+          <p class="ui-alert" role="alert">{{ error() }}</p>
         }
         @if (notice()) {
-          <p class="ui-note">{{ notice() }}</p>
+          <p class="ui-note" role="status">{{ notice() }}</p>
         }
         <button class="ui-btn ui-btn-primary" type="submit" [disabled]="loading()">
           {{ loading() ? "Signing in…" : "Sign in" }}
         </button>
         <p class="ui-form-foot">
-          Need an account? <a routerLink="/register">Create one</a><br />
-          <a routerLink="/forgot-password">Forgot password</a>
+          <a routerLink="/forgot-password">Forgot password?</a>
+        </p>
+        <p class="ui-form-foot">
+          No account yet? <a routerLink="/register">Create one</a>
         </p>
       </form>
     </app-auth-frame>
@@ -52,7 +54,7 @@ export class LoginPageComponent {
     this.loading.set(true);
     window.setTimeout(() => {
       this.loading.set(false);
-      this.notice.set("Enable the auth module to connect this form to Identity.");
+      this.notice.set("Sign-in is not connected yet. Enable the auth module to use it.");
     }, 400);
   }
 }

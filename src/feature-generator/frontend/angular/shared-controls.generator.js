@@ -1,5 +1,15 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { templatesRoot } from '../../../utils/filesystem.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
+import { readSharedTemplate } from '../react/shared-controls.generator.js';
 import { SAVE_FILE } from '../save-file-source.js';
+
+export function readAngularSharedTemplate(file) {
+  return file === 'utils/format.ts'
+    ? readSharedTemplate(file)
+    : readFileSync(path.join(templatesRoot(), 'frontend/angular/src/app/shared', file), 'utf8');
+}
 
 export function planSharedAngularControls(config = {}) {
   const formsDir = (...segments) =>
@@ -9,6 +19,11 @@ export function planSharedAngularControls(config = {}) {
   const modelsDir = (...segments) => sharedDir('models', ...segments);
 
   return [
+    ...['components/modal.component.ts', 'components/pager.component.ts', 'utils/format.ts'].map((file) => ({
+      relativePath: sharedDir(...file.split('/')),
+      contents: readAngularSharedTemplate(file),
+      writeMode: 'ifMissing',
+    })),
     {
       relativePath: modelsDir('lookup.model.ts'),
       contents: renderLookupModel(),
@@ -101,15 +116,14 @@ import type { LookupOption } from "../../models/lookup.model";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-2 rounded-md border border-zinc-300 bg-white p-3">
+    <div class="ui-choices">
       @if (options().length === 0) {
-        <p class="text-sm text-zinc-500">No options available.</p>
+        <p class="ui-note">Nothing to choose from yet.</p>
       }
       @for (option of options(); track option.value) {
-        <label class="flex items-center gap-2 text-sm text-zinc-800">
+        <label class="ui-check">
           <input
             type="checkbox"
-            class="h-4 w-4 rounded border-zinc-300"
             [checked]="isSelected(option.value)"
             [disabled]="disabled()"
             (change)="toggle(option.value, $any($event.target).checked)"
@@ -187,23 +201,23 @@ const FILES_ENDPOINT = "/api/v1/Files";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-2">
+    <div class="ui-files">
       <input
         [id]="inputId()"
         type="file"
-        class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
+        class="ui-input"
         [accept]="accept()"
         [disabled]="disabled() || uploading()"
         (change)="onFileSelected($event)"
         (blur)="handleBlur()"
       />
       @if (uploading()) {
-        <p class="text-sm text-zinc-500">Uploading...</p>
+        <p class="ui-note" role="status">Uploading…</p>
       } @else if (value(); as fileId) {
         <app-stored-file-link [fileId]="fileId" [label]="fileName() ?? 'Saved file'" />
       }
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-error-text" role="alert">{{ message }}</p>
       }
     </div>
   \`,
@@ -298,27 +312,24 @@ const FILES_ENDPOINT = "/api/v1/Files";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-3">
+    <div class="ui-files">
       @if (value(); as fileId) {
-        <app-stored-image
-          class="block h-32 w-32 overflow-hidden rounded-md border border-zinc-200"
-          [fileId]="fileId"
-        />
+        <app-stored-image class="ui-thumb ui-thumb-lg" [fileId]="fileId" />
       }
       <input
         [id]="inputId()"
         type="file"
         accept="image/*"
-        class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
+        class="ui-input"
         [disabled]="disabled() || uploading()"
         (change)="onFileSelected($event)"
         (blur)="handleBlur()"
       />
       @if (uploading()) {
-        <p class="text-sm text-zinc-500">Uploading...</p>
+        <p class="ui-note" role="status">Uploading…</p>
       }
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-error-text" role="alert">{{ message }}</p>
       }
     </div>
   \`,
@@ -409,37 +420,34 @@ const FILES_ENDPOINT = "/api/v1/Files";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-3">
+    <div class="ui-files">
       <input
         [id]="inputId()"
         type="file"
         multiple
-        class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
+        class="ui-input"
         [accept]="images() ? 'image/*' : '*/*'"
         [disabled]="disabled() || uploading()"
         (change)="onFilesSelected($event)"
         (blur)="onTouched()"
       />
       @if (uploading()) {
-        <p class="text-sm text-zinc-500">Uploading...</p>
+        <p class="ui-note" role="status">Uploading…</p>
       }
       @if (error(); as message) {
-        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+        <p class="ui-error-text" role="alert">{{ message }}</p>
       }
-      <ul class="flex flex-wrap gap-3">
+      <ul class="ui-files">
         @for (file of files(); track file.id) {
-          <li class="flex items-center gap-2 text-sm text-zinc-800">
+          <li>
             @if (images()) {
-              <app-stored-image
-                class="block h-20 w-20 overflow-hidden rounded-md border border-zinc-200"
-                [fileId]="file.id"
-              />
+              <app-stored-image class="ui-thumb" [fileId]="file.id" />
             } @else {
               <app-stored-file-link [fileId]="file.id" [label]="file.name" />
             }
             <button
               type="button"
-              class="text-xs text-red-600 underline"
+              class="ui-link-danger"
               [disabled]="disabled()"
               [attr.aria-label]="'Remove ' + file.name"
               (click)="remove(file.id)"
@@ -546,9 +554,9 @@ import { Component, effect, inject, input, signal } from "@angular/core";
   standalone: true,
   template: \`
     @if (url(); as source) {
-      <img [src]="source" [alt]="alt()" class="h-full w-full object-cover" />
+      <img [src]="source" [alt]="alt()" />
     } @else if (failed()) {
-      <span class="text-xs text-zinc-500">Image unavailable</span>
+      <span class="ui-sr-only">Image unavailable</span>
     }
   \`,
 })
@@ -596,7 +604,7 @@ import { fileNameFrom, saveFile } from "../utils/save-file";
   template: \`
     <button
       type="button"
-      class="text-sm text-zinc-900 underline disabled:opacity-60"
+      class="ui-link"
       [disabled]="loading()"
       (click)="download()"
     >

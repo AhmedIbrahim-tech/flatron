@@ -266,7 +266,7 @@ test('Vite and Angular route visitors to the details page and link to it from th
   const angular = await planFrontendFeature(
     frontendConfig({ library: 'angular', framework: null, state: 'ngrx' }, 'both'),
   );
-  assert.match(joined(angular.files), /path: ":id", component: ProductDetailsPageComponent/);
+  assert.match(joined(angular.files), /path: ":id", title: "Product", component: ProductDetailsPageComponent/);
   assert.match(joined(angular.files), /\[routerLink\]="\['\/products', item\.id\]"/);
 });
 
