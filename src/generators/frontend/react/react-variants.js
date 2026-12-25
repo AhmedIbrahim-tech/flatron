@@ -457,8 +457,7 @@ export function CategoryForm({
 
   return (
     <form
-      className="ui-card"
-      style={{ margin: "1.2rem 0" }}
+      className="ui-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (!name.trim()) return;
@@ -473,9 +472,11 @@ export function CategoryForm({
         Description
         <textarea className="ui-input" rows={3} value={description} onChange={(event) => setDescription(event.target.value)} />
       </label>
-      <button type="submit" className="ui-btn ui-btn-primary" disabled={disabled}>
-        {submitLabel}
-      </button>
+      <div className="ui-form-actions">
+        <button type="submit" className="ui-btn ui-btn-primary" disabled={disabled}>
+          {submitLabel}
+        </button>
+      </div>
     </form>
   );
 }
@@ -493,13 +494,12 @@ export default function CreateCategoryPage() {
   const { status, error, create } = useCategoriesController();
 
   return (
-    <main className="ui-container ui-page" style={{ paddingTop: "2.5rem", paddingBottom: "3.5rem" }}>
+    <div className="ui-page ui-sample">
       <PageHeader
         title="Create category"
-        description="Add a category name and optional description."
         actions={
           <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
-            Back to list
+            Back to categories
           </AppLink>
         }
       />
@@ -507,7 +507,7 @@ export default function CreateCategoryPage() {
       {status === "failed" && error ? <ErrorState description={error} /> : null}
 
       <CategoryForm submitLabel="Save category" disabled={status === "loading"} onSubmit={create} />
-    </main>
+    </div>
   );
 }
 `;
@@ -534,19 +534,18 @@ export default function EditCategoryPage({ id }: { id: string }) {
   }, [id, loadById]);
 
   return (
-    <main className="ui-container ui-page" style={{ paddingTop: "2.5rem", paddingBottom: "3.5rem" }}>
+    <div className="ui-page ui-sample">
       <PageHeader
         title="Edit category"
-        description="Update the category name or description."
         actions={
           <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
-            Back to list
+            Back to categories
           </AppLink>
         }
       />
 
       {status === "failed" && error ? <ErrorState description={error} /> : null}
-      {status === "loading" && !category ? <LoadingState description="Loading category…" /> : null}
+      {status === "loading" && !category ? <LoadingState title="Loading category…" /> : null}
 
       {category ? (
         <CategoryForm
@@ -559,7 +558,7 @@ export default function EditCategoryPage({ id }: { id: string }) {
       ) : status !== "loading" ? (
         <EmptyState title="Category not loaded" description="Open a category from the list to edit it." />
       ) : null}
-    </main>
+    </div>
   );
 }
 `;

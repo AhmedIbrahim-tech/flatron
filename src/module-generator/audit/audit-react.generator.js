@@ -1,4 +1,4 @@
-import { isNext, modulePaths } from '../modules-orchestrator-helpers.js';
+import { isNext, modulePaths, sharedReactFiles } from '../modules-orchestrator-helpers.js';
 
 export function planAuditReact(config, reactState = 'redux') {
   const paths = modulePaths(config.manifest);
@@ -35,6 +35,7 @@ export function planAuditReact(config, reactState = 'redux') {
 
   files.push(
     { relativePath: mod('pages', 'AuditDashboardPage.tsx'), contents: reactAuditPage() },
+    ...sharedReactFiles(config, 'components/Modal.tsx', 'components/Pager.tsx', 'utils/format.ts'),
     { relativePath: mod('index.ts'), contents: reactAuditIndex(reactState) },
   );
 
@@ -252,6 +253,11 @@ function reactAuditPage() {
   return `"use client";
 
 import { useEffect, useState } from "react";
+import { EmptyState } from "@/shared/components/empty-state/EmptyState";
+import { Modal } from "@/shared/components/Modal";
+import { PageHeader } from "@/shared/components/common/PageHeader";
+import { Pager } from "@/shared/components/Pager";
+import { formatDate } from "@/shared/utils/format";
 import { useAuditLogsController } from "../hooks/useAuditLogsController";
 
 const PAGE_SIZE = 20;
@@ -263,6 +269,10 @@ function formatChanges(json: string): string {
   } catch {
     return json;
   }
+}
+
+function shortId(id: string | null | undefined) {
+  return id ? id.slice(0, 8) : "—";
 }
 
 export default function AuditDashboardPage() {
@@ -281,40 +291,33 @@ export default function AuditDashboardPage() {
     });
   }, [load, query]);
 
-  const goToPage = (page: number) => setQuery((current) => ({ ...current, page }));
-
   return (
-    <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
-      <header>
-        <h1 className="text-3xl font-semibold text-zinc-900">Audit Trail</h1>
-        <p className="mt-1 text-sm text-zinc-600">
-          Review entity changes. Sensitive values are redacted at capture time.
-        </p>
-      </header>
-
+    <div className="ui-page">
+      <PageHeader title="Audit trail" description="Sensitive values are redacted before they are stored." />
       <form
-        className="flex flex-wrap items-end gap-3"
+        className="ui-toolbar"
+        role="search"
         onSubmit={(event) => {
           event.preventDefault();
           setQuery({ page: 1, entityName: entityName.trim(), action });
         }}
       >
-        <label className="flex flex-col gap-1 text-sm text-zinc-800">
+        <label className="ui-field">
           Entity
           <input
             type="text"
             value={entityName}
             onChange={(event) => setEntityName(event.target.value)}
-            placeholder="e.g. Product"
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+            placeholder="Product"
+            className="ui-input"
           />
         </label>
-        <label className="flex flex-col gap-1 text-sm text-zinc-800">
+        <label className="ui-field">
           Action
           <select
             value={action}
             onChange={(event) => setAction(event.target.value)}
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+            className="ui-input"
           >
             {ACTIONS.map((value) => (
               <option key={value || "all"} value={value}>
@@ -323,108 +326,88 @@ export default function AuditDashboardPage() {
             ))}
           </select>
         </label>
-        <button
-          type="submit"
-          className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
-        >
-          Apply
+        <button type="submit" className="ui-btn ui-btn-ghost">
+          Filter
         </button>
       </form>
-
       {error ? (
-        <p className="text-sm text-red-600" role="alert">
+        <p className="ui-alert" role="alert">
           {error}
         </p>
       ) : null}
-
-      {isLoading ? (
-        <p className="text-sm text-zinc-600">Loading audit logs...</p>
-      ) : (
-        <div className="overflow-x-auto rounded-md border border-zinc-200">
-          <table className="min-w-full divide-y divide-zinc-200 text-sm">
-            <thead className="bg-zinc-50 text-zinc-700">
+      {!pagination && !error ? (
+        <p className="ui-loading" role="status">
+          Loading the audit trail…
+        </p>
+      ) : items.length > 0 ? (
+        <div className="ui-table-wrap" aria-busy={isLoading}>
+          <table className="ui-table">
+            <thead>
               <tr>
-                <th scope="col" className="px-3 py-2 text-left font-medium">When</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Entity</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Entity Id</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">Action</th>
-                <th scope="col" className="px-3 py-2 text-left font-medium">User</th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">Details</th>
+                <th scope="col">Entity</th>
+                <th scope="col">Action</th>
+                <th scope="col">When</th>
+                <th scope="col">Record</th>
+                <th scope="col">User</th>
+                <th scope="col">
+                  <span className="ui-sr-only">Details</span>
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100 bg-white text-zinc-900">
+            <tbody>
               {items.map((log) => (
                 <tr key={log.id}>
-                  <td className="px-3 py-2">{log.createdAtUtc}</td>
-                  <td className="px-3 py-2">{log.entityName}</td>
-                  <td className="px-3 py-2">{log.entityId}</td>
-                  <td className="px-3 py-2">{log.action}</td>
-                  <td className="px-3 py-2">{log.userId ?? "—"}</td>
-                  <td className="px-3 py-2 text-right">
-                    <button
-                      type="button"
-                      className="text-sm text-zinc-900 underline"
-                      onClick={() => void loadById(log.id)}
-                    >
-                      View
-                    </button>
+                  <td data-label="Entity">{log.entityName}</td>
+                  <td data-label="Action">
+                    <span className={log.action === "Deleted" ? "ui-tag-danger" : "ui-tag"}>
+                      {log.action}
+                    </span>
+                  </td>
+                  <td data-label="When" className="ui-nowrap">{formatDate(log.createdAtUtc)}</td>
+                  <td data-label="Record" title={log.entityId}>{shortId(log.entityId)}</td>
+                  <td data-label="User" title={log.userId ?? undefined}>{shortId(log.userId)}</td>
+                  <td className="ui-cell-actions">
+                    <div className="ui-row-actions">
+                      <button
+                        type="button"
+                        className="ui-link"
+                        onClick={() => void loadById(log.id)}
+                      >
+                        View
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      ) : error ? null : (
+        <EmptyState
+          title="No changes recorded"
+          description="Creating, editing or deleting a record adds an entry here."
+        />
       )}
-
       {pagination ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700">
-          <p>
-            Page {pagination.currentPage} of {pagination.totalPages} ·{" "}
-            {pagination.totalCount} total
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              disabled={!pagination.hasPreviousPage || isLoading}
-              onClick={() => goToPage(Math.max(1, query.page - 1))}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              disabled={!pagination.hasNextPage || isLoading}
-              onClick={() => goToPage(query.page + 1)}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <Pager
+          pagination={pagination}
+          disabled={isLoading}
+          onPageChange={(page) => setQuery((current) => ({ ...current, page }))}
+        />
       ) : null}
-
-      {selected ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-2xl rounded-md bg-white p-6 shadow-lg">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-zinc-900">
-                {selected.entityName} · {selected.action}
-              </h2>
-              <button
-                type="button"
-                className="text-sm text-zinc-600 underline"
-                onClick={clearSelected}
-              >
-                Close
-              </button>
-            </div>
-            <pre className="mt-4 max-h-96 overflow-auto rounded-md bg-zinc-50 p-4 text-xs text-zinc-800">
-              {formatChanges(selected.changesJson)}
-            </pre>
-          </div>
+      <Modal open={selected !== null} onClose={clearSelected} labelledBy="audit-entry-title">
+        <h2 id="audit-entry-title">
+          {selected?.entityName} {selected?.action.toLowerCase()}
+        </h2>
+        <p>{formatDate(selected?.createdAtUtc)}</p>
+        <pre className="ui-modal-body ui-code">{formatChanges(selected?.changesJson ?? "")}</pre>
+        <div className="ui-modal-actions">
+          <button type="button" className="ui-btn ui-btn-ghost" onClick={clearSelected}>
+            Close
+          </button>
         </div>
-      ) : null}
-    </main>
+      </Modal>
+    </div>
   );
 }
 `;

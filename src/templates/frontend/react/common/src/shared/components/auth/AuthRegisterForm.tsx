@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import type { ReactElement } from "react";
+import { useState, type FormEvent, type ReactElement } from "react";
 import type { AppLinkProps } from "@/shared/navigation/app-link";
 
 type AuthRegisterFormProps = {
@@ -20,14 +19,14 @@ export function AuthRegisterForm({ Link }: AuthRegisterFormProps) {
     event.preventDefault();
     setNotice(null);
     if (!name.trim() || !email.trim() || password.length < 8) {
-      setError("Name, email, and an 8+ character password are required.");
+      setError("Enter your name, your email and a password of at least 8 characters.");
       return;
     }
     setError(null);
     setLoading(true);
     await new Promise((resolve) => setTimeout(resolve, 400));
     setLoading(false);
-    setNotice("Enable the auth module to create real accounts.");
+    setNotice("Registration is not connected yet. Add the auth module to enable it.");
   }
 
   return (
@@ -62,8 +61,8 @@ export function AuthRegisterForm({ Link }: AuthRegisterFormProps) {
           onChange={(event) => setPassword(event.target.value)}
         />
       </label>
-      {error ? <p className="ui-error-text">{error}</p> : null}
-      {notice ? <p className="ui-note">{notice}</p> : null}
+      {error ? <p className="ui-alert" role="alert">{error}</p> : null}
+      {notice ? <p className="ui-note" role="status">{notice}</p> : null}
       <button className="ui-btn ui-btn-primary" type="submit" disabled={loading}>
         {loading ? "Creating account…" : "Create account"}
       </button>

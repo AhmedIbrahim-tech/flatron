@@ -7,6 +7,7 @@ type ConfirmState = {
   open: boolean;
   title: string;
   message: string;
+  confirmLabel?: string;
   resolve: ((value: boolean) => void) | null;
 };
 
@@ -21,9 +22,9 @@ export function useConfirmDialog() {
   const [state, setState] = useState<ConfirmState>(closedState);
 
   const confirm = useCallback(
-    (title: string, message: string) =>
+    (title: string, message: string, confirmLabel?: string) =>
       new Promise<boolean>((resolve) => {
-        setState({ open: true, title, message, resolve });
+        setState({ open: true, title, message, confirmLabel, resolve });
       }),
     [],
   );
@@ -38,6 +39,7 @@ export function useConfirmDialog() {
       open={state.open}
       title={state.title}
       message={state.message}
+      confirmLabel={state.confirmLabel}
       onCancel={() => settle(false)}
       onConfirm={() => settle(true)}
     />

@@ -1,7 +1,7 @@
 {
   "home": {
-    "title": "A professional baseline for the product you are about to build.",
-    "description": "Public pages, a dashboard workspace, and a typed API client — generated as a coherent application instead of a starter screen.",
+    "title": "__DISPLAY_NAME__",
+    "description": "Browse the published records, or sign in to manage them.",
     "ctaPrimary": "Open dashboard",
     "ctaSecondary": "Sign in"
   },

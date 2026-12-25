@@ -1,11 +1,11 @@
 "use client";
 
-import { Blocks, Plus, Route, Timer } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { ReactElement } from "react";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
+import { generatedDashboardNav } from "@/navigation/generated-dashboard-nav";
 import { PageHeader } from "@/shared/components/common/PageHeader";
-import { StatCard } from "@/shared/components/cards/StatCard";
 import { EmptyState } from "@/shared/components/empty-state/EmptyState";
+import type { AppLinkProps } from "@/shared/navigation/app-link";
 
 type DashboardHomeProps = {
   productName: string;
@@ -14,47 +14,26 @@ type DashboardHomeProps = {
 
 export function DashboardHome({ productName, Link }: DashboardHomeProps) {
   return (
-    <div>
-      <PageHeader
-        title="Overview"
-        description={`${productName} workspace. Generate features to populate navigation, APIs, and tables.`}
-        actions={
-          <Link href="/categories" className="ui-btn ui-btn-ghost">
-            Categories
-          </Link>
-        }
-      />
-
-      <div className="ui-grid ui-grid-4" style={{ marginBottom: "1.25rem" }}>
-        <StatCard icon={Blocks} label="Generated features" value="—" hint="None yet" />
-        <StatCard icon={Route} label="Surfaces" value="3" hint="Site, dashboard, auth" />
-        <StatCard icon={Timer} label="Recent activity" value="—" hint="Waiting on the first module" />
-        <StatCard icon={Plus} label="Next step" value="Feature" hint="create-fullstack-feature" />
-      </div>
-
-      <div className="ui-grid ui-grid-2">
-        <section className="ui-card">
-          <h3>Quick actions</h3>
-          <p className="ui-note" style={{ margin: "0.35rem 0 1rem" }}>
-            These links stay inside the generated app. They do not invent product data.
-          </p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
-            <Link href="/" className="ui-btn ui-btn-ghost">
-              View public site
-            </Link>
-            <Link href="/categories" className="ui-btn ui-btn-ghost">
-              Open categories
-            </Link>
-            <Link href="/login" className="ui-btn ui-btn-primary">
-              Account
-            </Link>
-          </div>
-        </section>
+    <div className="ui-page">
+      <PageHeader title="Overview" description={`Everything you can manage in ${productName}.`} />
+      {generatedDashboardNav.length === 0 ? (
         <EmptyState
-          title="No activity yet"
-          description="When you generate a feature, list views, permissions, and navigation entries will show up in this workspace."
+          title="Nothing to manage yet"
+          description="Generate a feature and it will be listed here."
         />
-      </div>
+      ) : (
+        <ul className="ui-index ui-index-columns">
+          {generatedDashboardNav.map(({ href, label, icon: Icon }) => (
+            <li key={href}>
+              <Link href={href}>
+                <Icon size={18} aria-hidden="true" />
+                <span>{label}</span>
+                <ArrowRight className="ui-flip" size={16} aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

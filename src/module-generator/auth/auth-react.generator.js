@@ -5,7 +5,8 @@ import { toJavaScriptFile, toJavaScriptFileName } from '../../generators/fronten
 import { ACCESS_TOKEN_MODULE } from '../../generators/frontend/react/react-variants.js';
 import { isCookieAuthMode } from '../../models/backend.js';
 import { planAccountSlot } from '../dashboard/dashboard-shell-slots.js';
-import { modulePaths } from '../modules-orchestrator-helpers.js';
+import { toDisplayName } from '../../utils/naming.js';
+import { modulePaths, sharedReactFiles } from '../modules-orchestrator-helpers.js';
 import {
   mergeReactAuthPage,
   mergeReactDashboardLayout,
@@ -43,7 +44,7 @@ export function planAuthReactModule(config) {
   const framework =
     config?.frontendStrategy?.framework === 'vite' ? 'vite' : 'next';
   const profile = resolveAuthFrontendProfile(config);
-  const ctx = { framework, ...profile };
+  const ctx = { framework, productName: toDisplayName(config.projectName), ...profile };
 
   const moduleBase = paths.reactModule('auth');
   const libApiBase = paths.client('lib', 'api');
@@ -130,6 +131,7 @@ export function planAuthReactModule(config) {
     relativePath: path.join(moduleBase, 'components', 'AuthGate.tsx'),
     contents: renderAuthGate(ctx),
   });
+  files.push(...sharedReactFiles(config, 'hooks/use-popover.ts'));
   files.push({
     relativePath: path.join(moduleBase, 'components', 'AccountMenu.tsx'),
     contents: ACCOUNT_MENU,
@@ -277,7 +279,7 @@ export default function DashboardGroupLayout({
   return (
     <AuthGate>
       <DashboardShell
-        productName="Workspace"
+        productName="${toDisplayName(config.projectName)}"
         pathname={pathname}
         navItems={generatedDashboardNav}
         Link={AppLink}${hasAccountSlot ? '\n        account={<AccountMenu />}' : ''}
@@ -325,20 +327,11 @@ function planViteWiring(config, profile, hasAccountSlot) {
     },
     {
       relativePath: path.join(appBase, 'layouts', 'DashboardLayout.tsx'),
-      contents: `import type { ReactElement } from "react";
-import { Link, Outlet, useLocation } from "react-router-dom";
+      contents: `import { Outlet, useLocation } from "react-router-dom";
 import { DashboardShell } from "@/shared/components/navigation/DashboardShell";
 import { generatedDashboardNav } from "@/navigation/generated-dashboard-nav";
+import { AppLink } from "@/app/navigation/app-link";
 ${hasAccountSlot ? ACCOUNT_MENU_IMPORT : ''}import { AuthGate } from "@/modules/auth/components/AuthGate";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link to={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
 
 export function DashboardLayout() {
   const location = useLocation();
@@ -346,7 +339,7 @@ export function DashboardLayout() {
   return (
     <AuthGate>
       <DashboardShell
-        productName="Workspace"
+        productName="${toDisplayName(config.projectName)}"
         pathname={location.pathname}
         navItems={generatedDashboardNav}
         Link={AppLink}${hasAccountSlot ? '\n        account={<AccountMenu />}' : ''}

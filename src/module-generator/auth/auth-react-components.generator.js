@@ -245,13 +245,14 @@ export const ACCOUNT_MENU = `"use client";
 
 import { useState } from "react";
 import { LogOut, UserRound } from "lucide-react";
+import { usePopover } from "@/shared/hooks/use-popover";
 import { useAuth } from "../hooks/useAuth";
 import { useAuthController } from "../hooks/useAuthController";
 
 export function AccountMenu() {
   const { user } = useAuth();
   const { signOut } = useAuthController();
-  const [open, setOpen] = useState(false);
+  const { ref, open, setOpen } = usePopover();
   const [isSigningOut, setIsSigningOut] = useState(false);
 
   const handleSignOut = async () => {
@@ -261,12 +262,12 @@ export function AccountMenu() {
   };
 
   return (
-    <div className="ui-relative">
+    <div className="ui-relative" ref={ref}>
       <button
         type="button"
-        className="ui-btn ui-btn-ghost"
+        className="ui-btn"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setOpen(!open)}
       >
         <UserRound size={16} />
         Account
@@ -391,7 +392,7 @@ export function LoginForm() {
           {...form.register("email")}
         />
         {form.formState.errors.email ? (
-          <span className="ui-error-text">
+          <span className="ui-error-text" role="alert">
             {form.formState.errors.email.message}
           </span>
         ) : null}
@@ -406,7 +407,7 @@ export function LoginForm() {
           {...form.register("password")}
         />
         {form.formState.errors.password ? (
-          <span className="ui-error-text">
+          <span className="ui-error-text" role="alert">
             {form.formState.errors.password.message}
           </span>
         ) : null}
@@ -417,17 +418,18 @@ export function LoginForm() {
         disabled={isLoading}
         className="ui-btn ui-btn-primary"
       >
-        {isLoading ? "Signing in..." : "Sign in"}
+        {isLoading ? "Signing in…" : "Sign in"}
       </button>
 
       <p className="ui-form-foot">
-        Need an account?{" "}
+        ${nav.linkOpen('"/forgot-password"')}>
+          Forgot password?
+        </Link>
+      </p>
+      <p className="ui-form-foot">
+        No account yet?{" "}
         ${nav.linkOpen('authAppRoutes.register')}>
           Create one
-        </Link>
-        <br />
-        ${nav.linkOpen('"/forgot-password"')}>
-          Forgot password
         </Link>
       </p>
     </form>
@@ -485,7 +487,7 @@ export function RegisterForm() {
           {...form.register("displayName")}
         />
         {form.formState.errors.displayName ? (
-          <span className="ui-error-text">
+          <span className="ui-error-text" role="alert">
             {form.formState.errors.displayName.message}
           </span>
         ) : null}
@@ -500,7 +502,7 @@ export function RegisterForm() {
           {...form.register("email")}
         />
         {form.formState.errors.email ? (
-          <span className="ui-error-text">
+          <span className="ui-error-text" role="alert">
             {form.formState.errors.email.message}
           </span>
         ) : null}
@@ -515,7 +517,7 @@ export function RegisterForm() {
           {...form.register("password")}
         />
         {form.formState.errors.password ? (
-          <span className="ui-error-text">
+          <span className="ui-error-text" role="alert">
             {form.formState.errors.password.message}
           </span>
         ) : null}
@@ -530,7 +532,7 @@ export function RegisterForm() {
           {...form.register("confirmPassword")}
         />
         {form.formState.errors.confirmPassword ? (
-          <span className="ui-error-text">
+          <span className="ui-error-text" role="alert">
             {form.formState.errors.confirmPassword.message}
           </span>
         ) : null}
@@ -541,7 +543,7 @@ export function RegisterForm() {
         disabled={isLoading}
         className="ui-btn ui-btn-primary"
       >
-        {isLoading ? "Creating account..." : "Create account"}
+        {isLoading ? "Creating account…" : "Create account"}
       </button>
 
       <p className="ui-form-foot">
@@ -616,17 +618,18 @@ export function LoginForm() {
         disabled={isLoading}
         className="ui-btn ui-btn-primary"
       >
-        {isLoading ? "Signing in..." : "Sign in"}
+        {isLoading ? "Signing in…" : "Sign in"}
       </button>
 
       <p className="ui-form-foot">
-        Need an account?{" "}
+        ${nav.linkOpen('"/forgot-password"')}>
+          Forgot password?
+        </Link>
+      </p>
+      <p className="ui-form-foot">
+        No account yet?{" "}
         ${nav.linkOpen('authAppRoutes.register')}>
           Create one
-        </Link>
-        <br />
-        ${nav.linkOpen('"/forgot-password"')}>
-          Forgot password
         </Link>
       </p>
     </form>
@@ -728,14 +731,14 @@ export function RegisterForm() {
           required
         />
       </label>
-      {mismatch ? <span className="ui-error-text">Passwords do not match</span> : null}
+      {mismatch ? <span className="ui-error-text" role="alert">Passwords do not match</span> : null}
 
       <button
         type="submit"
         disabled={isLoading}
         className="ui-btn ui-btn-primary"
       >
-        {isLoading ? "Creating account..." : "Create account"}
+        {isLoading ? "Creating account…" : "Create account"}
       </button>
 
       <p className="ui-form-foot">
@@ -751,33 +754,17 @@ export function RegisterForm() {
 }
 
 export function renderLoginPage(ctx = { framework: 'next' }) {
-  const isNext = ctx.framework === 'next';
-  const linkImport = isNext
-    ? 'import Link from "next/link";'
-    : 'import { Link } from "react-router-dom";';
-  const toProp = isNext ? 'href' : 'to';
   return `"use client";
 
-import type { ReactElement } from "react";
-${linkImport}
+import { AppLink } from "@/app/navigation/app-link";
 import { LoginForm } from "../components/LoginForm";
 import { AuthFrame } from "@/shared/components/auth/AuthFrame";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link ${toProp}={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
 
 export default function LoginPage() {
   return (
     <AuthFrame
-      productName="Workspace"
+      productName="${ctx.productName}"
       title="Sign in"
-      description="Enter your credentials to continue."
       Link={AppLink}
     >
       <LoginForm />
@@ -788,33 +775,17 @@ export default function LoginPage() {
 }
 
 export function renderRegisterPage(ctx = { framework: 'next' }) {
-  const isNext = ctx.framework === 'next';
-  const linkImport = isNext
-    ? 'import Link from "next/link";'
-    : 'import { Link } from "react-router-dom";';
-  const toProp = isNext ? 'href' : 'to';
   return `"use client";
 
-import type { ReactElement } from "react";
-${linkImport}
+import { AppLink } from "@/app/navigation/app-link";
 import { RegisterForm } from "../components/RegisterForm";
 import { AuthFrame } from "@/shared/components/auth/AuthFrame";
-import type { AppLinkProps } from "@/shared/navigation/app-link";
-
-function AppLink({ href, className, children, onClick }: AppLinkProps): ReactElement {
-  return (
-    <Link ${toProp}={href} className={className} onClick={onClick}>
-      {children}
-    </Link>
-  );
-}
 
 export default function RegisterPage() {
   return (
     <AuthFrame
-      productName="Workspace"
+      productName="${ctx.productName}"
       title="Create account"
-      description="Set up workspace access for this application."
       Link={AppLink}
     >
       <RegisterForm />

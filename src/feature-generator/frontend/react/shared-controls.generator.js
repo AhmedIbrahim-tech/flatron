@@ -23,7 +23,9 @@ export function planSharedReactControls(config = {}) {
     [componentsBase('StoredImage.tsx'), STORED_IMAGE],
     [componentsBase('StoredFileLink.tsx'), renderStoredFileLink(usesFetchClient(config))],
     [getFrontendFilePath(config, 'src', 'shared', 'utils', 'save-file.ts'), SAVE_FILE],
-    [hooksBase('use-confirm-dialog.tsx'), readConfirmDialogHook()],
+    [hooksBase('use-confirm-dialog.tsx'), readSharedTemplate('hooks/use-confirm-dialog.tsx')],
+    [componentsBase('Pager.tsx'), readSharedTemplate('components/Pager.tsx')],
+    [getFrontendFilePath(config, 'src', 'shared', 'utils', 'format.ts'), readSharedTemplate('utils/format.ts')],
     [hooksBase('use-lookup-options.ts'), USE_LOOKUP_OPTIONS],
     [hooksBase('use-file-upload.ts'), USE_FILE_UPLOAD],
     [formsBase('EnumSelect.tsx'), ENUM_SELECT],
@@ -39,12 +41,9 @@ export function planSharedReactControls(config = {}) {
   }));
 }
 
-function readConfirmDialogHook() {
+export function readSharedTemplate(file) {
   return readFileSync(
-    path.join(
-      templatesRoot(),
-      'frontend/react/common/src/shared/hooks/use-confirm-dialog.tsx',
-    ),
+    path.join(templatesRoot(), 'frontend/react/common/src/shared', file),
     'utf8',
   );
 }
@@ -104,9 +103,7 @@ export function StoredImage({ fileId, alt = "", className }: StoredImageProps) {
   const image = loaded?.fileId === fileId ? loaded : null;
   if (!image?.url) {
     return (
-      <span className="text-xs text-zinc-500">
-        {image ? "Image unavailable" : "Loading..."}
-      </span>
+      <span className={className} role="img" aria-label={image ? "Image unavailable" : "Loading image"} />
     );
   }
   return <img src={image.url} alt={alt} className={className} />;
@@ -151,7 +148,7 @@ export function StoredFileLink({ fileId, label = "Download" }: StoredFileLinkPro
   return (
     <button
       type="button"
-      className="text-sm text-zinc-900 underline disabled:opacity-60"
+      className="ui-link"
       disabled={isLoading}
       onClick={() => void download()}
     >
@@ -308,7 +305,7 @@ export function EnumSelect({
   value,
   onChange,
   options,
-  placeholder = "Select...",
+  placeholder = "Select",
   id,
   disabled,
 }: EnumSelectProps) {
@@ -320,7 +317,7 @@ export function EnumSelect({
       onChange={(event) =>
         onChange(event.target.value === "" ? null : Number(event.target.value))
       }
-      className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+      className="ui-input"
     >
       <option value="">{placeholder}</option>
       {options.map((option) => (
@@ -362,7 +359,7 @@ export function DateTimeField({ value, onChange, id, disabled }: DateTimeFieldPr
       id={id}
       type="datetime-local"
       disabled={disabled}
-      className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+      className="ui-input ui-input-short"
       value={toInputValue(value)}
       onChange={(event) =>
         onChange(event.target.value ? new Date(event.target.value).toISOString() : null)
@@ -389,22 +386,22 @@ export function LookupSelect({
   value,
   onChange,
   endpoint,
-  placeholder = "Select...",
+  placeholder = "Select",
   id,
   disabled,
 }: LookupSelectProps) {
   const { options, error, isLoading } = useLookupOptions(endpoint);
 
   return (
-    <div className="flex flex-col gap-1">
+    <>
       <select
         id={id}
         disabled={disabled || isLoading}
         value={value ?? ""}
         onChange={(event) => onChange(event.target.value || null)}
-        className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+        className="ui-input"
       >
-        <option value="">{isLoading ? "Loading..." : placeholder}</option>
+        <option value="">{isLoading ? "Loading…" : placeholder}</option>
         {options.map((option) => (
           <option key={option.id} value={option.id}>
             {option.displayName}
@@ -412,11 +409,11 @@ export function LookupSelect({
         ))}
       </select>
       {error ? (
-        <p className="text-xs text-red-600" role="alert">
+        <p className="ui-error-text" role="alert">
           {error}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 `;
@@ -449,82 +446,36 @@ export function MultiLookupSelect({
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      {isLoading ? <p className="text-xs text-zinc-500">Loading...</p> : null}
-      <div className="flex flex-wrap gap-2">
-        {options.map((option) => {
-          const checked = value.includes(option.id);
-          return (
-            <label
-              key={option.id}
-              className={
-                checked
-                  ? "flex cursor-pointer items-center gap-2 focus-within:ring-2 focus-within:ring-zinc-500 focus-within:ring-offset-2 rounded-md border border-zinc-900 bg-zinc-900 px-3 py-1.5 text-sm text-white"
-                  : "flex cursor-pointer items-center gap-2 focus-within:ring-2 focus-within:ring-zinc-500 focus-within:ring-offset-2 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-800"
-              }
-            >
-              <input
-                type="checkbox"
-                className="sr-only"
-                checked={checked}
-                disabled={disabled}
-                onChange={() => toggle(option.id)}
-              />
-              {option.displayName}
-            </label>
-          );
-        })}
+    <>
+      {isLoading ? <p className="ui-note">Loading…</p> : null}
+      <div className="ui-choices">
+        {options.map((option) => (
+          <label key={option.id} className="ui-check">
+            <input
+              type="checkbox"
+              checked={value.includes(option.id)}
+              disabled={disabled}
+              onChange={() => toggle(option.id)}
+            />
+            {option.displayName}
+          </label>
+        ))}
       </div>
       {error ? (
-        <p className="text-xs text-red-600" role="alert">
+        <p className="ui-error-text" role="alert">
           {error}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 `;
 
 function renderUploadField(name) {
   const isImage = name === 'ImageUploadField';
-  const list = isImage
-    ? `        <div className="flex flex-wrap gap-3">
-          {entries.map(({ id, file }) => (
-            <div key={id} className="flex flex-col items-center gap-1">
-              <StoredImage
-                fileId={id}
-                alt={file?.fileName}
-                className="h-20 w-20 rounded-md border border-zinc-200 object-cover"
-              />
-              <button
-                type="button"
-                className="text-xs text-red-600 underline"
-                aria-label={file ? \`Remove \${file.fileName}\` : "Remove file"}
-                onClick={() => remove(id)}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-        </div>`
-    : `        <ul className="flex flex-col gap-1">
-          {entries.map(({ id, file }) => (
-            <li
-              key={id}
-              className="flex items-center justify-between rounded-md border border-zinc-200 px-3 py-1.5 text-sm text-zinc-800"
-            >
-              <StoredFileLink fileId={id} label={file?.fileName ?? "Saved file"} />
-              <button
-                type="button"
-                className="text-xs text-red-600 underline"
-                aria-label={file ? \`Remove \${file.fileName}\` : "Remove file"}
-                onClick={() => remove(id)}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>`;
+  const preview = isImage
+    ? '<StoredImage fileId={id} alt={file?.fileName} className="ui-thumb" />'
+    : '<StoredFileLink fileId={id} label={file?.fileName ?? "Saved file"} />';
 
   return `"use client";
 
@@ -580,7 +531,7 @@ export function ${name}(props: ${name}Props) {
   });
 
   return (
-    <div className="flex flex-col gap-2">
+    <>
       <input
         type="file"
         aria-label={props.multiple ? "Choose files" : "Choose file"}
@@ -591,20 +542,34 @@ export function ${name}(props: ${name}Props) {
           void upload(Array.from(event.target.files ?? []));
           event.target.value = "";
         }}
-        className="block text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-1.5 file:text-sm file:text-white"
+        className="ui-input"
       />
       {isUploading ? (
-        <p className="text-xs text-zinc-500">Uploading...</p>
+        <p className="ui-note" role="status">Uploading…</p>
       ) : null}
       {entries.length > 0 ? (
-${list}
+        <ul className="ui-files">
+          {entries.map(({ id, file }) => (
+            <li key={id}>
+              ${preview}
+              <button
+                type="button"
+                className="ui-link-danger"
+                aria-label={file ? \`Remove \${file.fileName}\` : "Remove file"}
+                onClick={() => remove(id)}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {error ? (
-        <p className="text-xs text-red-600" role="alert">
+        <p className="ui-error-text" role="alert">
           {error}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 `;

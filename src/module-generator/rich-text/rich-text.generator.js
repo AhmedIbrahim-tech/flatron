@@ -212,7 +212,7 @@ function renderNode(node: TipTapNode, key: number): ReactNode {
       if (mark.type === "link") {
         const href = safeHref(mark.attrs?.href);
         el = href ? (
-          <a key={\`a-\${key}\`} href={href} className="underline text-zinc-900" rel="noopener noreferrer">
+          <a key={\`a-\${key}\`} href={href} className="ui-link" rel="noopener noreferrer">
             {el}
           </a>
         ) : (
@@ -226,19 +226,19 @@ function renderNode(node: TipTapNode, key: number): ReactNode {
   const children = (node.content ?? []).map((child, index) => renderNode(child, index));
   switch (node.type) {
     case "paragraph":
-      return <p key={key} className="mb-3 text-zinc-800">{children}</p>;
+      return <p key={key}>{children}</p>;
     case "heading":
-      return <h2 key={key} className="mb-3 text-xl font-semibold text-zinc-900">{children}</h2>;
+      return <h2 key={key}>{children}</h2>;
     case "bulletList":
-      return <ul key={key} className="mb-3 list-disc pl-5">{children}</ul>;
+      return <ul key={key}>{children}</ul>;
     case "orderedList":
-      return <ol key={key} className="mb-3 list-decimal pl-5">{children}</ol>;
+      return <ol key={key}>{children}</ol>;
     case "listItem":
       return <li key={key}>{children}</li>;
     case "blockquote":
-      return <blockquote key={key} className="mb-3 border-l-2 border-zinc-300 pl-3 text-zinc-700">{children}</blockquote>;
+      return <blockquote key={key}>{children}</blockquote>;
     case "horizontalRule":
-      return <hr key={key} className="my-4 border-zinc-200" />;
+      return <hr key={key} />;
     case "doc":
       return <div key={key}>{children}</div>;
     default:
@@ -258,9 +258,9 @@ function parseDocument(documentJson: string): TipTapNode | null {
 export function RichTextRenderer({ documentJson }: { documentJson: string }) {
   const doc = parseDocument(documentJson);
   return doc ? (
-    <div className="prose-zinc max-w-none">{renderNode(doc, 0)}</div>
+    <div className="ui-prose">{renderNode(doc, 0)}</div>
   ) : (
-    <p className="text-sm text-zinc-500">Unable to render content.</p>
+    <p className="ui-note">Unable to render content.</p>
   );
 }
 `,
@@ -305,9 +305,7 @@ export function RichTextEditor({ value, onChange }: RichTextEditorProps) {
   });
 
   return (
-    <div className="rounded-md border border-zinc-300 bg-white">
-      <EditorContent editor={editor} className="min-h-[160px] px-3 py-2 text-sm text-zinc-900" />
-    </div>
+    <EditorContent editor={editor} className="ui-input ui-prose ui-editor" />
   );
 }
 `,

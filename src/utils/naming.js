@@ -20,7 +20,7 @@ export function toPascalCase(input) {
     .join('');
 }
 
-function toDisplayName(pascalName) {
+export function toDisplayName(pascalName) {
   return pascalName
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')

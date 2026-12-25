@@ -140,7 +140,7 @@ export async function planAuditModule(config) {
       relativePath: paths.client('navigation', 'generated-dashboard-nav.ts'),
       update: reactDashboardNavUpdate({
         navKey: 'auditLogs',
-        label: 'Audit Trail',
+        label: 'Audit trail',
         href: '/dashboard/audit',
         icon: 'ScrollText',
       }),
@@ -165,10 +165,10 @@ export async function planAuditModule(config) {
         kebabPluralName: 'audit',
         camelName: 'auditLogs',
         camelPluralName: 'auditLogs',
-        pluralName: 'Audit Trail',
+        pluralName: 'Audit trail',
       },
       surface: { dashboard: true, public: false },
-      labels: { enPlural: 'Audit Trail' },
+      labels: { enPlural: 'Audit trail' },
     };
     registryUpdates.push({
       relativePath: paths.client('app', 'router', 'generated-routes.ts'),

@@ -1,4 +1,4 @@
-import { isNext, modulePaths } from '../modules-orchestrator-helpers.js';
+import { isNext, modulePaths, sharedReactFiles } from '../modules-orchestrator-helpers.js';
 
 export function planUsersReact(config, reactState = 'redux') {
   const paths = modulePaths(config.manifest);
@@ -44,6 +44,7 @@ export function planUsersReact(config, reactState = 'redux') {
 
   files.push(
     { relativePath: mod('components', 'UserTable.tsx'), contents: reactTable() },
+    ...sharedReactFiles(config, 'components/Modal.tsx', 'components/Pager.tsx'),
     { relativePath: mod('components', 'UserRolesDialog.tsx'), contents: reactRolesDialog() },
     { relativePath: mod('pages', 'UsersPage.tsx'), contents: reactListPage() },
     { relativePath: mod('index.ts'), contents: reactIndex(reactState) },
@@ -467,58 +468,49 @@ import type { UserSummary } from "../types/user.types";
 
 type UserTableProps = {
   items: UserSummary[];
+  isLoading?: boolean;
   onEditRoles?: (user: UserSummary) => void;
   onToggleActive?: (user: UserSummary) => void;
 };
 
-export function UserTable({ items, onEditRoles, onToggleActive }: UserTableProps) {
-  if (items.length === 0) {
-    return (
-      <p className="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
-        No users found.
-      </p>
-    );
-  }
-
+export function UserTable({ items, isLoading = false, onEditRoles, onToggleActive }: UserTableProps) {
   return (
-    <div className="overflow-x-auto rounded-md border border-zinc-200">
-      <table className="min-w-full divide-y divide-zinc-200 text-sm">
-        <thead className="bg-zinc-50 text-zinc-700">
+    <div className="ui-table-wrap" aria-busy={isLoading}>
+      <table className="ui-table">
+        <thead>
           <tr>
-            <th scope="col" className="px-3 py-2 text-left font-medium">User</th>
-            <th scope="col" className="px-3 py-2 text-left font-medium">Email</th>
-            <th scope="col" className="px-3 py-2 text-left font-medium">Roles</th>
-            <th scope="col" className="px-3 py-2 text-left font-medium">Status</th>
-            <th scope="col" className="px-3 py-2 text-right font-medium">Actions</th>
+            <th scope="col">User</th>
+            <th scope="col">Email</th>
+            <th scope="col">Roles</th>
+            <th scope="col">Status</th>
+            <th scope="col">
+              <span className="ui-sr-only">Actions</span>
+            </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-zinc-100 bg-white text-zinc-900">
+        <tbody>
           {items.map((user) => (
             <tr key={user.id}>
-              <td className="px-3 py-2">{user.userName}</td>
-              <td className="px-3 py-2">{user.email}</td>
-              <td className="px-3 py-2">{user.roles.join(", ") || "—"}</td>
-              <td className="px-3 py-2">
-                <span
-                  className={
-                    user.isActive ? "text-green-700" : "text-red-700"
-                  }
-                >
+              <td data-label="User">{user.userName}</td>
+              <td data-label="Email">{user.email}</td>
+              <td data-label="Roles">{user.roles.join(", ") || "—"}</td>
+              <td data-label="Status">
+                <span className={user.isActive ? "ui-tag-ok" : "ui-tag-danger"}>
                   {user.isActive ? "Active" : "Disabled"}
                 </span>
               </td>
-              <td className="px-3 py-2">
-                <div className="flex justify-end gap-3">
+              <td className="ui-cell-actions">
+                <div className="ui-row-actions">
                   <button
                     type="button"
-                    className="text-sm text-zinc-900 underline"
+                    className="ui-link"
                     onClick={() => onEditRoles?.(user)}
                   >
                     Roles
                   </button>
                   <button
                     type="button"
-                    className="text-sm text-zinc-700 underline"
+                    className={user.isActive ? "ui-link-danger" : "ui-link"}
                     onClick={() => onToggleActive?.(user)}
                   >
                     {user.isActive ? "Disable" : "Enable"}
@@ -539,6 +531,7 @@ function reactRolesDialog() {
   return `"use client";
 
 import { useState } from "react";
+import { Modal } from "@/shared/components/Modal";
 import type { UserSummary } from "../types/user.types";
 
 type UserRolesDialogProps = {
@@ -565,44 +558,33 @@ export function UserRolesDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-md rounded-md bg-white p-6 shadow-lg">
-        <h2 className="text-lg font-semibold text-zinc-900">
-          Roles for {user.userName}
-        </h2>
-        <div className="mt-4 flex flex-col gap-2">
-          {availableRoles.map((role) => (
-            <label key={role} className="flex items-center gap-2 text-sm text-zinc-800">
-              <input
-                type="checkbox"
-                className="h-4 w-4 rounded border-zinc-300"
-                checked={roles.includes(role)}
-                onChange={() => toggle(role)}
-              />
-              {role}
-            </label>
-          ))}
-        </div>
-        <div className="mt-6 flex justify-end gap-3">
-          <button
-            type="button"
-            className="rounded-md border border-zinc-300 px-4 py-2 text-sm text-zinc-800"
-            onClick={onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white"
-            onClick={() => {
-              void onSave(roles);
-            }}
-          >
-            Save
-          </button>
-        </div>
+    <Modal open onClose={onClose} labelledBy="user-roles-title">
+      <h2 id="user-roles-title">Roles for {user.userName}</h2>
+      <div className="ui-modal-body">
+        {availableRoles.map((role) => (
+          <label key={role} className="ui-check">
+            <input
+              type="checkbox"
+              checked={roles.includes(role)}
+              onChange={() => toggle(role)}
+            />
+            {role}
+          </label>
+        ))}
       </div>
-    </div>
+      <div className="ui-modal-actions">
+        <button type="button" className="ui-btn ui-btn-ghost" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="ui-btn ui-btn-primary"
+          onClick={() => void onSave(roles)}
+        >
+          Save roles
+        </button>
+      </div>
+    </Modal>
   );
 }
 `;
@@ -612,6 +594,9 @@ function reactListPage() {
   return `"use client";
 
 import { useEffect, useState } from "react";
+import { EmptyState } from "@/shared/components/empty-state/EmptyState";
+import { PageHeader } from "@/shared/components/common/PageHeader";
+import { Pager } from "@/shared/components/Pager";
 import { UserTable } from "../components/UserTable";
 import { UserRolesDialog } from "../components/UserRolesDialog";
 import { useUsersController } from "../hooks/useUsersController";
@@ -635,53 +620,44 @@ export default function UsersPage() {
     });
   }, [load, query]);
 
-  const goToPage = (page: number) => setQuery((current) => ({ ...current, page }));
-
   return (
-    <main className="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-10">
-      <header>
-        <h1 className="text-3xl font-semibold text-zinc-900">Users</h1>
-        <p className="mt-1 text-sm text-zinc-600">
-          Search users, manage roles, and enable or disable accounts.
-        </p>
-      </header>
-
+    <div className="ui-page">
+      <PageHeader title="Users" />
       <form
-        className="flex flex-wrap items-end gap-3"
+        className="ui-toolbar"
+        role="search"
         onSubmit={(event) => {
           event.preventDefault();
           setQuery({ page: 1, searchTerm: searchTerm.trim() });
         }}
       >
-        <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-sm text-zinc-800">
-          Search
+        <div className="ui-searchbox">
           <input
             type="search"
+            aria-label="Search users"
+            placeholder="Search users"
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
-            placeholder="Search users..."
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+            className="ui-input"
           />
-        </label>
-        <button
-          type="submit"
-          className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
-        >
-          Apply
-        </button>
+          <button type="submit" className="ui-btn ui-btn-ghost">
+            Search
+          </button>
+        </div>
       </form>
-
       {error ? (
-        <p className="text-sm text-red-600" role="alert">
+        <p className="ui-alert" role="alert">
           {error}
         </p>
       ) : null}
-
-      {isLoading ? (
-        <p className="text-sm text-zinc-600">Loading users...</p>
-      ) : (
+      {!pagination && !error ? (
+        <p className="ui-loading" role="status">
+          Loading users…
+        </p>
+      ) : items.length > 0 ? (
         <UserTable
           items={items}
+          isLoading={isLoading}
           onEditRoles={setRolesTarget}
           onToggleActive={(user) => {
             void update({
@@ -692,33 +668,15 @@ export default function UsersPage() {
             });
           }}
         />
+      ) : error ? null : (
+        <EmptyState title="No users found" description="Try a different name or email address." />
       )}
-
       {pagination ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700">
-          <p>
-            Page {pagination.currentPage} of {pagination.totalPages} ·{" "}
-            {pagination.totalCount} total
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              disabled={!pagination.hasPreviousPage || isLoading}
-              onClick={() => goToPage(Math.max(1, query.page - 1))}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              disabled={!pagination.hasNextPage || isLoading}
-              onClick={() => goToPage(query.page + 1)}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        <Pager
+          pagination={pagination}
+          disabled={isLoading}
+          onPageChange={(page) => setQuery((current) => ({ ...current, page }))}
+        />
       ) : null}
 
       {rolesTarget ? (
@@ -733,7 +691,7 @@ export default function UsersPage() {
           }}
         />
       ) : null}
-    </main>
+    </div>
   );
 }
 `;

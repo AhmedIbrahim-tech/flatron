@@ -1,8 +1,11 @@
 import {
-  PUBLIC_SUMMARY_FIELDS,
+  arrangeFields,
   describeField,
-  renderDefinitions,
-  storedMediaImports,
+  detailImports,
+  displayImports,
+  recordFields,
+  renderDetails,
+  renderRecord,
 } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
@@ -133,19 +136,16 @@ ${methods.join('\n\n')}
 `;
 }
 
-function optionsImport(config, fields) {
-  const constants = [...new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean))];
-  const { kebabPluralName, camelName } = config.feature;
-  return constants.length > 0
-    ? `import { ${constants.join(', ')} } from "@/modules/${kebabPluralName}/types/${camelName}.types";\n`
-    : '';
+function typesModule({ kebabPluralName, camelName }) {
+  return `@/modules/${kebabPluralName}/types/${camelName}.types`;
 }
 
 function renderPublicListPage(config) {
   const { pluralName: Plural, camelName: camel, kebabPluralName: kebabPlural } = config.feature;
   const enPlural = config.labels?.enPlural ?? Plural;
   const plural = enPlural.toLowerCase();
-  const fields = (config.fields ?? []).slice(0, PUBLIC_SUMMARY_FIELDS).map((field) => describeField(field));
+  const view = arrangeFields((config.fields ?? []).map((field) => describeField(field)));
+  const enSingular = config.labels?.enSingular ?? config.feature.singularName;
   const { search: hasSearch, pagination: hasPager } = config.operations;
   const params = [...(hasPager ? ['page'] : []), ...(hasSearch ? ['search'] : [])];
   const readParam = {
@@ -170,50 +170,49 @@ function renderPublicListPage(config) {
 
   const searchForm = hasSearch
     ? `
-      <form action="/${kebabPlural}" className="flex flex-wrap items-end gap-3">
-        <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-sm text-zinc-800">
-          Search
+      <form action="/${kebabPlural}" className="ui-toolbar" role="search">
+        <div className="ui-searchbox">
           <input
+            key={searchTerm}
             type="search"
             name="search"
+            aria-label="Search ${plural}"
+            placeholder="Search ${plural}"
             defaultValue={searchTerm}
-            placeholder="Search ${plural}..."
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+            className="ui-input"
           />
-        </label>
-        <button
-          type="submit"
-          className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
-        >
-          Apply
-        </button>
-      </form>
-`
+          <button type="submit" className="ui-btn ui-btn-ghost">
+            Search
+          </button>
+        </div>
+      </form>`
     : '';
-  const pageLink = (flag, target, label) => `            {result.${flag} ? (
-              <Link
-                href={pageHref(page ${target} 1)}
-                className="rounded-md border border-zinc-300 px-3 py-1.5"
-              >
-                ${label}
-              </Link>
-            ) : null}`;
+  const pageLink = (flag, target, label) => `          {result.${flag} ? (
+            <Link href={pageHref(page ${target} 1)} className="ui-btn ui-btn-ghost">
+              ${label}
+            </Link>
+          ) : null}`;
   const pager = hasPager
     ? `
       {result ? (
-        <nav
-          aria-label="Pages"
-          className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700"
-        >
-          <p>
-            Page {result.currentPage} of {Math.max(1, result.totalPages)} · {result.totalCount} total
-          </p>
-          <div className="flex gap-2">
+        <PagerFrame pagination={result}>
 ${pageLink('hasPreviousPage', '-', 'Previous')}
 ${pageLink('hasNextPage', '+', 'Next')}
-          </div>
-        </nav>
+        </PagerFrame>
       ) : null}`
+    : '';
+  const noMatches = hasSearch
+    ? `searchTerm ? (
+        <EmptyState
+          title="No matches"
+          description={\`No ${plural} match “\${searchTerm}”.\`}
+          action={
+            <Link href="/${kebabPlural}" className="ui-btn ui-btn-ghost">
+              Clear search
+            </Link>
+          }
+        />
+      ) : `
     : '';
   const props = params.length > 0
     ? `{
@@ -225,42 +224,33 @@ ${pageLink('hasNextPage', '+', 'Next')}
 
   return `import Link from "next/link";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedMediaImports(fields)}${optionsImport(config, fields)}
+import { EmptyState } from "@/shared/components/empty-state/EmptyState";
+${hasPager ? 'import { PagerFrame } from "@/shared/components/Pager";\n' : ''}${displayImports(recordFields(view), typesModule(config.feature))}
 export default async function ${Plural}PublicPage(${props}) {
 ${setup.join('\n')}
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-8 px-6 py-16">
-      <header>
-        <h1 className="text-4xl font-semibold text-zinc-900">${enPlural}</h1>
-        <p className="mt-2 text-zinc-600">Browse published ${plural}.</p>
-      </header>
-${searchForm}
+    <div className="ui-public">
+      <header className="ui-public-header">
+        <h1>${enPlural}</h1>
+      </header>${searchForm}
       {!result ? (
-        <p className="text-sm text-red-600" role="alert">
-          ${enPlural} could not be loaded.
+        <p className="ui-alert" role="alert">
+          ${enPlural} could not be loaded. Reload the page to try again.
         </p>
-      ) : items.length === 0 ? (
-        <p className="text-sm text-zinc-600">No ${plural} available.</p>
-      ) : (
-        <ul className="flex flex-col gap-4">
+      ) : items.length > 0 ? (
+        <ul className="ui-records">
           {items.map((item) => (
-            <li key={item.id} className="rounded-md border border-zinc-200 p-4">
-              <dl className="grid gap-3 sm:grid-cols-2">
-${renderDefinitions(fields, '                ')}
-              </dl>
-              <Link
-                href={\`/${kebabPlural}/\${item.id}\`}
-                className="mt-4 inline-block text-sm text-zinc-900 underline"
-              >
-                View details
-              </Link>
-            </li>
+${renderRecord(view, {
+  link: (text) => `<Link href={\`/${kebabPlural}/\${item.id}\`}>${text}</Link>`,
+  singular: enSingular,
+})}
           ))}
         </ul>
-      )}
-${pager}
-    </main>
+      ) : ${noMatches}(
+        <EmptyState title="No ${plural} yet" description="Published ${plural} will appear here." />
+      )}${pager}
+    </div>
   );
 }
 `;
@@ -279,7 +269,7 @@ function renderPublicDetailPage(config) {
   return `import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedMediaImports(fields)}${optionsImport(config, fields)}
+${detailImports(fields, typesModule(config.feature))}
 type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };
@@ -302,32 +292,18 @@ export default async function ${Singular}PublicDetailPage({
   const item = await load${Singular}(id);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-8 px-6 py-16">
-      <header>
-        <p className="text-sm text-zinc-500">
-          <Link href="/${kebabPlural}" className="underline">
-            ${enPlural}
-          </Link>
-        </p>
-        <h1 className="mt-4 text-4xl font-semibold text-zinc-900">${enSingular}</h1>
-      </header>
-
+    <div className="ui-public">
+      <Link href="/${kebabPlural}" className="ui-back">
+        All ${enPlural.toLowerCase()}
+      </Link>
       {item ? (
-        <dl className="flex flex-col gap-4">
-${renderDefinitions(fields, '          ')}
-          <div>
-            <dt className="text-xs uppercase tracking-wide text-zinc-500">Created</dt>
-            <dd className="mt-1 text-sm text-zinc-900">
-              {new Date(item.createdAtUtc).toLocaleString()}
-            </dd>
-          </div>
-        </dl>
+${renderDetails(arrangeFields(fields), enSingular)}
       ) : (
-        <p className="text-sm text-red-600" role="alert">
-          This ${enSingular.toLowerCase()} could not be loaded.
+        <p className="ui-alert" role="alert">
+          This ${enSingular.toLowerCase()} could not be loaded. Reload the page to try again.
         </p>
       )}
-    </main>
+    </div>
   );
 }
 `;

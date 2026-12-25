@@ -240,7 +240,7 @@ const ACTIONS = ["", "Created", "Updated", "Deleted", "Restored"];
   template: \`
     <main class="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-6 py-10">
       <header>
-        <h1 class="text-3xl font-semibold text-zinc-900">Audit Trail</h1>
+        <h1 class="text-3xl font-semibold text-zinc-900">Audit trail</h1>
         <p class="mt-1 text-sm text-zinc-600">
           Review entity changes. Sensitive values are redacted at capture time.
         </p>

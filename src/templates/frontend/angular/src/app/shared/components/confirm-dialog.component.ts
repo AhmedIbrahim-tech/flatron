@@ -5,11 +5,11 @@ import { Component, input, output } from "@angular/core";
   standalone: true,
   template: `
     @if (open()) {
-      <div class="ui-dialog-backdrop" role="dialog" aria-modal="true" [attr.aria-labelledby]="titleId">
-        <div class="ui-dialog">
+      <div class="ui-modal-backdrop" role="dialog" aria-modal="true" [attr.aria-labelledby]="titleId">
+        <div class="ui-modal">
           <h2 [id]="titleId">{{ title() }}</h2>
           <p>{{ message() }}</p>
-          <div class="ui-dialog-actions">
+          <div class="ui-modal-actions">
             <button type="button" class="ui-btn ui-btn-ghost" (click)="cancelled.emit()">
               {{ cancelLabel() }}
             </button>

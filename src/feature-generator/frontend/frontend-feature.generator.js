@@ -6,6 +6,7 @@ import { planNextFeatureFiles } from './react/next-feature.generator.js';
 import { planViteFeatureFiles, buildViteRouteRegistryUpdate } from './react/vite-feature.generator.js';
 import {
   reactDashboardNavUpdate,
+  reactPublicNavUpdate,
   reactReducerUpdate,
 } from './react/react-registries.js';
 import { planSharedReactControls } from './react/shared-controls.generator.js';
@@ -83,6 +84,23 @@ export async function planFrontendFeature(config) {
           'navigation',
           frontendSourceName(config, 'generated-dashboard-nav.ts'),
         ),
+        update: (existing) => emitSource(updateNavigation(existing), config),
+      });
+    }
+
+    const publicNavigation = getFrontendFilePath(
+      config,
+      'src',
+      'navigation',
+      frontendSourceName(config, 'generated-public-nav.ts'),
+    );
+    if (config.surface.public && (await pathExists(path.join(config.projectRoot ?? '', publicNavigation)))) {
+      const updateNavigation = reactPublicNavUpdate({
+        label: config.labels?.enPlural ?? pluralName,
+        href: `/${kebabPluralName}`,
+      });
+      registryUpdates.push({
+        relativePath: publicNavigation,
         update: (existing) => emitSource(updateNavigation(existing), config),
       });
     }

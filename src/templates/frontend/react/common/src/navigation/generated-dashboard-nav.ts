@@ -11,7 +11,7 @@ export type DashboardNavItem = {
 export const generatedDashboardNav: DashboardNavItem[] = [
   {
     labelKey: "nav.category",
-    label: "Category",
+    label: "Categories",
     href: "/dashboard/category",
     icon: Boxes,
   },

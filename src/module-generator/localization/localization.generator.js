@@ -279,12 +279,17 @@ public sealed record LookupItemDto
       relativePath: paths.reactModule('languages', 'pages', 'LanguagesPage.tsx'),
       writeMode: 'ifMissing',
       contents: `"use client";
+
+import { PageHeader } from "@/shared/components/common/PageHeader";
+
 export default function LanguagesPage() {
   return (
-    <main className="mx-auto max-w-5xl px-6 py-10">
-      <h1 className="text-2xl font-semibold text-zinc-900">Languages</h1>
-      <p className="mt-2 text-sm text-zinc-600">Manage active content languages. Default language is resolved from configuration, not hardcoded.</p>
-    </main>
+    <div className="ui-page">
+      <PageHeader
+        title="Languages"
+        description="Content languages come from the application configuration."
+      />
+    </div>
   );
 }
 `,

@@ -35,7 +35,8 @@ export function toLabel(pascal) {
   return String(pascal)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')
-    .trim();
+    .trim()
+    .replace(/ [A-Z](?=[a-z]|$| )/g, (word) => word.toLowerCase());
 }
 
 function isRequired(field) {
@@ -130,79 +131,93 @@ function plainBinding(view) {
           onChange={(event) => onChange("${camel}", ${next})}${required}`;
 }
 
+function caption(view) {
+  return view.required && !view.nullable ? view.label : `${view.label} <small>(optional)</small>`;
+}
+
 function scalarFormNode(view) {
   if (DATE_TYPES.has(view.type)) {
     return controllerNode({
+      ...view,
       name: view.camel,
-      label: view.label,
-      forms: view.forms,
       control: `            <DateTimeField value={field.value} onChange={field.onChange} />`,
     });
   }
 
+  const { camel } = view;
   const isPlain = view.forms === 'none';
   const error = isPlain
     ? ''
     : `
-      {form.formState.errors.${view.camel}?.message ? (
-        <p className="text-sm text-red-600" role="alert">
-          {form.formState.errors.${view.camel}.message}
-        </p>
-      ) : null}`;
+        {form.formState.errors.${camel}?.message ? (
+          <p id="${camel}-error" className="ui-error-text" role="alert">
+            {form.formState.errors.${camel}.message}
+          </p>
+        ) : null}`;
 
   if (view.type === 'boolean') {
     const binding = isPlain
-      ? `checked={Boolean(values.${view.camel})}
-          onChange={(event) => onChange("${view.camel}", event.target.checked)}`
-      : `{...form.register("${view.camel}")}`;
-    return `      <label className="flex items-center gap-2 text-sm text-zinc-800">
-        <input
-          type="checkbox"
-          className="h-4 w-4 rounded border-zinc-300"
-          ${binding}
-        />
-        ${view.label}
-      </label>${error}`;
+      ? `checked={Boolean(values.${camel})}
+            onChange={(event) => onChange("${camel}", event.target.checked)}`
+      : `{...form.register("${camel}")}`;
+    return `      <div>
+        <label className="ui-check">
+          <input
+            type="checkbox"
+            ${binding}
+          />
+          ${view.label}
+        </label>${error}
+      </div>`;
   }
 
   const binding = isPlain
     ? plainBinding(view)
-    : `{...form.register("${view.camel}"${registerOptions(view)})}`;
+    : `aria-invalid={Boolean(form.formState.errors.${camel})}
+          aria-describedby="${camel}-error"
+          {...form.register("${camel}"${registerOptions(view)})}`;
 
   let openTag;
+  let className = 'ui-input';
   if (NUMERIC_TYPES.has(view.type)) {
     const step = view.type === 'int' || view.type === 'long' ? '1' : 'any';
+    className = 'ui-input ui-input-short';
     openTag = `<input
+          id="${camel}"
           type="number"
           step="${step}"`;
   } else if (view.richText) {
     openTag = `<textarea
+          id="${camel}"
           rows={8}`;
   } else {
     openTag = `<input
+          id="${camel}"
           type="text"`;
   }
 
-  return `      <label className="flex flex-col gap-1 text-sm text-zinc-800">
-        ${view.label}
+  return `      <div className="ui-field">
+        <label htmlFor="${camel}">${caption(view)}</label>
         ${openTag}
-          className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+          className="${className}"
           ${binding}
-        />
-      </label>${error}`;
+        />${error}
+      </div>`;
 }
 
-function controllerNode({ name, label, control, forms, isGroup = false }) {
-  const wrapper = isGroup ? ` role="group" aria-label="${label}"` : '';
-  const caption = isGroup ? `<span>${label}</span>` : `<label htmlFor="${name}">${label}</label>`;
+function controllerNode({ name, control, forms, isGroup = false, ...field }) {
+  const wrapper = isGroup ? ` role="group" aria-label="${field.label}"` : '';
+  const heading = isGroup
+    ? `<span>${caption(field)}</span>`
+    : `<label htmlFor="${name}">${caption(field)}</label>`;
   const labelled = isGroup ? control : control.replace(/<(\w+)(\s+)/, `<$1$2id="${name}"$2`);
 
   if (forms === 'none') {
     const bound = labelled
       .replaceAll('field.value', `values.${name}`)
       .replaceAll('field.onChange', `(value) => onChange(${JSON.stringify(name)}, value)`);
-    return `      <div${wrapper} className="flex flex-col gap-1 text-sm text-zinc-800">
-        ${caption}
+    return `      <div${wrapper} className="ui-field">
+        ${heading}
 ${bound}
       </div>`;
   }
@@ -211,11 +226,11 @@ ${bound}
         control={form.control}
         name="${name}"
         render={({ field, fieldState }) => (
-          <div${wrapper} className="flex flex-col gap-1 text-sm text-zinc-800">
-            ${caption}
+          <div${wrapper} className="ui-field">
+            ${heading}
 ${labelled}
             {fieldState.error ? (
-              <p className="text-sm text-red-600" role="alert">
+              <p className="ui-error-text" role="alert">
                 {fieldState.error.message}
               </p>
             ) : null}
@@ -273,12 +288,10 @@ function baseDescriptor(base) {
       dateTime: false,
     },
     formNode: '',
-    tableLabel: base.label,
-    tableCell: '',
-    tableNeedsOptions: null,
-    publicLabel: base.label,
-    publicValue: '',
-    publicNeedsOptions: null,
+    display: 'text',
+    value: '',
+    cellClass: '',
+    needsOptions: null,
   };
 }
 
@@ -311,12 +324,21 @@ function scalarDescriptor(descriptor, field) {
     descriptor.controls.dateTime = true;
   }
 
+  const path = `item.${descriptor.camel}`;
   if (type === 'boolean') {
-    descriptor.tableCell = `{item.${descriptor.camel} ? "Yes" : "No"}`;
-    descriptor.publicValue = `{item.${descriptor.camel} ? "Yes" : "No"}`;
+    descriptor.display = 'boolean';
+    descriptor.value = `{${path} ? "Yes" : "No"}`;
+  } else if (DATE_TYPES.has(type)) {
+    descriptor.display = 'date';
+    descriptor.cellClass = 'ui-nowrap';
+    descriptor.value = `{formatDate(${path})}`;
+  } else if (NUMERIC_TYPES.has(type)) {
+    descriptor.display = 'number';
+    descriptor.cellClass = 'ui-num';
+    descriptor.value = `{formatNumber(${path})}`;
   } else {
-    descriptor.tableCell = `{item.${descriptor.camel} ?? "—"}`;
-    descriptor.publicValue = `{String(item.${descriptor.camel} ?? "—")}`;
+    descriptor.display = view.richText ? 'richText' : type === 'string' ? 'text' : 'id';
+    descriptor.value = `{${path} || "—"}`;
   }
 
   return descriptor;
@@ -384,9 +406,8 @@ export type ${enumName} = (typeof ${optionsConst})[number]["value"];`;
   descriptor.controls.controller = true;
   descriptor.controls.enumSelect = true;
   descriptor.formNode = controllerNode({
+    ...descriptor,
     name: camel,
-    label: descriptor.label,
-    forms: descriptor.forms,
     control: `            <EnumSelect
               value={field.value}
               onChange={field.onChange}
@@ -395,10 +416,10 @@ export type ${enumName} = (typeof ${optionsConst})[number]["value"];`;
             />`,
   });
 
-  descriptor.tableCell = `{${optionsConst}.find((option) => option.value === item.${camel})?.label ?? "—"}`;
-  descriptor.tableNeedsOptions = optionsConst;
-  descriptor.publicValue = descriptor.tableCell;
-  descriptor.publicNeedsOptions = optionsConst;
+  const optionLabel = `{${optionsConst}.find((option) => option.value === item.${camel})?.label ?? "—"}`;
+  descriptor.display = 'enum';
+  descriptor.value = `<span className="ui-tag">${optionLabel}</span>`;
+  descriptor.needsOptions = optionsConst;
 
   return descriptor;
 }
@@ -429,9 +450,8 @@ function relationshipDescriptor(descriptor, field) {
     descriptor.controls.controller = true;
     descriptor.controls.multiLookupSelect = true;
     descriptor.formNode = controllerNode({
+      ...descriptor,
       name: idsCamel,
-      label,
-      forms: descriptor.forms,
       isGroup: true,
       control: `            <MultiLookupSelect
               value={field.value}
@@ -440,8 +460,8 @@ function relationshipDescriptor(descriptor, field) {
             />`,
     });
 
-    descriptor.tableCell = `{item.${collectionCamel}.map((related) => related.displayName).join(", ") || "—"}`;
-    descriptor.publicValue = descriptor.tableCell;
+    descriptor.display = 'relation';
+    descriptor.value = `{item.${collectionCamel}.map((related) => related.displayName).join(", ") || "—"}`;
     return descriptor;
   }
 
@@ -466,9 +486,8 @@ function relationshipDescriptor(descriptor, field) {
   descriptor.controls.controller = true;
   descriptor.controls.lookupSelect = true;
   descriptor.formNode = controllerNode({
+    ...descriptor,
     name: idCamel,
-    label,
-    forms: descriptor.forms,
     control: `            <LookupSelect
               value={field.value}
               onChange={field.onChange}
@@ -477,8 +496,8 @@ function relationshipDescriptor(descriptor, field) {
             />`,
   });
 
-  descriptor.tableCell = `{item.${displayCamel} ?? "—"}`;
-  descriptor.publicValue = `{item.${displayCamel} ?? "—"}`;
+  descriptor.display = 'relation';
+  descriptor.value = `{item.${displayCamel} ?? "—"}`;
   return descriptor;
 }
 
@@ -490,6 +509,7 @@ function mediaDescriptor(descriptor, field) {
   const { nullable, label } = descriptor;
 
   descriptor.storedMedia = isImage ? 'StoredImage' : 'StoredFileLink';
+  descriptor.display = isImage ? 'image' : 'file';
   descriptor.controls.controller = true;
   if (isImage) {
     descriptor.controls.imageUpload = true;
@@ -527,9 +547,8 @@ function mediaDescriptor(descriptor, field) {
     descriptor.initialLines.push(`        ${idsCamel}: item.${idsCamel},`);
 
     descriptor.formNode = controllerNode({
+      ...descriptor,
       name: idsCamel,
-      label,
-      forms: descriptor.forms,
       isGroup: true,
       control: `            <${componentName}
               value={field.value}
@@ -538,16 +557,22 @@ function mediaDescriptor(descriptor, field) {
             />`,
     });
 
-    descriptor.tableCell = isImage
-      ? `{item.${idsCamel}[0] ? <StoredImage fileId={item.${idsCamel}[0]} className="h-8 w-8 rounded object-cover" /> : "—"}`
-      : `{item.${idsCamel}.length
-                  ? item.${idsCamel}.map((id, index) => (
-                      <span key={id} className="mr-2">
-                        <StoredFileLink fileId={id} label={\`File \${index + 1}\`} />
-                      </span>
-                    ))
-                  : "—"}`;
-    descriptor.publicValue = descriptor.tableCell;
+    descriptor.value = isImage
+      ? `{item.${idsCamel}.length ? (
+                  <span className="ui-choices">
+                    {item.${idsCamel}.map((id) => (
+                      <StoredImage key={id} fileId={id} className="ui-thumb" />
+                    ))}
+                  </span>
+                ) : "—"}`
+      : `{item.${idsCamel}.length ? (
+                  <span className="ui-choices">
+                    {item.${idsCamel}.map((id, index) => (
+                      <StoredFileLink key={id} fileId={id} label={\`File \${index + 1}\`} />
+                    ))}
+                  </span>
+                ) : "—"}`;
+    descriptor.imageId = isImage ? `item.${idsCamel}[0]` : null;
     return descriptor;
   }
 
@@ -562,9 +587,8 @@ function mediaDescriptor(descriptor, field) {
   descriptor.initialLines.push(`        ${idCamel}: item.${idCamel},`);
 
   descriptor.formNode = controllerNode({
+    ...descriptor,
     name: idCamel,
-    label,
-    forms: descriptor.forms,
     isGroup: true,
     control: `            <${componentName}
               value={field.value}
@@ -572,35 +596,124 @@ function mediaDescriptor(descriptor, field) {
             />`,
   });
 
-  descriptor.tableCell = isImage
-    ? `{item.${idCamel} ? <StoredImage fileId={item.${idCamel}} className="h-8 w-8 rounded object-cover" /> : "—"}`
+  descriptor.value = isImage
+    ? `{item.${idCamel} ? <StoredImage fileId={item.${idCamel}} className="ui-thumb" /> : "—"}`
     : `{item.${idCamel} ? <StoredFileLink fileId={item.${idCamel}} /> : "—"}`;
-  descriptor.publicValue = descriptor.tableCell;
+  descriptor.imageId = isImage ? `item.${idCamel}` : null;
   return descriptor;
 }
 
-export const PUBLIC_SUMMARY_FIELDS = 4;
+const TABLE_COLUMNS = 6;
+const SUMMARY_FACTS = 3;
+const COLUMN_ORDER = ['enum', 'relation', 'image', 'number', 'date', 'boolean', 'text', 'id'];
 
-export function renderDefinitions(fields, indent) {
+function mostUseful(fields, limit) {
+  const chosen = fields
+    .filter((field) => COLUMN_ORDER.includes(field.display))
+    .sort((left, right) => COLUMN_ORDER.indexOf(left.display) - COLUMN_ORDER.indexOf(right.display))
+    .slice(0, limit);
+  return fields.filter((field) => chosen.includes(field));
+}
+
+export function arrangeFields(fields) {
+  const title = fields.find((field) => field.display === 'text') ?? null;
+  const rest = fields.filter((field) => field !== title);
+  const image = rest.find((field) => field.display === 'image') ?? null;
+  const columns = [...(title ? [title] : []), ...mostUseful(rest, TABLE_COLUMNS - 1)];
+  return {
+    title,
+    image,
+    columns: columns.length > 0 ? columns : fields.slice(0, TABLE_COLUMNS),
+    summary: mostUseful(
+      rest.filter((field) => field.display !== 'image'),
+      SUMMARY_FACTS,
+    ),
+    details: rest.filter((field) => field !== image),
+  };
+}
+
+export function renderFacts(fields, indent) {
   return fields
     .map((field) =>
-      [
-        '<div>',
-        `  <dt className="text-xs uppercase tracking-wide text-zinc-500">${field.publicLabel}</dt>`,
-        '  <dd className="mt-1 text-sm text-zinc-900">',
-        `    ${field.publicValue}`,
-        '  </dd>',
-        '</div>',
-      ]
+      ['<div>', `  <dt>${field.label}</dt>`, `  <dd>${field.value}</dd>`, '</div>']
         .map((line) => `${indent}${line}`)
         .join('\n'),
     )
     .join('\n');
 }
 
-export function storedMediaImports(fields) {
-  return ['StoredFileLink', 'StoredImage']
-    .filter((name) => fields.some((field) => field.storedMedia === name))
-    .map((name) => `import { ${name} } from "@/shared/components/${name}";\n`)
-    .join('');
+export function displayImports(fields, typesModule) {
+  const constants = [...new Set(fields.map((field) => field.needsOptions).filter(Boolean))];
+  const formatters = [
+    ...(fields.some((field) => field.display === 'date') ? ['formatDate'] : []),
+    ...(fields.some((field) => field.display === 'number') ? ['formatNumber'] : []),
+  ];
+  return [
+    ...['StoredFileLink', 'StoredImage']
+      .filter((name) => fields.some((field) => field.storedMedia === name))
+      .map((name) => `import { ${name} } from "@/shared/components/${name}";\n`),
+    ...(formatters.length > 0
+      ? [`import { ${formatters.join(', ')} } from "@/shared/utils/format";\n`]
+      : []),
+    ...(constants.length > 0 ? [`import { ${constants.join(', ')} } from "${typesModule}";\n`] : []),
+  ].join('');
+}
+
+export function recordFields({ title, image, summary }) {
+  return [title, image, ...summary].filter(Boolean);
+}
+
+function titleText(title, singular) {
+  return title ? `{item.${title.camel} || "Untitled ${singular.toLowerCase()}"}` : singular;
+}
+
+export function renderRecord(view, { link, singular }) {
+  const { title, image, summary } = view;
+  const thumbnail = image
+    ? `
+              {${image.imageId} ? <StoredImage fileId={${image.imageId}} className="ui-thumb" /> : null}`
+    : '';
+  const facts = summary.length > 0
+    ? `
+                <dl className="ui-record-facts">
+${renderFacts(summary, '                  ')}
+                </dl>`
+    : '';
+  return `            <li key={item.id}>${thumbnail}
+              <div>
+                <h2>
+                  ${link(titleText(title, singular))}
+                </h2>${facts}
+              </div>
+            </li>`;
+}
+
+export function detailImports(fields, typesModule) {
+  return displayImports([...fields, { display: 'date' }], typesModule);
+}
+
+export function renderDetails({ title, image, details }, singular) {
+  const picture = image
+    ? `
+            {${image.imageId} ? (
+              <div>
+                <dt>${image.label}</dt>
+                <dd>
+                  <StoredImage fileId={${image.imageId}} alt=${title ? `{item.${title.camel} ?? ""}` : '""'} />
+                </dd>
+              </div>
+            ) : null}`
+    : '';
+  const facts = details.length > 0 ? `\n${renderFacts(details, '            ')}` : '';
+  return `        <article>
+          <header className="ui-public-header">
+            <h1>${titleText(title, singular)}</h1>
+          </header>
+          <dl className="ui-facts">${picture}${facts}
+            <div>
+              <dt>Added</dt>
+              <dd>{formatDate(item.createdAtUtc)}</dd>
+            </div>
+          </dl>
+        </article>`;
 }

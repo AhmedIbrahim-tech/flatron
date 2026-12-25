@@ -40,26 +40,24 @@ export default function EditCategoryPage({ id }: { id: string }) {
   }, [selected, form]);
 
   return (
-    <main className="ui-container ui-page" style={{ paddingTop: "2.5rem", paddingBottom: "3.5rem" }}>
+    <div className="ui-page ui-sample">
       <PageHeader
         title="Edit category"
-        description="Update the category name or description."
         actions={
           <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
-            Back to list
+            Back to categories
           </AppLink>
         }
       />
 
       {status === "failed" && error ? <ErrorState description={error} /> : null}
-      {status === "loading" && !selected ? <LoadingState description="Loading category…" /> : null}
+      {status === "loading" && !selected ? <LoadingState title="Loading category…" /> : null}
 
       {!selected && status !== "loading" ? (
         <EmptyState title="Category not loaded" description="Open a category from the list to edit it." />
       ) : (
         <form
-          className="ui-card"
-          style={{ margin: "1.2rem 0" }}
+          className="ui-form"
           onSubmit={form.handleSubmit((values) => update({ id, ...values }))}
         >
           <label className="ui-field">
@@ -70,11 +68,13 @@ export default function EditCategoryPage({ id }: { id: string }) {
             Description
             <textarea className="ui-input" rows={3} {...form.register("description")} />
           </label>
-          <button type="submit" className="ui-btn ui-btn-primary" disabled={status === "loading"}>
-            Save changes
-          </button>
+          <div className="ui-form-actions">
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={status === "loading"}>
+              Save changes
+            </button>
+          </div>
         </form>
       )}
-    </main>
+    </div>
   );
 }

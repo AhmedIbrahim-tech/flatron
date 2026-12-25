@@ -1,3 +1,4 @@
+import { readSharedTemplate } from '../feature-generator/frontend/react/shared-controls.generator.js';
 import { getBackendFilePath, getFrontendFilePath } from '../utils/project-paths.js';
 import {
   planRouterUpdate,
@@ -88,6 +89,14 @@ export function isNext(config) {
   return (
     isReact(config) && config.frontendStrategy?.framework === 'next'
   );
+}
+
+export function sharedReactFiles(config, ...names) {
+  return names.map((name) => ({
+    relativePath: modulePaths(config.manifest).client('shared', ...name.split('/')),
+    contents: readSharedTemplate(name),
+    writeMode: 'ifMissing',
+  }));
 }
 
 export function minimalApiProgramUpdate(config, endpointsSubNamespace, mapStatement) {

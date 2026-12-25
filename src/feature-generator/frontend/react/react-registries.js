@@ -21,6 +21,20 @@ export function reactReducerUpdate(options) {
   };
 }
 
+const SAMPLE_NAV_ENTRY = /^ {2}\{\n(?: {4}.*\n)*? {4}href: "\/dashboard\/category",\n(?: {4}.*\n)*? {2}\},\n/m;
+
+export function reactPublicNavUpdate({ label, href }) {
+  return (existing) => {
+    const hrefMarker = `href: "${href}"`;
+    return ensureArrayEntry(
+      existing,
+      'generatedPublicNav',
+      `  {\n    label: ${JSON.stringify(label)},\n    ${hrefMarker},\n  },`,
+      hrefMarker,
+    );
+  };
+}
+
 export function reactDashboardNavUpdate(options) {
   const { navKey, label, href, icon = 'Boxes' } = options;
 
@@ -35,6 +49,9 @@ export function reactDashboardNavUpdate(options) {
       return content;
     }
 
+    if (href === '/dashboard/categories') {
+      content = content.replace(SAMPLE_NAV_ENTRY, '');
+    }
     content = ensureImport(content, `import { ${icon} } from "lucide-react";`);
 
     const entry = `  {
@@ -70,7 +87,7 @@ function ensureArrayEntry(content, arrayName, entry, marker) {
   }
 
   const emptyPattern = new RegExp(
-    `(const ${arrayName}(?:: DashboardNavItem\\[\\])? = )\\[\\];`,
+    `(const ${arrayName}(?:: \\w+\\[\\])? = )\\[\\];`,
   );
   if (emptyPattern.test(content)) {
     return content.replace(
@@ -80,7 +97,7 @@ function ensureArrayEntry(content, arrayName, entry, marker) {
   }
 
   const filledPattern = new RegExp(
-    `(const ${arrayName}(?:: DashboardNavItem\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
+    `(const ${arrayName}(?:: \\w+\\[\\])? = \\[)([\\s\\S]*?)(\\n\\];)`,
   );
   return content.replace(filledPattern, (match, open, inner, close) => {
     const body = inner.replace(/\s+$/, '');

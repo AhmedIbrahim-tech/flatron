@@ -178,14 +178,13 @@ function renderServiceController(ctx, mode) {
     returns.push('loadById');
   }
 
-  const mutation = ({ name, input, action, verb, before = '', body, result, failure, deps }) =>
+  const mutation = ({ name, input, action, verb, before = '', body, result, failure, deps, silent = false }) =>
     `  const ${name} = useCallback(
     async (${input}) => {
 ${before}      setSubmitting(true);${isLocal ? '\n      setError(null);' : ''}
       try {
 ${body}
-        notify.success(${JSON.stringify(`${label} ${verb}`)});
-        return ${result};
+${silent ? '' : `        notify.success(${JSON.stringify(`${label} ${verb}`)});\n`}        return ${result};
       } catch (cause) {
         setError(getErrorMessage(cause));
         notify.error(${JSON.stringify(`Unable to ${action} ${lowerLabel}`)});
@@ -234,12 +233,14 @@ ${body}
     callbacks.push(
       mutation({
         name: 'remove',
+        silent: Boolean(ops.restore),
         input: 'id: string',
         action: 'delete',
         verb: 'deleted',
         before: `      const confirmed = await confirm(
-        ${JSON.stringify(`Delete ${label}`)},
+        ${JSON.stringify(`Delete ${lowerLabel}`)},
         ${JSON.stringify(deleteMessage(ctx))},
+        "Delete",
       );
       if (!confirmed) {
         return false;

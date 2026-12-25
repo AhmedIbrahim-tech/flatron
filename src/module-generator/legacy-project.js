@@ -4,6 +4,7 @@ import { preserveSourceFormat } from '../feature-generator/backend/source-text.j
 import { dapperTypeHandlers } from '../generators/backend.generator.js';
 import { renderApiClient } from '../generators/frontend/react/react-variants.js';
 import { convertTypeScriptToJavaScript } from '../generators/frontend/react/javascript.js';
+import { addMissingUiStyles } from '../generators/frontend/ui-styles.js';
 import { repairGeneratedJavaScript } from './legacy-javascript.js';
 import { ANGULAR_STATE_PACKAGES } from '../generators/frontend/angular/angular.generator.js';
 import { ensureInfrastructureFrameworkReference } from '../utils/dotnet.js';
@@ -341,6 +342,13 @@ const usesReact = ({ frontend }) => frontend?.enabled && frontend.library === 'r
 const usesReactTypeScript = (manifest) => usesReact(manifest) && manifest.frontend.language !== 'javascript';
 
 const REPAIRS = [
+  {
+    reason: 'new pages use styles the project does not have yet',
+    root: 'frontend',
+    folder: 'src/styles',
+    files: /^app-shell\.css$/,
+    update: addMissingUiStyles,
+  },
   {
     reason: 'the empty permission list did not compile',
     root: 'backend',

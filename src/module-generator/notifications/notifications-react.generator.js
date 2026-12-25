@@ -1,4 +1,4 @@
-import { isRealtimeClient, isNext, modulePaths } from '../modules-orchestrator-helpers.js';
+import { isRealtimeClient, isNext, modulePaths, sharedReactFiles } from '../modules-orchestrator-helpers.js';
 
 export function planNotificationsReact(config, reactState = 'redux') {
   const paths = modulePaths(config.manifest);
@@ -44,6 +44,7 @@ export function planNotificationsReact(config, reactState = 'redux') {
 
   files.push(
     { relativePath: mod('components', 'NotificationBell.tsx'), contents: reactBell() },
+    ...sharedReactFiles(config, 'components/Pager.tsx', 'hooks/use-popover.ts'),
     { relativePath: mod('pages', 'NotificationsPage.tsx'), contents: reactPage() },
     { relativePath: mod('index.ts'), contents: reactIndex(reactState) },
   );
@@ -502,79 +503,64 @@ ${reactUpdatesEffect(realtime)}
 function reactBell() {
   return `"use client";
 
-import { useState } from "react";
 import { Bell } from "lucide-react";
+import { usePopover } from "@/shared/hooks/use-popover";
 import { useNotifications } from "../hooks/useNotifications";
 
 export function NotificationBell() {
   const { items, unreadCount, load, read, readAll } = useNotifications({
     pollUnread: true,
   });
-  const [open, setOpen] = useState(false);
+  const { ref, open, setOpen } = usePopover();
 
   const toggle = () => {
-    const next = !open;
-    setOpen(next);
-    if (next) {
+    if (!open) {
       load(1);
     }
+    setOpen(!open);
   };
 
   return (
-    <div className="relative">
+    <div className="ui-relative" ref={ref}>
       <button
         type="button"
-        className="relative rounded-full p-2 text-zinc-700 hover:bg-zinc-100"
-        aria-label="Notifications"
+        className="ui-icon-btn"
+        aria-label={unreadCount > 0 ? \`Notifications, \${unreadCount} unread\` : "Notifications"}
+        aria-expanded={open}
         onClick={toggle}
       >
-        <Bell className="h-5 w-5" />
+        <Bell size={18} />
         {unreadCount > 0 ? (
-          <span className="absolute -right-0.5 -top-0.5 inline-flex min-w-[1.25rem] items-center justify-center rounded-full bg-red-600 px-1 text-xs font-medium text-white">
+          <span className="ui-count" aria-hidden="true">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         ) : null}
       </button>
 
       {open ? (
-        <div className="absolute right-0 z-50 mt-2 w-80 rounded-md border border-zinc-200 bg-white shadow-lg">
-          <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2">
-            <span className="text-sm font-medium text-zinc-900">Notifications</span>
-            <button
-              type="button"
-              className="text-xs text-zinc-600 underline"
-              onClick={readAll}
-            >
-              Mark all read
-            </button>
+        <div className="ui-popover">
+          <div className="ui-popover-header">
+            <strong>Notifications</strong>
+            {unreadCount > 0 ? (
+              <button type="button" className="ui-link" onClick={readAll}>
+                Mark all read
+              </button>
+            ) : null}
           </div>
-          <ul className="max-h-96 divide-y divide-zinc-100 overflow-auto">
-            {items.length === 0 ? (
-              <li className="px-4 py-6 text-center text-sm text-zinc-500">
-                You&apos;re all caught up.
-              </li>
-            ) : (
-              items.map((item) => (
-                <li
-                  key={item.id}
-                  className={
-                    item.isRead
-                      ? "px-4 py-3"
-                      : "bg-zinc-50 px-4 py-3"
-                  }
-                >
-                  <button
-                    type="button"
-                    className="w-full text-left"
-                    onClick={() => read(item.id)}
-                  >
-                    <p className="text-sm font-medium text-zinc-900">{item.title}</p>
-                    <p className="mt-0.5 text-xs text-zinc-600">{item.message}</p>
+          {items.length === 0 ? (
+            <p className="ui-note">Nothing new.</p>
+          ) : (
+            <ul className="ui-feed">
+              {items.map((item) => (
+                <li key={item.id} className={item.isRead ? undefined : "is-unread"}>
+                  <button type="button" onClick={() => read(item.id)}>
+                    <strong>{item.title}</strong>
+                    <span className="ui-note">{item.message}</span>
                   </button>
                 </li>
-              ))
-            )}
-          </ul>
+              ))}
+            </ul>
+          )}
         </div>
       ) : null}
     </div>
@@ -587,6 +573,9 @@ function reactPage() {
   return `"use client";
 
 import { useEffect } from "react";
+import { EmptyState } from "@/shared/components/empty-state/EmptyState";
+import { PageHeader } from "@/shared/components/common/PageHeader";
+import { Pager } from "@/shared/components/Pager";
 import { useNotifications } from "../hooks/useNotifications";
 
 export default function NotificationsPage() {
@@ -598,98 +587,56 @@ export default function NotificationsPage() {
   }, [load]);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold text-zinc-900">Notifications</h1>
-          <p className="mt-1 text-sm text-zinc-600">Your recent notifications.</p>
-        </div>
-        <button
-          type="button"
-          className="rounded-md border border-zinc-300 px-4 py-2 text-sm text-zinc-900"
-          onClick={readAll}
-        >
-          Mark all read
-        </button>
-      </header>
-
+    <div className="ui-page">
+      <PageHeader
+        title="Notifications"
+        actions={
+          items.some((item) => !item.isRead) ? (
+            <button type="button" className="ui-btn ui-btn-ghost" onClick={readAll}>
+              Mark all read
+            </button>
+          ) : null
+        }
+      />
       {error ? (
-        <p className="text-sm text-red-600" role="alert">
+        <p className="ui-alert" role="alert">
           {error}
         </p>
       ) : null}
-
-      {isLoading && items.length === 0 ? (
-        <p className="text-sm text-zinc-600">Loading notifications...</p>
-      ) : items.length === 0 ? (
-        <p className="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
-          You have no notifications.
+      {!pagination && !error ? (
+        <p className="ui-loading" role="status">
+          Loading notifications…
         </p>
-      ) : (
-        <ul className="flex flex-col gap-2">
+      ) : items.length > 0 ? (
+        <ul className="ui-feed" aria-busy={isLoading}>
           {items.map((item) => (
-            <li
-              key={item.id}
-              className={
-                item.isRead
-                  ? "rounded-md border border-zinc-200 px-4 py-3"
-                  : "rounded-md border border-zinc-300 bg-zinc-50 px-4 py-3"
-              }
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-zinc-900">{item.title}</p>
-                  <p className="mt-0.5 text-sm text-zinc-600">{item.message}</p>
-                  {item.targetUrl ? (
-                    <a
-                      href={item.targetUrl}
-                      className="mt-1 inline-block text-xs text-zinc-900 underline"
-                    >
-                      Open
-                    </a>
-                  ) : null}
-                </div>
-                {!item.isRead ? (
-                  <button
-                    type="button"
-                    className="text-xs text-zinc-700 underline"
-                    onClick={() => read(item.id)}
-                  >
+            <li key={item.id} className={item.isRead ? undefined : "is-unread"}>
+              <div>
+                <strong>{item.title}</strong>
+                <p className="ui-note">{item.message}</p>
+              </div>
+              <div className="ui-row-actions">
+                {item.targetUrl ? (
+                  <a href={item.targetUrl} className="ui-link">
+                    Open
+                  </a>
+                ) : null}
+                {item.isRead ? null : (
+                  <button type="button" className="ui-link" onClick={() => read(item.id)}>
                     Mark read
                   </button>
-                ) : null}
+                )}
               </div>
             </li>
           ))}
         </ul>
+      ) : error ? null : (
+        <EmptyState title="No notifications" description="New notifications will be listed here." />
       )}
-
-      {pagination && pagination.totalPages > 1 ? (
-        <div className="flex items-center justify-between gap-3 text-sm text-zinc-700">
-          <p>
-            Page {pagination.currentPage} of {pagination.totalPages}
-          </p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              disabled={!pagination.hasPreviousPage || isLoading}
-              onClick={() => load(pagination.currentPage - 1)}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-zinc-300 px-3 py-1.5 disabled:opacity-50"
-              disabled={!pagination.hasNextPage || isLoading}
-              onClick={() => load(pagination.currentPage + 1)}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+      {pagination ? (
+        <Pager pagination={pagination} disabled={isLoading} onPageChange={load} />
       ) : null}
-    </main>
+    </div>
   );
 }
 `;

@@ -678,7 +678,7 @@ test('Bootstrap projects contain no utility classes of the other styling option'
 test('signing out ends the server session, clears the client and opens the login page', () => {
   for (const state of ['redux', 'zustand', 'none']) {
     const manifest = buildManifest({ framework: 'vite', state, language: 'typescript', httpClient: 'axios', forms: 'none' });
-    const { files } = planAuthReactModule({ manifest, frontendStrategy: { library: 'react', framework: 'vite' } });
+    const { files } = planAuthReactModule({ projectName: 'AcmeApp', manifest, frontendStrategy: { library: 'react', framework: 'vite' } });
     const source = (name) => files.find((file) => file.relativePath.endsWith(name)).contents;
     const signOut = /const signOut = [\s\S]*?\n {2}\}, \[/.exec(source('useAuthController.ts'))[0];
     assert.match(signOut, /window\.location\.assign\(authAppRoutes\.login\)/, state);

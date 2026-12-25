@@ -1,0 +1,62 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { templatesRoot } from '../../utils/filesystem.js';
+
+export function readUiStylesheet() {
+  return readFileSync(
+    path.join(templatesRoot(), 'frontend', 'shared', 'src', 'styles', 'app-shell.css'),
+    'utf8',
+  ).replaceAll('\r\n', '\n');
+}
+
+function splitRules(source) {
+  const rules = [];
+  let position = 0;
+  while (position < source.length) {
+    const open = source.indexOf('{', position);
+    if (open === -1) {
+      break;
+    }
+    let depth = 1;
+    let index = open + 1;
+    while (depth > 0 && index < source.length) {
+      depth += source[index] === '{' ? 1 : source[index] === '}' ? -1 : 0;
+      index += 1;
+    }
+    rules.push({ selector: source.slice(position, open).trim(), body: source.slice(open + 1, index - 1) });
+    position = index;
+  }
+  return rules;
+}
+
+const classNames = (source) => new Set(source.match(/\.ui-[\w-]+/g) ?? []);
+
+function missingRules(source, defined, indent = '') {
+  return splitRules(source).flatMap(({ selector, body }) => {
+    if (selector.startsWith('@media')) {
+      const inner = missingRules(body, defined, '  ');
+      return inner.length > 0 ? [`${selector} {\n${inner.join('\n\n')}\n}`] : [];
+    }
+    const isMissing = [...classNames(selector)].some((name) => !defined.has(name));
+    return isMissing ? [`${indent}${selector} {${body}}`] : [];
+  });
+}
+
+export function addMissingUiStyles(existing) {
+  const template = readUiStylesheet();
+  const rules = missingRules(template, classNames(existing));
+  if (rules.length === 0) {
+    return existing;
+  }
+
+  const tokens = new Map(
+    [...template.matchAll(/^ {2}(--ui-[\w-]+): ([^;]+);$/gm)].map(([, name, value]) => [name, value]),
+  );
+  const added = rules
+    .join('\n\n')
+    .replace(/var\((--ui-[\w-]+)\)/g, (reference, name) =>
+      existing.includes(`${name}:`) ? reference : (tokens.get(name) ?? reference),
+    );
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  return `${existing.trimEnd()}${eol}${eol}${added.replaceAll('\n', eol)}${eol}`;
+}
