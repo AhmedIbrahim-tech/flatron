@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { describeField, storedMediaImports } from './field-view.js';
+import { describeField, storedMediaImports, PUBLIC_SUMMARY_FIELDS, renderDefinitions } from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 import {
@@ -137,10 +137,16 @@ export function planReactModuleFiles(config) {
       contents: renderEditPage(ctx),
     });
   }
-  files.push({
-    relativePath: path.join(base, 'pages', src(`${ctx.Plural}PublicPage.tsx`)),
-    contents: renderPublicListPage(ctx),
-  });
+  if (ctx.hasPublicPages) {
+    files.push({
+      relativePath: path.join(base, 'pages', src(`${ctx.Plural}PublicPage.tsx`)),
+      contents: renderPublicListPage(ctx),
+    });
+    files.push({
+      relativePath: path.join(base, 'pages', src(`${ctx.Singular}DetailsPage.tsx`)),
+      contents: renderPublicDetailsPage(ctx),
+    });
+  }
   files.push({
     relativePath: path.join(base, src('index.ts')),
     contents: renderIndex(ctx),
@@ -194,7 +200,7 @@ function buildContext(config) {
     enumOptionConsts,
     enSingular: config.labels?.enSingular ?? Singular,
     enPlural: config.labels?.enPlural ?? Plural,
-    surface: config.surface ?? { dashboard: true, public: false },
+    hasPublicPages: framework === 'vite' && config.surface?.public === true,
   };
 }
 
@@ -1350,99 +1356,43 @@ export function ${ctx.Singular}Filters({
 `;
 }
 
-function renderListPage(ctx) {
-  const { Singular, Plural, camel, ops } = ctx;
-  const nav = navHelpers(ctx);
-  const plural = ctx.enPlural.toLowerCase();
-  const hasList = Boolean(ops.search || ops.list);
+const ERROR_MESSAGE = `      {error ? (
+        <p className="text-sm text-red-600" role="alert">
+          {error}
+        </p>
+      ) : null}`;
+
+function listQuery(ctx) {
+  const { Singular, ops } = ctx;
   const hasSearch = Boolean(ops.search);
-  const hasPager = Boolean(ops.pagination && hasList);
-  const needsQueryState = hasSearch || hasPager;
+  const hasPager = Boolean(ops.pagination);
+  const hasQuery = hasSearch || hasPager;
+  const goTo = (page) =>
+    `setQuery(${hasSearch ? `(current) => ({ ...current, page: ${page} })` : `{ page: ${page} }`})`;
+  const request = [
+    `page: ${hasQuery ? 'query.page' : '1'},`,
+    'pageSize: PAGE_SIZE,',
+    ...(hasSearch ? ['searchTerm: query.searchTerm || null,'] : []),
+  ].join('\n      ');
 
-  const reactImports = [
-    ...(hasList ? ['useEffect'] : []),
-    ...(needsQueryState ? ['useState'] : []),
-  ];
-  const imports = [
-    ...(reactImports.length > 0 ? [`import { ${reactImports.join(', ')} } from "react";`] : []),
-    ...(ops.create
-      ? [
-          ctx.framework === 'next'
-            ? 'import Link from "next/link";'
-            : 'import { Link } from "react-router-dom";',
-          `import { ${camel}AppRoutes } from "../services/${camel}.routes";`,
-        ]
-      : []),
-    ...(hasSearch
-      ? [`import { ${Singular}Filters } from "../components/${Singular}Filters";`]
-      : []),
-    `import { ${Singular}Table } from "../components/${Singular}Table";`,
-    `import { use${Plural}Controller } from "../hooks/use${Plural}Controller";`,
-  ];
-
-  const controller = [
-    'items',
-    ...(hasPager ? ['pagination'] : []),
-    ...(hasList ? ['load'] : []),
-    'isLoading',
-    'error',
-    ...(ops.delete ? ['remove', 'dialog'] : []),
-    ...(ops.restore ? ['restore'] : []),
-  ];
-
-  const setup = [`  const { ${controller.join(', ')} } = use${Plural}Controller();`];
-  if (hasSearch) {
-    setup.push('  const [searchTerm, setSearchTerm] = useState("");');
-  }
-  if (needsQueryState) {
-    setup.push(
-      `  const [query, setQuery] = useState({ page: 1${hasSearch ? ', searchTerm: ""' : ''} });`,
-    );
-  }
-  if (hasList) {
-    const request = [
-      `page: ${needsQueryState ? 'query.page' : '1'},`,
-      'pageSize: PAGE_SIZE,',
-      ...(hasSearch ? ['searchTerm: query.searchTerm || null,'] : []),
-    ].join('\n      ');
-    setup.push(`
+  return {
+    hasSearch,
+    hasPager,
+    imports: [`import { useEffect${hasQuery ? ', useState' : ''} } from "react";`],
+    pageSize: `\nconst PAGE_SIZE = ${hasPager ? 10 : 100};\n`,
+    setup: [
+      ...(hasSearch ? ['  const [searchTerm, setSearchTerm] = useState("");'] : []),
+      ...(hasQuery
+        ? [`  const [query, setQuery] = useState({ page: 1${hasSearch ? ', searchTerm: ""' : ''} });`]
+        : []),
+      `
   useEffect(() => {
     load({
       ${request}
     });
-  }, [load${needsQueryState ? ', query' : ''}]);`);
-  }
-
-  const goTo = (page) =>
-    `setQuery(${hasSearch ? `(current) => ({ ...current, page: ${page} })` : `{ page: ${page} }`})`;
-
-  const features = [
-    ...(hasSearch ? ['search'] : []),
-    ...(hasPager ? ['pagination'] : []),
-    ...(ops.create || ops.update || ops.delete ? ['editing'] : []),
-  ];
-  const summary = features.length
-    ? `Manage ${plural} with ${new Intl.ListFormat('en').format(features)}.`
-    : `Browse ${plural}.`;
-
-  const headerAction = ops.create
-    ? `
-        <Link
-          ${nav.linkProp}={${camel}AppRoutes.dashboard.create}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white"
-        >
-          Create ${ctx.enSingular}
-        </Link>`
-    : '';
-
-  const tableProps = [
-    'items={items}',
-    ...(ops.delete ? ['onDelete={remove}'] : []),
-    ...(ops.restore ? ['onRestore={restore}'] : []),
-  ].join(' ');
-
-  const sections = [
-    ...(hasSearch
+  }, [load${hasQuery ? ', query' : ''}]);`,
+    ].join('\n'),
+    filters: hasSearch
       ? [
           `      <${Singular}Filters
         searchTerm={searchTerm}
@@ -1450,18 +1400,8 @@ function renderListPage(ctx) {
         onSubmit={() => setQuery({ page: 1, searchTerm: searchTerm.trim() })}
       />`,
         ]
-      : []),
-    `      {error ? (
-        <p className="text-sm text-red-600" role="alert">
-          {error}
-        </p>
-      ) : null}`,
-    `      {isLoading ? (
-        <p className="text-sm text-zinc-600">Loading ${plural}...</p>
-      ) : (
-        <${Singular}Table ${tableProps} />
-      )}`,
-    ...(hasPager
+      : [],
+    pager: hasPager
       ? [
           `      {pagination ? (
         <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700">
@@ -1490,16 +1430,85 @@ function renderListPage(ctx) {
         </div>
       ) : null}`,
         ]
+      : [],
+  };
+}
+
+function renderListPage(ctx) {
+  const { Singular, Plural, camel, ops } = ctx;
+  const nav = navHelpers(ctx);
+  const plural = ctx.enPlural.toLowerCase();
+  const { hasSearch, hasPager, ...query } = listQuery(ctx);
+  const imports = [
+    ...query.imports,
+    ...(ops.create
+      ? [
+          ctx.framework === 'next'
+            ? 'import Link from "next/link";'
+            : 'import { Link } from "react-router-dom";',
+          `import { ${camel}AppRoutes } from "../services/${camel}.routes";`,
+        ]
       : []),
-    ...(ops.delete ? ['      {dialog}'] : []),
+    ...(hasSearch
+      ? [`import { ${Singular}Filters } from "../components/${Singular}Filters";`]
+      : []),
+    `import { ${Singular}Table } from "../components/${Singular}Table";`,
+    `import { use${Plural}Controller } from "../hooks/use${Plural}Controller";`,
   ];
 
-  const pageSize = hasList ? `\nconst PAGE_SIZE = ${hasPager ? 10 : 100};\n` : '';
+  const controller = [
+    'items',
+    ...(hasPager ? ['pagination'] : []),
+    'load',
+    'isLoading',
+    'error',
+    ...(ops.delete ? ['remove', 'dialog'] : []),
+    ...(ops.restore ? ['restore'] : []),
+  ];
+
+  const setup = [`  const { ${controller.join(', ')} } = use${Plural}Controller();`, query.setup];
+
+  const features = [
+    ...(hasSearch ? ['search'] : []),
+    ...(hasPager ? ['pagination'] : []),
+    ...(ops.create || ops.update || ops.delete ? ['editing'] : []),
+  ];
+  const summary = features.length
+    ? `Manage ${plural} with ${new Intl.ListFormat('en').format(features)}.`
+    : `Browse ${plural}.`;
+
+  const headerAction = ops.create
+    ? `
+        <Link
+          ${nav.linkProp}={${camel}AppRoutes.dashboard.create}
+          className="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white"
+        >
+          Create ${ctx.enSingular}
+        </Link>`
+    : '';
+
+  const tableProps = [
+    'items={items}',
+    ...(ops.delete ? ['onDelete={remove}'] : []),
+    ...(ops.restore ? ['onRestore={restore}'] : []),
+  ].join(' ');
+
+  const sections = [
+    ...query.filters,
+    ERROR_MESSAGE,
+    `      {isLoading ? (
+        <p className="text-sm text-zinc-600">Loading ${plural}...</p>
+      ) : (
+        <${Singular}Table ${tableProps} />
+      )}`,
+    ...query.pager,
+    ...(ops.delete ? ['      {dialog}'] : []),
+  ];
 
   return `"use client";
 
 ${imports.join('\n')}
-${pageSize}
+${query.pageSize}
 export default function ${Plural}Page() {
 ${setup.join('\n')}
 
@@ -1656,74 +1665,119 @@ ${initialFields.replace(/^ {8}/gm, '    ')}
 `;
 }
 
-function renderPublicListPage(ctx) {
-  const fields = ctx.fields.slice(0, 3);
-
-  const cells = fields
-    .map(
-      (field) =>
-        `            <div>
-              <dt className="text-xs uppercase tracking-wide text-zinc-500">${field.publicLabel}</dt>
-              <dd className="mt-1 text-sm text-zinc-900">
-                ${field.publicValue}
-              </dd>
-            </div>`,
-    )
-    .join('\n');
-
-  const enumOptionConsts = Array.from(
-    new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean)),
-  );
-  const enumOptionImport =
-    enumOptionConsts.length > 0
-      ? `import { ${enumOptionConsts.join(', ')} } from "../types/${ctx.camel}.types";\n`
-      : '';
-
-  const hasList = Boolean(ctx.ops.search || ctx.ops.list);
-  const loadEffect = hasList
-    ? `
-  useEffect(() => {
-    load({ page: 1, pageSize: 20 });
-  }, [load]);
-`
+function optionsImport(ctx, fields) {
+  const constants = [...new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean))];
+  return constants.length > 0
+    ? `import { ${constants.join(', ')} } from "../types/${ctx.camel}.types";\n`
     : '';
+}
 
-  return `"use client";
-
-${hasList ? 'import { useEffect } from "react";\n' : ''}import { use${ctx.Plural}Controller } from "../hooks/use${ctx.Plural}Controller";
-${storedMediaImports(fields)}${enumOptionImport}
-export default function ${ctx.Plural}PublicPage() {
-  const { items${hasList ? ', load' : ''}, isLoading, error } = use${ctx.Plural}Controller();
-${loadEffect}
-  return (
-    <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-8 px-6 py-16">
-      <header>
-        <h1 className="text-4xl font-semibold text-zinc-900">${ctx.enPlural}</h1>
-        <p className="mt-2 text-zinc-600">
-          Browse published ${ctx.enPlural.toLowerCase()}.
-        </p>
-      </header>
-
-      {error ? (
-        <p className="text-sm text-red-600" role="alert">
-          {error}
-        </p>
-      ) : null}
-
-      {isLoading ? (
-        <p className="text-sm text-zinc-600">Loading ${ctx.enPlural.toLowerCase()}...</p>
-      ) : items.length === 0 ? (
-        <p className="text-sm text-zinc-600">No ${ctx.enPlural.toLowerCase()} available.</p>
+function renderPublicListPage(ctx) {
+  const { Singular, Plural, camel } = ctx;
+  const plural = ctx.enPlural.toLowerCase();
+  const fields = ctx.fields.slice(0, PUBLIC_SUMMARY_FIELDS);
+  const { hasSearch, hasPager, ...query } = listQuery(ctx);
+  const imports = [
+    ...query.imports,
+    'import { Link } from "react-router-dom";',
+    ...(hasSearch ? [`import { ${Singular}Filters } from "../components/${Singular}Filters";`] : []),
+    `import { use${Plural}Controller } from "../hooks/use${Plural}Controller";`,
+    `import { ${camel}AppRoutes } from "../services/${camel}.routes";`,
+  ];
+  const sections = [
+    ...query.filters,
+    ERROR_MESSAGE,
+    `      {isLoading ? (
+        <p className="text-sm text-zinc-600">Loading ${plural}...</p>
+      ) : error ? null : items.length === 0 ? (
+        <p className="text-sm text-zinc-600">No ${plural} available.</p>
       ) : (
         <ul className="flex flex-col gap-4">
           {items.map((item) => (
             <li key={item.id} className="rounded-md border border-zinc-200 p-4">
-              <dl className="grid gap-3 sm:grid-cols-3">
-${cells}
+              <dl className="grid gap-3 sm:grid-cols-2">
+${renderDefinitions(fields, '                ')}
               </dl>
+              <Link
+                to={${camel}AppRoutes.public.detail(item.id)}
+                className="mt-4 inline-block text-sm text-zinc-900 underline"
+              >
+                View details
+              </Link>
             </li>
           ))}
         </ul>
+      )}`,
+    ...query.pager,
+  ];
+
+  return `"use client";
+
+${imports.join('\n')}
+${storedMediaImports(fields)}${optionsImport(ctx, fields)}${query.pageSize}
+export default function ${Plural}PublicPage() {
+  const { items, ${hasPager ? 'pagination, ' : ''}load, isLoading, error } = use${Plural}Controller();
+${query.setup}
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-8 px-6 py-16">
+      <header>
+        <h1 className="text-4xl font-semibold text-zinc-900">${ctx.enPlural}</h1>
+        <p className="mt-2 text-zinc-600">Browse published ${plural}.</p>
+      </header>
+
+${sections.join('\n\n')}
+    </main>
+  );
+}
+`;
+}
+
+function renderPublicDetailsPage(ctx) {
+  const { Singular, Plural, camel } = ctx;
+  const singular = ctx.enSingular.toLowerCase();
+
+  return `"use client";
+
+import { useEffect } from "react";
+import { Link, useParams } from "react-router-dom";
+import { use${Plural}Controller } from "../hooks/use${Plural}Controller";
+import { ${camel}AppRoutes } from "../services/${camel}.routes";
+${storedMediaImports(ctx.fields)}${optionsImport(ctx, ctx.fields)}
+export default function ${Singular}DetailsPage() {
+  const { id = "" } = useParams<{ id: string }>();
+  const { selected, loadById, error } = use${Plural}Controller();
+  const item = selected?.id === id ? selected : null;
+
+  useEffect(() => {
+    loadById(id);
+  }, [id, loadById]);
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-8 px-6 py-16">
+      <header>
+        <p className="text-sm text-zinc-500">
+          <Link to={${camel}AppRoutes.public.list} className="underline">
+            ${ctx.enPlural}
+          </Link>
+        </p>
+        <h1 className="mt-4 text-4xl font-semibold text-zinc-900">${ctx.enSingular}</h1>
+      </header>
+
+${ERROR_MESSAGE}
+
+      {item ? (
+        <dl className="flex flex-col gap-4">
+${renderDefinitions(ctx.fields, '          ')}
+          <div>
+            <dt className="text-xs uppercase tracking-wide text-zinc-500">Created</dt>
+            <dd className="mt-1 text-sm text-zinc-900">
+              {new Date(item.createdAtUtc).toLocaleString()}
+            </dd>
+          </div>
+        </dl>
+      ) : error ? null : (
+        <p className="text-sm text-zinc-600">Loading ${singular}...</p>
       )}
     </main>
   );
@@ -1742,9 +1796,12 @@ function renderIndex(ctx) {
     lines.push(`export { use${ctx.Plural}Store } from "./store/use${ctx.Plural}Store";`);
   }
   lines.push(`export { default as ${ctx.Plural}Page } from "./pages/${ctx.Plural}Page";`);
-  lines.push(
-    `export { default as ${ctx.Plural}PublicPage } from "./pages/${ctx.Plural}PublicPage";`,
-  );
+  if (ctx.hasPublicPages) {
+    lines.push(
+      `export { default as ${ctx.Plural}PublicPage } from "./pages/${ctx.Plural}PublicPage";`,
+      `export { default as ${ctx.Singular}DetailsPage } from "./pages/${ctx.Singular}DetailsPage";`,
+    );
+  }
 
   if (ctx.ops.create) {
     lines.push(

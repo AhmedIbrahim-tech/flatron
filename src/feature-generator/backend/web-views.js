@@ -262,6 +262,8 @@ ${rows.map(([name, value]) => `        <dt class="col-sm-3">${fieldLabel(name)}<
         <dd class="col-sm-9">
             ${value}
         </dd>`).join('\n')}
+        <dt class="col-sm-3">Created</dt>
+        <dd class="col-sm-9">@${item}.CreatedAtUtc.ToLocalTime().ToString("g")</dd>
     </dl>`;
 }
 

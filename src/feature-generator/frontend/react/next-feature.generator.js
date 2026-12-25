@@ -1,4 +1,9 @@
-import { describeField, storedMediaImports } from './field-view.js';
+import {
+  PUBLIC_SUMMARY_FIELDS,
+  describeField,
+  renderDefinitions,
+  storedMediaImports,
+} from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
@@ -61,12 +66,10 @@ export function planNextFeatureFiles(config) {
       replacesSample: SAMPLE_PUBLIC_PAGE,
     });
 
-    if (ops.getById) {
-      files.push({
-        relativePath: publicBase('[id]', src('page.tsx')),
-        contents: renderPublicDetailPage(config),
-      });
-    }
+    files.push({
+      relativePath: publicBase('[id]', src('page.tsx')),
+      contents: renderPublicDetailPage(config),
+    });
   }
 
   return files;
@@ -130,102 +133,133 @@ ${methods.join('\n\n')}
 `;
 }
 
-function renderPublicListPage(config) {
-  const {
-    singularName: Singular,
-    pluralName: Plural,
-    camelName: camel,
-    kebabPluralName: kebabPlural,
-  } = config.feature;
-  const enPlural = config.labels?.enPlural ?? Plural;
-  const fields = (config.fields ?? []).slice(0, 3).map((field) => describeField(field));
-  const ops = config.operations;
-
-  const cells = fields
-    .map(
-      (field) =>
-        `            <div>
-              <dt className="text-xs uppercase tracking-wide text-zinc-500">${field.publicLabel}</dt>
-              <dd className="mt-1 text-sm text-zinc-900">
-                ${field.publicValue}
-              </dd>
-            </div>`,
-    )
-    .join('\n');
-
-  const detailLink = ops.getById
-    ? `          <Link
-            href={\`/${kebabPlural}/\${item.id}\`}
-            className="mt-4 inline-block text-sm text-zinc-900 underline"
-          >
-            View details
-          </Link>`
+function optionsImport(config, fields) {
+  const constants = [...new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean))];
+  const { kebabPluralName, camelName } = config.feature;
+  return constants.length > 0
+    ? `import { ${constants.join(', ')} } from "@/modules/${kebabPluralName}/types/${camelName}.types";\n`
     : '';
+}
 
-  const loadCall =
-    ops.search || ops.list
-      ? `  const result = await ${camel}ServerService
-    .search({ page: 1, pageSize: 20 })
+function renderPublicListPage(config) {
+  const { pluralName: Plural, camelName: camel, kebabPluralName: kebabPlural } = config.feature;
+  const enPlural = config.labels?.enPlural ?? Plural;
+  const plural = enPlural.toLowerCase();
+  const fields = (config.fields ?? []).slice(0, PUBLIC_SUMMARY_FIELDS).map((field) => describeField(field));
+  const { search: hasSearch, pagination: hasPager } = config.operations;
+  const params = [...(hasPager ? ['page'] : []), ...(hasSearch ? ['search'] : [])];
+  const readParam = {
+    page: '  const page = Math.max(1, Math.trunc(Number(query.page)) || 1);',
+    search: '  const searchTerm = String(query.search ?? "").trim();',
+  };
+  const setup = [
+    ...(params.length > 0 ? ['  const query = await searchParams;', ...params.map((name) => readParam[name])] : []),
+    `  const result = await ${camel}ServerService
+    .search({ page: ${hasPager ? 'page' : '1'}, pageSize: ${hasPager ? 10 : 100}${hasSearch ? ', searchTerm: searchTerm || null' : ''} })
     .catch(() => null);
-  const items = result?.data ?? [];`
-      : `  const items: ${Singular}[] = [];`;
+  const items = result?.data ?? [];`,
+    ...(hasPager
+      ? [
+          `  const pageHref = (target: number) => ({
+    pathname: "/${kebabPlural}",
+    query: { page: target${hasSearch ? ', ...(searchTerm ? { search: searchTerm } : {})' : ''} },
+  });`,
+        ]
+      : []),
+  ];
 
-  const enumOptionConsts = Array.from(
-    new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean)),
-  );
-  const enumOptionImport =
-    enumOptionConsts.length > 0
-      ? `import { ${enumOptionConsts.join(', ')} } from "@/modules/${kebabPlural}/types/${camel}.types";\n`
-      : '';
-
-  const typeImport = !(ops.search || ops.list)
-    ? `import type { ${Singular} } from "@/modules/${kebabPlural}/types/${camel}.types";\n`
+  const searchForm = hasSearch
+    ? `
+      <form action="/${kebabPlural}" className="flex flex-wrap items-end gap-3">
+        <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-sm text-zinc-800">
+          Search
+          <input
+            type="search"
+            name="search"
+            defaultValue={searchTerm}
+            placeholder="Search ${plural}..."
+            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-zinc-900"
+          />
+        </label>
+        <button
+          type="submit"
+          className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm text-zinc-900"
+        >
+          Apply
+        </button>
+      </form>
+`
+    : '';
+  const pageLink = (flag, target, label) => `            {result.${flag} ? (
+              <Link
+                href={pageHref(page ${target} 1)}
+                className="rounded-md border border-zinc-300 px-3 py-1.5"
+              >
+                ${label}
+              </Link>
+            ) : null}`;
+  const pager = hasPager
+    ? `
+      {result ? (
+        <nav
+          aria-label="Pages"
+          className="flex flex-wrap items-center justify-between gap-3 text-sm text-zinc-700"
+        >
+          <p>
+            Page {result.currentPage} of {Math.max(1, result.totalPages)} · {result.totalCount} total
+          </p>
+          <div className="flex gap-2">
+${pageLink('hasPreviousPage', '-', 'Previous')}
+${pageLink('hasNextPage', '+', 'Next')}
+          </div>
+        </nav>
+      ) : null}`
+    : '';
+  const props = params.length > 0
+    ? `{
+  searchParams,
+}: {
+  searchParams: Promise<{ ${params.map((name) => `${name}?: string | string[]`).join('; ')} }>;
+}`
     : '';
 
   return `import Link from "next/link";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedMediaImports(fields)}${enumOptionImport}${typeImport}
-export default async function ${Plural}PublicPage() {
-${loadCall}
+${storedMediaImports(fields)}${optionsImport(config, fields)}
+export default async function ${Plural}PublicPage(${props}) {
+${setup.join('\n')}
 
   return (
     <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-8 px-6 py-16">
       <header>
-        <p className="text-sm text-zinc-500">
-          <Link href="/" className="underline">
-            Home
-          </Link>
-        </p>
-        <h1 className="mt-4 text-4xl font-semibold text-zinc-900">${enPlural}</h1>
-        <p className="mt-2 text-zinc-600">
-          Browse published ${enPlural.toLowerCase()}.
-        </p>
+        <h1 className="text-4xl font-semibold text-zinc-900">${enPlural}</h1>
+        <p className="mt-2 text-zinc-600">Browse published ${plural}.</p>
       </header>
-
-      {items.length === 0 ? (
-        <p className="text-sm text-zinc-600">${
-          ops.search || ops.list
-            ? `
-          {result
-            ? "No ${enPlural.toLowerCase()} available."
-            : "${enPlural} could not be loaded."}
-        `
-            : `No ${enPlural.toLowerCase()} available.`
-        }</p>
+${searchForm}
+      {!result ? (
+        <p className="text-sm text-red-600" role="alert">
+          ${enPlural} could not be loaded.
+        </p>
+      ) : items.length === 0 ? (
+        <p className="text-sm text-zinc-600">No ${plural} available.</p>
       ) : (
         <ul className="flex flex-col gap-4">
           {items.map((item) => (
-            <li
-              key={item.id}
-              className="border-b border-zinc-200 pb-4 last:border-b-0"
-            >
-              <dl className="grid gap-3 sm:grid-cols-3">
-${cells}
-              </dl>${detailLink ? `\n${detailLink}` : ''}
+            <li key={item.id} className="rounded-md border border-zinc-200 p-4">
+              <dl className="grid gap-3 sm:grid-cols-2">
+${renderDefinitions(fields, '                ')}
+              </dl>
+              <Link
+                href={\`/${kebabPlural}/\${item.id}\`}
+                className="mt-4 inline-block text-sm text-zinc-900 underline"
+              >
+                View details
+              </Link>
             </li>
           ))}
         </ul>
       )}
+${pager}
     </main>
   );
 }
@@ -242,30 +276,10 @@ function renderPublicDetailPage(config) {
   const enPlural = config.labels?.enPlural ?? config.feature.pluralName;
   const fields = (config.fields ?? []).map((field) => describeField(field));
 
-  const rows = fields
-    .map(
-      (field) =>
-        `        <div>
-          <dt className="text-sm text-zinc-500">${field.publicLabel}</dt>
-          <dd className="mt-1 text-base text-zinc-900">
-            ${field.publicValue}
-          </dd>
-        </div>`,
-    )
-    .join('\n');
-
-  const enumOptionConsts = Array.from(
-    new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean)),
-  );
-  const enumOptionImport =
-    enumOptionConsts.length > 0
-      ? `import { ${enumOptionConsts.join(', ')} } from "@/modules/${kebabPlural}/types/${camel}.types";\n`
-      : '';
-
   return `import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${storedMediaImports(fields)}${enumOptionImport}
+${storedMediaImports(fields)}${optionsImport(config, fields)}
 type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };
@@ -300,14 +314,18 @@ export default async function ${Singular}PublicDetailPage({
 
       {item ? (
         <dl className="flex flex-col gap-4">
-${rows}
-        <div>
-          <dt className="text-sm text-zinc-500">Created</dt>
-          <dd className="mt-1 text-base text-zinc-900">{item.createdAtUtc}</dd>
-        </div>
+${renderDefinitions(fields, '          ')}
+          <div>
+            <dt className="text-xs uppercase tracking-wide text-zinc-500">Created</dt>
+            <dd className="mt-1 text-sm text-zinc-900">
+              {new Date(item.createdAtUtc).toLocaleString()}
+            </dd>
+          </div>
         </dl>
       ) : (
-        <p className="text-sm text-zinc-600">This ${enSingular.toLowerCase()} could not be loaded.</p>
+        <p className="text-sm text-red-600" role="alert">
+          This ${enSingular.toLowerCase()} could not be loaded.
+        </p>
       )}
     </main>
   );

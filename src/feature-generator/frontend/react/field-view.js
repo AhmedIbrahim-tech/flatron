@@ -579,6 +579,25 @@ function mediaDescriptor(descriptor, field) {
   return descriptor;
 }
 
+export const PUBLIC_SUMMARY_FIELDS = 4;
+
+export function renderDefinitions(fields, indent) {
+  return fields
+    .map((field) =>
+      [
+        '<div>',
+        `  <dt className="text-xs uppercase tracking-wide text-zinc-500">${field.publicLabel}</dt>`,
+        '  <dd className="mt-1 text-sm text-zinc-900">',
+        `    ${field.publicValue}`,
+        '  </dd>',
+        '</div>',
+      ]
+        .map((line) => `${indent}${line}`)
+        .join('\n'),
+    )
+    .join('\n');
+}
+
 export function storedMediaImports(fields) {
   return ['StoredFileLink', 'StoredImage']
     .filter((name) => fields.some((field) => field.storedMedia === name))

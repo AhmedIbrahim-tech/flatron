@@ -224,6 +224,61 @@ test('Website surface does not register create/edit Vite routes', async () => {
   assert.ok(paths(files).some((item) => item.endsWith('ProductsPublicPage.tsx')));
 });
 
+test('A public surface generates readable list and details pages for every frontend', async () => {
+  const stacks = {
+    vite: [{ framework: 'vite' }, ['pages/ProductsPublicPage.tsx', 'pages/ProductDetailsPage.tsx']],
+    viteJavaScript: [
+      { framework: 'vite', language: 'javascript' },
+      ['pages/ProductsPublicPage.jsx', 'pages/ProductDetailsPage.jsx'],
+    ],
+    next: [{ framework: 'next' }, ['(website)/products/page.tsx', '(website)/products/[id]/page.tsx']],
+    angular: [
+      { library: 'angular', framework: null, state: 'ngrx' },
+      ['products.public.routes.ts', 'product-details-page/product-details-page.component.ts'],
+    ],
+    angularSignals: [
+      { library: 'angular', framework: null, state: 'none' },
+      ['products.public.routes.ts', 'product-details-page/product-details-page.component.ts'],
+    ],
+  };
+
+  for (const [name, [frontend, expected]] of Object.entries(stacks)) {
+    const open = await planFrontendFeature(frontendConfig(frontend, 'both'));
+    const closed = await planFrontendFeature(frontendConfig(frontend, 'dashboard'));
+    for (const suffix of expected.map((file) => file.replace(/^products\.public/, 'product.public'))) {
+      const page = open.files.find((file) => file.relativePath.replaceAll('\\', '/').endsWith(suffix));
+      assert.ok(page, `${name} generates ${suffix}`);
+      assert.doesNotMatch(page.contents, /Create(?!d)|Edit|Delete(?!d)|Restore/, `${name} ${suffix} only reads`);
+      assert.ok(!paths(closed.files).some((file) => file.endsWith(suffix)), `${name} dashboard has no ${suffix}`);
+    }
+  }
+});
+
+test('Vite and Angular route visitors to the details page and link to it from the list', async () => {
+  const vite = await planFrontendFeature(frontendConfig({ framework: 'vite' }, 'both'));
+  const routes = vite.registryUpdates
+    .find((entry) => entry.relativePath.includes('generated-routes'))
+    .update('');
+  const website = routes.match(/generatedWebsiteRoutes: RouteObject\[\] = \[([\s\S]*?)\];/)[1];
+  assert.match(website, /path: "\/products\/:id", element: <ProductDetailsPage \/>/);
+  assert.match(joined(vite.files), /PublicPage[\s\S]*to=\{productAppRoutes\.public\.detail\w*\(item\.id\)\}/);
+
+  const angular = await planFrontendFeature(
+    frontendConfig({ library: 'angular', framework: null, state: 'ngrx' }, 'both'),
+  );
+  assert.match(joined(angular.files), /path: ":id", component: ProductDetailsPageComponent/);
+  assert.match(joined(angular.files), /\[routerLink\]="\['\/products', item\.id\]"/);
+});
+
+test('Next.js public lists read search and page from the address', async () => {
+  const { files } = await planFrontendFeature(frontendConfig({ framework: 'next' }, 'public'));
+  const list = files.find((file) => file.relativePath.replaceAll('\\', '/').endsWith('(website)/products/page.tsx')).contents;
+  assert.match(list, /searchParams: Promise<\{ page\?: string \| string\[\]; search\?: string \| string\[\] \}>/);
+  assert.match(list, /name="search"/);
+  assert.match(list, /href=\{pageHref\(page \+ 1\)\}/);
+  assert.match(list, /href=\{`\/products\/\$\{item\.id\}`\}/);
+});
+
 test('Fetch api client supports generics, FormData, and interceptors', () => {
   const source = renderApiClient('fetch');
   assert.doesNotMatch(source, /axios/);

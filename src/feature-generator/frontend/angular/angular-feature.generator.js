@@ -100,10 +100,21 @@ export function planAngularFeatureFiles(config) {
     relativePath: path.join(base, `${ctx.kebab}.routes.ts`),
     contents: renderRoutes(ctx, { publicOnly: false }),
   });
-  files.push({
-    relativePath: path.join(base, `${ctx.kebab}.public.routes.ts`),
-    contents: renderRoutes(ctx, { publicOnly: true }),
-  });
+  if (ctx.surface.public) {
+    files.push({
+      relativePath: path.join(
+        base,
+        'pages',
+        `${ctx.kebab}-details-page`,
+        `${ctx.kebab}-details-page.component.ts`,
+      ),
+      contents: renderDetailsPage(ctx),
+    });
+    files.push({
+      relativePath: path.join(base, `${ctx.kebab}.public.routes.ts`),
+      contents: renderRoutes(ctx, { publicOnly: true }),
+    });
+  }
 
   return files;
 }
@@ -1200,6 +1211,28 @@ function tableCellExpression(field) {
     : `{{ item.${field.control} }}`;
 }
 
+function displaySupport(ctx, fields) {
+  const enumOptions = [
+    ...new Set(fields.filter((field) => field.kind === 'enum').map((field) => `${field.enumName}Options`)),
+  ];
+  const storedMedia = [
+    { kind: 'file', component: 'StoredFileLinkComponent', file: 'stored-file-link' },
+    { kind: 'image', component: 'StoredImageComponent', file: 'stored-image' },
+  ].filter(({ kind }) => fields.some((field) => field.kind === kind));
+  return {
+    components: storedMedia.map(({ component }) => component),
+    imports: [
+      ...storedMedia.map(
+        ({ component, file }) => `import { ${component} } from "../../../../shared/components/${file}.component";\n`,
+      ),
+      ...(enumOptions.length > 0
+        ? [`import { ${enumOptions.join(', ')} } from "../../models/${ctx.kebab}.model";\n`]
+        : []),
+    ].join(''),
+    members: enumOptions.map((name) => `  protected readonly ${name} = ${name};\n`).join(''),
+  };
+}
+
 function renderTableComponent(ctx) {
   const columns = ctx.fields.slice(0, 4);
   const showActions = ctx.ops.update || ctx.ops.delete || ctx.ops.restore;
@@ -1247,50 +1280,60 @@ function renderTableComponent(ctx) {
                 </button>`);
   }
 
+  const isPublic = ctx.surface.public;
+  const actionsHeading = '<th scope="col" class="px-3 py-2 text-right font-medium">Actions</th>';
   const actionsHeader = showActions
-    ? `            @if (!readOnly()) {
-              <th scope="col" class="px-3 py-2 text-right font-medium">Actions</th>
+    ? isPublic
+      ? `              ${actionsHeading}`
+      : `            @if (!readOnly()) {
+              ${actionsHeading}
             }`
-    : '';
+    : isPublic
+      ? `            @if (readOnly()) {
+              ${actionsHeading}
+            }`
+      : '';
 
-  const actionsCell = showActions
-    ? `              @if (!readOnly()) {
+  const detailsLink = isPublic
+    ? `              @if (readOnly()) {
+              <td class="px-3 py-2 text-right">
+                <a class="text-sm text-zinc-900 underline" [routerLink]="['/${ctx.kebabPlural}', item.id]">
+                  View details
+                </a>
+              </td>
+              }`
+    : '';
+  const actionsCell = [
+    detailsLink,
+    showActions
+      ? `              @if (!readOnly()) {
               <td class="px-3 py-2">
                 <div class="flex justify-end gap-3">
 ${actionButtons.join('\n')}
                 </div>
               </td>
               }`
-    : '';
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const outputs = [];
-  if (showActions) outputs.push('  readonly readOnly = input(false);');
+  if (showActions || isPublic) outputs.push('  readonly readOnly = input(false);');
   if (ctx.ops.update) outputs.push('  readonly edit = output<string>();');
   if (ctx.ops.delete) outputs.push('  readonly remove = output<string>();');
   if (ctx.ops.restore) outputs.push('  readonly restore = output<string>();');
 
-  const enumOptions = Array.from(
-    new Set(
-      columns
-        .filter((field) => field.kind === 'enum')
-        .map((field) => `${field.enumName}Options`),
-    ),
-  );
-  const storedMedia = [
-    { kind: 'file', component: 'StoredFileLinkComponent', file: 'stored-file-link' },
-    { kind: 'image', component: 'StoredImageComponent', file: 'stored-image' },
-  ].filter(({ kind }) => columns.some((field) => field.kind === kind));
-  const mediaImports = storedMedia
-    .map(({ component, file }) => `import { ${component} } from "../../../../shared/components/${file}.component";\n`)
-    .join('');
+  const display = displaySupport(ctx, columns);
+  const imports = [...(isPublic ? ['RouterLink'] : []), ...display.components];
 
-  return `import { Component, input, output } from "@angular/core";
-${mediaImports}${enumOptions.length ? `import { ${enumOptions.join(', ')} } from "../../models/${ctx.kebab}.model";\n` : ''}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
+  return `import { Component, input${showActions ? ', output' : ''} } from "@angular/core";
+${isPublic ? 'import { RouterLink } from "@angular/router";\n' : ''}${display.imports}import type { ${ctx.Singular} } from "../../models/${ctx.kebab}.model";
 
 @Component({
   selector: "app-${ctx.kebab}-table",
   standalone: true,
-${storedMedia.length ? `  imports: [${storedMedia.map(({ component }) => component).join(', ')}],\n` : ''}  template: \`
+${imports.length ? `  imports: [${imports.join(', ')}],\n` : ''}  template: \`
     @if (items().length === 0) {
       <p class="rounded-md border border-dashed border-zinc-300 px-4 py-8 text-center text-sm text-zinc-600">
         No ${ctx.enPlural.toLowerCase()} found.
@@ -1318,7 +1361,7 @@ ${actionsCell}
   \`,
 })
 export class ${ctx.Singular}TableComponent {
-${enumOptions.map((name) => `  protected readonly ${name} = ${name};\n`).join('')}  readonly items = input<${ctx.Singular}[]>([]);
+${display.members}  readonly items = input<${ctx.Singular}[]>([]);
 ${outputs.join('\n')}
 }
 `;
@@ -1370,7 +1413,7 @@ export class ${ctx.Singular}FiltersComponent {
 
 function renderListPage(ctx) {
   const tableBindings = ['[items]="items()"'];
-  if (ctx.ops.update || ctx.ops.delete || ctx.ops.restore) {
+  if (ctx.surface.public || ctx.ops.update || ctx.ops.delete || ctx.ops.restore) {
     tableBindings.push('[readOnly]="isPublic"');
   }
   if (ctx.ops.update) tableBindings.push('(edit)="edit($event)"');
@@ -1702,6 +1745,79 @@ ${renderLeaveAfterSave(ctx, 'update')}
 `;
 }
 
+function renderDetailsPage(ctx) {
+  const storeImports = renderStoreImports(ctx, [
+    `select${ctx.Singular}Error`,
+    `selectSelected${ctx.Singular}`,
+  ]);
+  const display = displaySupport(ctx, ctx.fields);
+  const rows = ctx.fields
+    .map(
+      (field) => `          <div>
+            <dt class="text-xs uppercase tracking-wide text-zinc-500">${field.label}</dt>
+            <dd class="mt-1 text-sm text-zinc-900">${tableCellExpression(field)}</dd>
+          </div>`,
+    )
+    .join('\n');
+
+  return `import { DatePipe } from "@angular/common";
+import { Component, OnInit, computed, inject } from "@angular/core";
+import { ActivatedRoute, RouterLink } from "@angular/router";
+${storeImports.framework}${display.imports}${storeImports.local}
+
+@Component({
+  selector: "app-${ctx.kebab}-details-page",
+  standalone: true,
+  imports: [${['DatePipe', 'RouterLink', ...display.components].join(', ')}],
+  template: \`
+    <main class="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 px-6 py-10">
+      <header>
+        <p class="text-sm text-zinc-500">
+          <a routerLink="/${ctx.kebabPlural}" class="underline">${ctx.enPlural}</a>
+        </p>
+        <h1 class="mt-4 text-3xl font-semibold text-zinc-900">${ctx.enSingular}</h1>
+      </header>
+
+      @if (error(); as message) {
+        <p class="text-sm text-red-600" role="alert">{{ message }}</p>
+      }
+
+      @if (selected(); as item) {
+        <dl class="flex flex-col gap-4">
+${rows}
+          <div>
+            <dt class="text-xs uppercase tracking-wide text-zinc-500">Created</dt>
+            <dd class="mt-1 text-sm text-zinc-900">{{ item.createdAtUtc | date: "medium" }}</dd>
+          </div>
+        </dl>
+      } @else if (!error()) {
+        <p class="text-sm text-zinc-600">Loading ${ctx.enSingular.toLowerCase()}...</p>
+      }
+    </main>
+  \`,
+})
+export class ${ctx.Singular}DetailsPageComponent implements OnInit {
+  private readonly store = inject(${ctx.usesNgRx ? 'Store' : `${ctx.Singular}Store`});
+  private readonly id = inject(ActivatedRoute).snapshot.paramMap.get("id") ?? "";
+  private readonly stored = ${readStore(ctx, 'selected', `selectSelected${ctx.Singular}`)};
+
+${display.members}  readonly selected = computed(() => {
+    const current = this.stored();
+    return current?.id === this.id ? current : null;
+  });
+  readonly error = ${readStore(ctx, 'error', `select${ctx.Singular}Error`)};
+
+  ngOnInit(): void {
+    ${
+      ctx.usesNgRx
+        ? `this.store.dispatch(${ctx.Singular}Actions.load${ctx.Singular}ById({ id: this.id }));`
+        : 'this.store.loadById(this.id);'
+    }
+  }
+}
+`;
+}
+
 function renderRoutes(ctx, options = {}) {
   const publicOnly = options.publicOnly === true;
   const exportName = publicOnly ? `${ctx.featureKey}PublicRoutes` : `${ctx.featureKey}Routes`;
@@ -1713,6 +1829,11 @@ function renderRoutes(ctx, options = {}) {
       : []),
     `import { ${ctx.Plural}PageComponent } from "./pages/${ctx.kebabPlural}-page/${ctx.kebabPlural}-page.component";`,
   ];
+  if (publicOnly) {
+    imports.push(
+      `import { ${ctx.Singular}DetailsPageComponent } from "./pages/${ctx.kebab}-details-page/${ctx.kebab}-details-page.component";`,
+    );
+  }
   if (!publicOnly && ctx.ops.create) {
     imports.push(
       `import { Create${ctx.Singular}PageComponent } from "./pages/create-${ctx.kebab}-page/create-${ctx.kebab}-page.component";`,
@@ -1741,6 +1862,9 @@ function renderRoutes(ctx, options = {}) {
       ? `      { path: "", component: ${ctx.Plural}PageComponent, data: { readonly: true } },`
       : `      { path: "", component: ${ctx.Plural}PageComponent },`,
   ];
+  if (publicOnly) {
+    children.push(`      { path: ":id", component: ${ctx.Singular}DetailsPageComponent },`);
+  }
   if (!publicOnly && ctx.ops.create) {
     children.push(
       `      { path: "create", component: Create${ctx.Singular}PageComponent },`,

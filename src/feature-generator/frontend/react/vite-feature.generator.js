@@ -36,6 +36,7 @@ export function buildViteRouteRegistryUpdate(config, existingContents) {
 
   if (surface.public) {
     addPage('generatedWebsiteRoutes', `/${kebabPlural}`, `${Plural}PublicPage`);
+    addPage('generatedWebsiteRoutes', `/${kebabPlural}/:id`, `${Singular}DetailsPage`);
   }
 
   return content;
@@ -46,7 +47,7 @@ export function viteDashboardRouteUpdate(page) {
     registerPage(existing?.trim() ? existing : defaultRegistry(), 'generatedDashboardRoutes', page);
 }
 
-function registerPage(content, arrayName, { component, from, path }) {
+export function registerPage(content, arrayName, { component, from, path }) {
   const imported = content.match(new RegExp(`^import (\\w+) from "${from}";`, 'm'));
   let name = imported?.[1] ?? component;
   if (!imported) {
