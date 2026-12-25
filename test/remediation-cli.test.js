@@ -428,5 +428,6 @@ test('authentication keeps the account menu above the page in older stylesheets'
   assert.match(updated, /\.ui-topbar \{\n {2}position: relative;\n {2}z-index: 10;\n {2}display: flex;/);
   assert.match(updated, /\.ui-account \{/);
   assert.equal(addAccountStyles(updated), updated);
+  assert.match(addAccountStyles(`${css}\n.ui-account {\n  gap: 1rem;\n}\n`), /position: relative;/);
   assert.equal(addAccountStyles('.other {}\n'), '.other {}\n');
 });

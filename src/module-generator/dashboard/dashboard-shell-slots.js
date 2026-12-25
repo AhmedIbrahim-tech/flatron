@@ -52,12 +52,15 @@ export function addAccountSlot(contents) {
 }
 
 export function addAccountStyles(contents) {
-  if (!contents.includes('.ui-topbar {') || contents.includes('.ui-account {')) {
+  if (!contents.includes('.ui-topbar {')) {
     return contents;
   }
   const eol = contents.includes('\r\n') ? '\r\n' : '\n';
   const topbar = /^\.ui-topbar \{\r?\n(?!\s*position:)/m;
-  return `${contents.replace(topbar, (rule) => `${rule}  position: relative;${eol}  z-index: 10;${eol}`).trimEnd()}${eol}${ACCOUNT_STYLES.replaceAll('\n', eol)}`;
+  const raised = contents.replace(topbar, (rule) => `${rule}  position: relative;${eol}  z-index: 10;${eol}`);
+  return raised.includes('.ui-account {')
+    ? raised
+    : `${raised.trimEnd()}${eol}${ACCOUNT_STYLES.replaceAll('\n', eol)}`;
 }
 
 export function planAccountStyles(config) {

@@ -1,5 +1,5 @@
 import { readAngularSharedTemplate } from '../feature-generator/frontend/angular/shared-controls.generator.js';
-import { readSharedTemplate } from '../feature-generator/frontend/react/shared-controls.generator.js';
+import { readReactTemplate, readSharedTemplate } from '../feature-generator/frontend/react/shared-controls.generator.js';
 import { getBackendFilePath, getFrontendFilePath } from '../utils/project-paths.js';
 import {
   planRouterUpdate,
@@ -98,6 +98,15 @@ export function sharedReactFiles(config, ...names) {
     contents: readSharedTemplate(name),
     writeMode: 'ifMissing',
   }));
+}
+
+export function reactLinkFile(config) {
+  const framework = isNext(config) ? 'next' : 'vite';
+  return {
+    relativePath: modulePaths(config.manifest).client('app', 'navigation', 'app-link.tsx'),
+    contents: readReactTemplate(framework, 'app/navigation/app-link.tsx'),
+    writeMode: 'ifMissing',
+  };
 }
 
 export function sharedAngularFiles(config, ...names) {

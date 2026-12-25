@@ -199,6 +199,12 @@ function repairOptionalNumberInputs(source, { sibling }) {
   );
 }
 
+function repairAuthFrame(source) {
+  return source
+    .replace(/^( *)description: string;/m, '$1description?: string;')
+    .replace(/^( *)<p>\{description\}<\/p>/m, '$1{description ? <p>{description}</p> : null}');
+}
+
 function repairLocalStateFlags(source) {
   if (!/const \[isLoading, setLoading\] = useState/.test(source) || source.includes('.finally(')) {
     return source;
@@ -440,6 +446,14 @@ const REPAIRS = [
     folder: 'src/lib/api',
     files: /^api-client\.[jt]s$/,
     update: repairFetchClient,
+  },
+  {
+    reason: 'the sign-in pages have no description',
+    root: 'frontend',
+    applies: usesReact,
+    folder: 'src/shared/components/auth',
+    files: /^AuthFrame\.[jt]sx$/,
+    update: repairAuthFrame,
   },
   {
     reason: 'the loading state never ended',

@@ -105,6 +105,16 @@ test('a fetch client the developer changed is not replaced', async (t) => {
   assert.deepEqual((await planLegacyRepairs(root, manifestFor({ httpClient: 'fetch' }))).repairs, []);
 });
 
+test('an older sign-in frame accepts pages without a description', async (t) => {
+  const file = 'Frontend/src/shared/components/auth/AuthFrame.tsx';
+  const root = project(t, manifestFor(), {
+    [file]: 'type AuthFrameProps = {\n  title: string;\n  description: string;\n};\n<section data-mine>\n  <p>{description}</p>\n</section>\n',
+  });
+  await applyLegacyRepairs(root, manifestFor(), '1.1.0');
+  assert.match(read(root, file), /description\?: string;[\s\S]*data-mine[\s\S]*\{description \? <p>\{description\}<\/p> : null\}/);
+  assert.deepEqual((await planLegacyRepairs(root, manifestFor())).repairs, []);
+});
+
 test('local state controllers of an older project leave the loading state', async (t) => {
   const file = 'Frontend/src/modules/items/hooks/useItemsController.ts';
   const root = project(t, manifestFor({ state: 'none' }), {

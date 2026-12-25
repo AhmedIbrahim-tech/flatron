@@ -41,11 +41,12 @@ export function planSharedReactControls(config = {}) {
   }));
 }
 
+export function readReactTemplate(variant, file) {
+  return readFileSync(path.join(templatesRoot(), 'frontend/react', variant, 'src', file), 'utf8');
+}
+
 export function readSharedTemplate(file) {
-  return readFileSync(
-    path.join(templatesRoot(), 'frontend/react/common/src/shared', file),
-    'utf8',
-  );
+  return readReactTemplate('common', `shared/${file}`);
 }
 
 const STORED_FILE_TYPES = `export type StoredFileDto = {

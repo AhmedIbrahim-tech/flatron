@@ -6,7 +6,7 @@ import { ACCESS_TOKEN_MODULE } from '../../generators/frontend/react/react-varia
 import { isCookieAuthMode } from '../../models/backend.js';
 import { planAccountSlot } from '../dashboard/dashboard-shell-slots.js';
 import { toDisplayName } from '../../utils/naming.js';
-import { modulePaths, sharedReactFiles } from '../modules-orchestrator-helpers.js';
+import { modulePaths, reactLinkFile, sharedReactFiles } from '../modules-orchestrator-helpers.js';
 import {
   mergeReactAuthPage,
   mergeReactDashboardLayout,
@@ -131,7 +131,7 @@ export function planAuthReactModule(config) {
     relativePath: path.join(moduleBase, 'components', 'AuthGate.tsx'),
     contents: renderAuthGate(ctx),
   });
-  files.push(...sharedReactFiles(config, 'hooks/use-popover.ts'));
+  files.push(...sharedReactFiles(config, 'hooks/use-popover.ts'), reactLinkFile(config));
   files.push({
     relativePath: path.join(moduleBase, 'components', 'AccountMenu.tsx'),
     contents: ACCOUNT_MENU,
