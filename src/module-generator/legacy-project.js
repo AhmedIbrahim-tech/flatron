@@ -225,6 +225,25 @@ function repairEditFormLoop(source) {
     .replace('}, [selected, id, form]);', '}, [selected, id, reset]);');
 }
 
+function repairTailwindLoader(source, { packageJson }) {
+  if (!packageJson.includes('"@tailwindcss/turbopack"') || source.includes('@tailwindcss/turbopack')) {
+    return source;
+  }
+  return source.replace(
+    /^(const nextConfig(?:: NextConfig)? = )\{(\s*)/m,
+    `$1{
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
+$2`,
+  );
+}
+
 function repairAngularSearch(source) {
   const next = source.replace(
     /(search\(query: \w+\): Observable<(PaginationResult<\w+>)> \{\n) {4}let params = new HttpParams\(\)\n[\s\S]*?\n {4}return this\.http\.get<\2>\(basePath, \{ params \}\);\n/,
@@ -399,6 +418,14 @@ const REPAIRS = [
     update: (source) => source.replace(/^ *(?:cacheComponents|partialPrefetching): true,\n/gm, ''),
   },
   {
+    reason: 'Tailwind styles were never generated',
+    root: 'frontend',
+    applies: (manifest) => usesReact(manifest) && manifest.frontend.framework === 'next',
+    folder: '.',
+    files: /^next\.config\.\w+$/,
+    update: repairTailwindLoader,
+  },
+  {
     reason: 'the fetch client did not support session refresh',
     root: 'frontend',
     applies: usesReact,
@@ -520,6 +547,8 @@ async function planFileRepairs(projectRoot, manifest) {
   };
   const enums = roots.backend ? await readAll(path.join(roots.backend, 'Domain', 'Enums')) : '';
   const links = await uneditedLinks(roots.backend, manifest);
+  const packageFile = roots.frontend && path.join(roots.frontend, 'package.json');
+  const packageJson = packageFile && (await pathExists(packageFile)) ? await fs.readFile(packageFile, 'utf8') : '';
   const pending = new Map();
   const read = async (file) => pending.get(file)?.contents ?? (await fs.readFile(file, 'utf8'));
 
@@ -541,7 +570,7 @@ async function planFileRepairs(projectRoot, manifest) {
       const sibling = (folder, suffix) =>
         [...siblings].find(([name]) => name.includes(`/${folder}/`) && name.endsWith(suffix))?.[1] ?? '';
       const source = await read(file);
-      const contents = preserveSourceFormat((text) => repair.update(text, { manifest, enums, links, sibling, file: relative, files: available }))(source);
+      const contents = preserveSourceFormat((text) => repair.update(text, { manifest, enums, links, sibling, file: relative, files: available, packageJson }))(source);
       if (contents !== source) {
         const previous = pending.get(file)?.reasons ?? [];
         pending.set(file, { contents, reasons: [...previous, repair.reason] });

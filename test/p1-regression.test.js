@@ -140,6 +140,18 @@ test('Dapper-only + Identity is rejected with a clear CLI message', () => {
   );
 });
 
+test('sign-in limits count each client, and refresh has its own limit', () => {
+  const files = planAuthBackend({
+    projectName: 'TestApp',
+    manifest: { backend: { enabled: true, orm: 'efcore', authentication: 'identity-jwt', presentation: 'controllers' }, frontend: { enabled: false } },
+  });
+  const source = files.map((file) => file.contents).join('\n');
+  assert.doesNotMatch(source, /AddFixedWindowLimiter/);
+  assert.equal(source.match(/RemoteIpAddress\?\.ToString\(\)/g).length >= 2, true);
+  assert.match(source, /EnableRateLimiting\("session"\)\]\n\s+\[HttpPost\(Router\.Authentication\.Refresh\)/);
+  assert.match(source, /EnableRateLimiting\("auth"\)\]\n\s+\[HttpPost\(Router\.Authentication\.Login\)/);
+});
+
 test('Hangfire storage is valid for Dapper-only SQL Server, PostgreSQL, and SQLite', () => {
   const sqlServer = renderInfrastructureDi('TestApp', {
     orm: 'dapper',

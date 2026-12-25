@@ -14,6 +14,7 @@ import {
   mergeReactProviders,
 } from '../src/module-generator/auth/auth-existing-files.js';
 import { preserveSourceFormat } from '../src/feature-generator/backend/source-text.js';
+import { addNextIntlPlugin, removeCacheComponents } from '../src/generators/frontend/react/next/next.generator.js';
 import { generateModule } from '../src/module-generator/module.generator.js';
 
 const items = {
@@ -194,4 +195,38 @@ test('an unrecognised page stops the installation with the manual step and chang
   );
   assert.match(read(root, page), /<MyLogin \/>/);
   assert.equal(fs.existsSync(path.join(root, 'Frontend/src/modules/auth')), false);
+});
+
+test('a Next.js project keeps the Tailwind loader when next-intl is added', () => {
+  const config = `import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  /* config options here */
+  cacheComponents: true,
+  turbopack: {
+    rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } },
+  },
+};
+
+export default nextConfig;
+`;
+  const updated = addNextIntlPlugin(removeCacheComponents(config), './src/i18n/request.ts');
+  assert.match(updated, /@tailwindcss\/turbopack/);
+  assert.match(updated, /export default withNextIntl\(nextConfig\);/);
+  assert.doesNotMatch(updated, /cacheComponents|config options here/);
+  assert.throws(() => addNextIntlPlugin('module.exports = {};', 'x'), /next-intl/);
+});
+
+test('an older Next.js project gets the missing Tailwind loader', async (t) => {
+  const files = {
+    'Frontend/package.json': '{ "devDependencies": { "@tailwindcss/turbopack": "4.3.3" } }',
+    'Frontend/next.config.ts': 'const nextConfig: NextConfig = {};\n\nexport default withNextIntl(nextConfig);\n',
+  };
+  const manifest = manifestFor({ framework: 'next' });
+  const [{ contents }] = (await planLegacyRepairs(project(t, manifest, files), manifest)).repairs;
+  assert.match(contents, /turbopack: \{[\s\S]*@tailwindcss\/turbopack[\s\S]*\};\n\nexport default withNextIntl/);
+  assert.deepEqual(
+    (await planLegacyRepairs(project(t, manifest, { ...files, 'Frontend/package.json': '{}' }), manifest)).repairs,
+    [],
+  );
 });

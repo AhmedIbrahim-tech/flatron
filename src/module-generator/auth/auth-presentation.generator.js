@@ -145,7 +145,7 @@ public sealed class AuthController : ApiControllerBase
     }
 ${isJwt ? `
     [AllowAnonymous]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("session")]
     [HttpPost(Router.Authentication.Refresh)]
     public async Task<IActionResult> Refresh(CancellationToken cancellationToken)
     {
@@ -217,7 +217,7 @@ public sealed class AuthController : ApiControllerBase
     }
 ${isJwt ? `
     [AllowAnonymous]
-    [EnableRateLimiting("auth")]
+    [EnableRateLimiting("session")]
     [HttpPost(Router.Authentication.Refresh)]
     public async Task<IActionResult> Refresh(CancellationToken cancellationToken)
     {
@@ -285,7 +285,7 @@ ${isJwt ? `
             return result.IsSuccess ? Results.Ok(result.Value) : Results.Unauthorized();
         })
         .AllowAnonymous()
-        .RequireRateLimiting("auth")
+        .RequireRateLimiting("session")
         .WithName("Refresh");
 ` : ''}
         app.MapPost(Router.Authentication.Logout, async (IAuthService authService, CancellationToken ct) =>
@@ -350,7 +350,7 @@ ${isJwt ? `
             return result.IsSuccess ? Results.Ok(result.Value) : Results.Unauthorized();
         })
         .AllowAnonymous()
-        .RequireRateLimiting("auth")
+        .RequireRateLimiting("session")
         .WithName("Refresh");
 ` : ''}
         app.MapPost(Router.Authentication.Logout, async (ISender sender, CancellationToken ct) =>
