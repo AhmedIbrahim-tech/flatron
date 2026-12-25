@@ -3,11 +3,12 @@ import {
   csharpDefaultInitializer,
   groupFields,
 } from '../fields/field-mappers.js';
-import { pluralizePascal, toCamelCase } from '../utils/feature-naming.js';
+import { toCamelCase } from '../utils/feature-naming.js';
 import { planLookupFiles, canBeLookupTarget } from './lookup.generator.js';
-import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isDapperOnly, isServicesArchitecture, usesDapper } from './architecture.js';
 import { applicationFeatureBase, entityClrName } from './clean-architecture.js';
+import { fileFieldKey } from './file-policy.js';
+import { resolveTarget, toManyFilterName } from './schema-naming.js';
 import { isAutoMapper } from '../feature-profile.js';
 import {
   mappingCtorAssign,
@@ -27,16 +28,11 @@ import {
   renderDapperUpdateHandler,
 } from './dapper-application.generator.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 export function planApplicationFiles(config) {
   const { pluralName, singularName } = config.feature;
   const ops = config.operations;
   const base = (...segments) => applicationFeatureBase(config, ...segments);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [
     {
       relativePath: base('DTOs', `${singularName}Dto.cs`),
@@ -48,7 +44,7 @@ export function planApplicationFiles(config) {
     },
   ];
 
-  if (ops.search) {
+  if (ops.list) {
     files.push(
       {
         relativePath: base('Queries', 'Search', `Search${pluralName}Query.cs`),
@@ -138,7 +134,6 @@ export function planApplicationFiles(config) {
     );
   }
 
-  // Every searchable feature with a string display becomes a lookup target.
   if (canBeLookupTarget(config)) {
     files.push(...planLookupFiles(config));
   }
@@ -146,13 +141,6 @@ export function planApplicationFiles(config) {
   return files;
 }
 
-/* ------------------------------------------------------------------ */
-/* Shared helpers                                                     */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function usesLookupModels(config) {
   return groupFields(config.fields).toMany.length > 0;
 }
@@ -163,7 +151,6 @@ export function usesEnums(config) {
 
 export function commonUsings(config) {
   const ns = config.projectName;
-  /** @type {string[]} */
   const usings = [];
   if (usesEnums(config)) {
     usings.push(`using ${ns}.Domain.Enums;`);
@@ -174,14 +161,13 @@ export function commonUsings(config) {
   return usings;
 }
 
-export function fieldProperty(field) {
+function fieldProperty(field) {
   const type = toCSharpType(field);
   const init = csharpDefaultInitializer(field);
   return `    public ${type} ${field.name} { get; init; }${init}`;
 }
 
 export function buildIncludes(groups) {
-  /** @type {string[]} */
   const includes = [];
   for (const field of groups.toOne) {
     includes.push(`            .Include(entity => entity.${field.name})`);
@@ -195,13 +181,6 @@ export function buildIncludes(groups) {
   return includes;
 }
 
-/* ------------------------------------------------------------------ */
-/* DTO                                                                */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderDto(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -211,7 +190,6 @@ export function renderDto(config) {
     : `${ns}.Application.Features.${singularName}.DTOs`;
   const groups = groupFields(config.fields);
 
-  /** @type {string[]} */
   const lines = [];
 
   for (const field of groups.scalar) {
@@ -244,7 +222,8 @@ export function renderDto(config) {
   }
 
   for (const field of groups.mediaSingle) {
-    lines.push(`    public Guid? ${field.foreignKeyName} { get; init; }`);
+    const idType = field.required && !field.nullable ? 'Guid' : 'Guid?';
+    lines.push(`    public ${idType} ${field.foreignKeyName} { get; init; }`);
   }
 
   for (const field of groups.mediaMultiple) {
@@ -273,13 +252,6 @@ ${lines.join('\n\n')}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Mappings                                                           */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderMappings(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -292,7 +264,6 @@ export function renderMappings(config) {
     : `${ns}.Application.Features.${singularName}.Mapping`;
   const groups = groupFields(config.fields);
 
-  /** @type {string[]} */
   const assignments = [];
 
   for (const field of [...groups.scalar, ...groups.enums]) {
@@ -303,7 +274,7 @@ export function renderMappings(config) {
     assignments.push(`            ${field.foreignKeyName} = entity.${field.foreignKeyName},`);
     const fallback = field.nullable ? 'null' : 'string.Empty';
     assignments.push(
-      `            ${field.displayName} = entity.${field.name} != null ? entity.${field.name}.${field.display} : ${fallback},`,
+      `            ${field.displayName} = entity.${field.name} != null ? entity.${field.name}.${field.display} ?? string.Empty : ${fallback},`,
     );
   }
 
@@ -313,7 +284,7 @@ export function renderMappings(config) {
     );
     assignments.push(
       `            ${field.collectionName} = entity.${field.collectionName}
-                .Select(item => new LookupItemDto { Id = item.Id, DisplayName = item.${field.display} })
+                .Select(item => new LookupItemDto { Id = item.Id, DisplayName = item.${field.display} ?? string.Empty })
                 .ToList(),`,
     );
   }
@@ -357,19 +328,7 @@ ${assignments.join('\n')}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Search                                                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
-export function renderSearchQuery(config) {
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const groups = groupFields(config.fields);
-
-  /** @type {string[]} */
+export function searchFilterProperties(groups) {
   const filters = [];
 
   for (const field of groups.toOne) {
@@ -381,44 +340,13 @@ export function renderSearchQuery(config) {
   }
 
   for (const field of groups.toMany) {
-    filters.push(`    public Guid? ${field.target}Id { get; init; }`);
+    filters.push(`    public Guid? ${toManyFilterName(groups, field)} { get; init; }`);
   }
 
-  const filterBlock = filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
-
-  const usings = usesEnums(config) ? `using ${ns}.Domain.Enums;\n` : '';
-
-  return `using MediatR;
-${usings}using ${ns}.Application.Common.Models;
-using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
-
-namespace ${ns}.Application.Features.${singularName}.Queries.Search;
-
-public sealed class Search${pluralName}Query : SearchRequest, IRequest<Result<PaginationResult<${singularName}Dto>>>
-{${filterBlock}}
-`;
+  return filters.length > 0 ? `\n${filters.join('\n\n')}\n` : '\n';
 }
 
-/**
- * @param {object} config
- */
-export function renderSearchHandler(config) {
-  if (usesDapper(config.orm)) {
-    return renderDapperSearchHandler(config);
-  }
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const groups = groupFields(config.fields);
-
-  const includes = buildIncludes(groups);
-  const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
-  // With Include(...) the inferred type is IIncludableQueryable, which cannot
-  // hold the IQueryable returned by later Where(...) calls. Pin the type.
-  const queryDecl = includes.length > 0 ? `IQueryable<${entityClrName(config)}>` : 'var';
-
-  /** @type {string[]} */
+export function efSearchQuery(groups) {
   const filterBlocks = [];
 
   for (const field of groups.toOne) {
@@ -436,9 +364,10 @@ export function renderSearchHandler(config) {
   }
 
   for (const field of groups.toMany) {
-    filterBlocks.push(`        if (request.${field.target}Id.HasValue)
+    const filter = toManyFilterName(groups, field);
+    filterBlocks.push(`        if (request.${filter}.HasValue)
         {
-            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${field.target}Id.Value));
+            query = query.Where(entity => entity.${field.collectionName}.Any(item => item.Id == request.${filter}.Value));
         }`);
   }
 
@@ -474,6 +403,45 @@ ${predicates});
 
   const filterSection =
     filterBlocks.length > 0 ? `\n${filterBlocks.join('\n\n')}\n` : '';
+
+  return { filterSection, searchBlock, sortCases };
+}
+
+export function renderSearchQuery(config) {
+  const { singularName, pluralName } = config.feature;
+  const ns = config.projectName;
+  const groups = groupFields(config.fields);
+
+  const filterBlock = searchFilterProperties(groups);
+
+  const usings = usesEnums(config) ? `using ${ns}.Domain.Enums;\n` : '';
+
+  return `using MediatR;
+${usings}using ${ns}.Application.Common.Models;
+using ${ns}.Application.Common.Results;
+using ${ns}.Application.Features.${singularName}.DTOs;
+using ${ns}.Application.Features.${singularName}.Mapping;
+
+namespace ${ns}.Application.Features.${singularName}.Queries.Search;
+
+public sealed class Search${pluralName}Query : SearchRequest, IRequest<Result<PaginationResult<${singularName}Dto>>>
+{${filterBlock}}
+`;
+}
+
+export function renderSearchHandler(config) {
+  if (usesDapper(config.orm)) {
+    return renderDapperSearchHandler(config);
+  }
+  const { singularName, pluralName } = config.feature;
+  const ns = config.projectName;
+  const groups = groupFields(config.fields);
+
+  const includes = buildIncludes(groups);
+  const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
+  const queryDecl = includes.length > 0 ? `IQueryable<${entityClrName(config)}>` : 'var';
+
+  const { filterSection, searchBlock, sortCases } = efSearchQuery(groups);
 
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -542,9 +510,6 @@ ${sortCases}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderSearchValidator(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -568,15 +533,8 @@ public sealed class Search${pluralName}QueryValidator : AbstractValidator<Search
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* GetById                                                            */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderGetByIdQuery(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
@@ -590,9 +548,6 @@ public sealed record Get${singularName}ByIdQuery(Guid Id) : IRequest<Result<${si
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderGetByIdHandler(config) {
   if (usesDapper(config.orm)) {
     return renderDapperGetByIdHandler(config);
@@ -646,15 +601,7 @@ public sealed class Get${singularName}ByIdQueryHandler
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Command property helpers                                           */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {ReturnType<typeof groupFields>} groups
- */
 export function commandPropertyLines(groups) {
-  /** @type {string[]} */
   const lines = [];
 
   for (const field of groups.scalar) {
@@ -677,7 +624,8 @@ export function commandPropertyLines(groups) {
   }
 
   for (const field of groups.mediaSingle) {
-    lines.push(`    public Guid? ${field.foreignKeyName} { get; init; }`);
+    const idType = field.required && !field.nullable ? 'Guid' : 'Guid?';
+    lines.push(`    public ${idType} ${field.foreignKeyName} { get; init; }`);
   }
 
   for (const field of groups.mediaMultiple) {
@@ -690,67 +638,78 @@ export function commandPropertyLines(groups) {
 }
 
 export function fkValidationBlocks(config, groups, dtoType) {
-  /** @type {string[]} */
   const blocks = [];
 
-  for (const field of groups.toOne) {
-    const targetPlural = pluralizePascal(field.target);
-    if (field.nullable) {
-      blocks.push(`        if (request.${field.foreignKeyName}.HasValue)
+  const references = [
+    ...groups.toOne.map((field) => ({
+      field,
+      varName: `${toCamelCase(field.name)}Reference`,
+      dbSet: resolveTarget(config, field).plural,
+      query: '',
+      code: `${field.target}.NotFound`,
+      label: field.target,
+      extra: '',
+    })),
+    ...groups.mediaSingle.map((field) => {
+      const varName = `${toCamelCase(field.name)}Reference`;
+      return {
+        field,
+        varName,
+        dbSet: 'StoredFiles',
+        query: '\n            .AsNoTracking()',
+        code: 'File.NotFound',
+        label: 'File',
+        extra: `
+
+        var ${toCamelCase(field.name)}Error = FileFieldRules.Validate("${fileFieldKey(config, field)}", ${varName});
+        if (${toCamelCase(field.name)}Error is not null)
         {
-            var ${toCamelCase(field.name)}Exists = await _dbContext.${targetPlural}
-                .AnyAsync(item => item.Id == request.${field.foreignKeyName}.Value, cancellationToken);
-            if (!${toCamelCase(field.name)}Exists)
-            {
-                return Result.Failure<${dtoType}>(
-                    Error.NotFound(
-                        "${field.target}.NotFound",
-                        $"${field.target} '{request.${field.foreignKeyName}}' was not found."));
-            }
-        }`);
-    } else {
-      blocks.push(`        var ${toCamelCase(field.name)}Exists = await _dbContext.${targetPlural}
-            .AnyAsync(item => item.Id == request.${field.foreignKeyName}, cancellationToken);
-        if (!${toCamelCase(field.name)}Exists)
+            return Result.Failure<${dtoType}>(${toCamelCase(field.name)}Error);
+        }`,
+      };
+    }),
+  ];
+
+  for (const { field, varName, dbSet, query, code, label, extra } of references) {
+    const optional = field.nullable;
+    const id = `request.${field.foreignKeyName}${optional ? '.Value' : ''}`;
+    const block = `        var ${varName} = await _dbContext.${dbSet}${query}
+            .FirstOrDefaultAsync(item => item.Id == ${id}, cancellationToken);
+        if (${varName} is null)
         {
             return Result.Failure<${dtoType}>(
                 Error.NotFound(
-                    "${field.target}.NotFound",
-                    $"${field.target} '{request.${field.foreignKeyName}}' was not found."));
-        }`);
-    }
-  }
-
-  if (groups.mediaSingle.length > 0) {
-    for (const field of groups.mediaSingle) {
-      blocks.push(`        if (request.${field.foreignKeyName}.HasValue)
+                    "${code}",
+                    $"${label} '{request.${field.foreignKeyName}}' was not found."));
+        }${extra}`;
+    blocks.push(
+      optional
+        ? `        if (request.${field.foreignKeyName}.HasValue)
         {
-            var ${toCamelCase(field.name)}Exists = await _dbContext.Files
-                .AnyAsync(item => item.Id == request.${field.foreignKeyName}.Value, cancellationToken);
-            if (!${toCamelCase(field.name)}Exists)
-            {
-                return Result.Failure<${dtoType}>(
-                    Error.NotFound(
-                        "File.NotFound",
-                        $"File '{request.${field.foreignKeyName}}' was not found."));
-            }
-        }`);
-    }
+${indentLines(block, 4)}
+        }`
+        : block,
+    );
   }
 
   return blocks;
 }
 
-export function collectionLoadBlocks(groups, dtoType) {
-  /** @type {string[]} */
+function indentLines(text, spaces) {
+  const pad = ' '.repeat(spaces);
+  return text
+    .split('\n')
+    .map((line) => (line.trim() ? `${pad}${line}` : line))
+    .join('\n');
+}
+
+export function collectionLoadBlocks(config, groups, dtoType) {
   const blocks = [];
-  /** @type {{ field: object, varName: string, kind: string }[]} */
   const vars = [];
 
   for (const field of groups.toMany) {
     const varName = `${toCamelCase(field.collectionName)}Items`;
-    const targetPlural = pluralizePascal(field.target);
-    blocks.push(`        var ${varName} = await _dbContext.${targetPlural}
+    blocks.push(`        var ${varName} = await _dbContext.${resolveTarget(config, field).plural}
             .Where(item => request.${field.commandIdsName}.Contains(item.Id))
             .ToListAsync(cancellationToken);
         if (${varName}.Count != request.${field.commandIdsName}.Distinct().Count())
@@ -765,7 +724,7 @@ export function collectionLoadBlocks(groups, dtoType) {
 
   for (const field of groups.mediaMultiple) {
     const varName = `${toCamelCase(field.collectionName)}Files`;
-    blocks.push(`        var ${varName} = await _dbContext.Files
+    blocks.push(`        var ${varName} = await _dbContext.StoredFiles
             .Where(item => request.${field.commandIdsName}.Contains(item.Id))
             .ToListAsync(cancellationToken);
         if (${varName}.Count != request.${field.commandIdsName}.Distinct().Count())
@@ -774,6 +733,15 @@ export function collectionLoadBlocks(groups, dtoType) {
                 Error.NotFound(
                     "File.NotFound",
                     "One or more ${field.collectionName} files were not found."));
+        }
+
+        foreach (var file in ${varName})
+        {
+            var fileError = FileFieldRules.Validate("${fileFieldKey(config, field)}", file);
+            if (fileError is not null)
+            {
+                return Result.Failure<${dtoType}>(fileError);
+            }
         }`);
     vars.push({ field, varName, kind: 'media' });
   }
@@ -781,15 +749,14 @@ export function collectionLoadBlocks(groups, dtoType) {
   return { blocks, vars };
 }
 
-/* ------------------------------------------------------------------ */
-/* Create                                                             */
-/* ------------------------------------------------------------------ */
+export function storageUsing(config) {
+  return groupFields(config.fields).media.length > 0
+    ? `using ${config.projectName}.Application.Abstractions.Storage;\n`
+    : '';
+}
 
-/**
- * @param {object} config
- */
 export function renderCreateCommand(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
   const props = commandPropertyLines(groups).join('\n\n');
@@ -811,9 +778,6 @@ ${props}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderCreateHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperCreateHandler(config);
@@ -824,9 +788,8 @@ export function renderCreateHandler(config) {
   const dtoType = `${singularName}Dto`;
 
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
-  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(groups, dtoType);
+  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
-  /** @type {string[]} */
   const initializerLines = [];
   for (const field of [...groups.scalar, ...groups.enums]) {
     initializerLines.push(`            ${field.name} = request.${field.name},`);
@@ -838,7 +801,6 @@ export function renderCreateHandler(config) {
     initializerLines.push(`            ${field.foreignKeyName} = request.${field.foreignKeyName},`);
   }
 
-  /** @type {string[]} */
   const collectionAssignments = [];
   for (const entry of vars) {
     const collectionName = entry.field.collectionName;
@@ -859,7 +821,7 @@ export function renderCreateHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
-using ${ns}.Application.Common.Results;
+${storageUsing(config)}using ${ns}.Application.Common.Results;
 using ${ns}.Application.Features.${singularName}.DTOs;
 using ${ns}.Application.Features.${singularName}.Mapping;
 using ${ns}.Domain.Entities;
@@ -894,15 +856,8 @@ ${initializerLines.join('\n')}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Update                                                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
 export function renderUpdateCommand(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const groups = groupFields(config.fields);
   const props = commandPropertyLines(groups).join('\n\n');
@@ -928,9 +883,6 @@ ${props}
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderUpdateHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperUpdateHandler(config);
@@ -944,9 +896,8 @@ export function renderUpdateHandler(config) {
   const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
 
   const fkBlocks = fkValidationBlocks(config, groups, dtoType);
-  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(groups, dtoType);
+  const { blocks: collectionBlocks, vars } = collectionLoadBlocks(config, groups, dtoType);
 
-  /** @type {string[]} */
   const scalarAssignments = [];
   for (const field of [...groups.scalar, ...groups.enums]) {
     scalarAssignments.push(`        entity.${field.name} = request.${field.name};`);
@@ -958,7 +909,6 @@ export function renderUpdateHandler(config) {
     scalarAssignments.push(`        entity.${field.foreignKeyName} = request.${field.foreignKeyName};`);
   }
 
-  /** @type {string[]} */
   const syncBlocks = [];
   for (const entry of vars) {
     const collectionName = entry.field.collectionName;
@@ -983,7 +933,7 @@ export function renderUpdateHandler(config) {
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
-using ${ns}.Application.Common.Results;
+${storageUsing(config)}using ${ns}.Application.Common.Results;
 using ${ns}.Application.Features.${singularName}.DTOs;
 using ${ns}.Application.Features.${singularName}.Mapping;
 
@@ -1014,8 +964,9 @@ public sealed class Update${singularName}CommandHandler
                     $"${singularName} '{request.Id}' was not found."));
         }
 ${validationPreamble}
-        var incomingRowVersion = Convert.FromBase64String(request.RowVersion);
-        _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue = incomingRowVersion;
+        entity.UpdatedAtUtc = DateTime.UtcNow;
+        _dbContext.Entry(entity).Property(item => item.RowVersion).OriginalValue =
+            Convert.FromBase64String(request.RowVersion);
 
 ${assignmentSection}
 
@@ -1037,22 +988,12 @@ ${assignmentSection}
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Validators                                                         */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} field
- * @param {string} requestParam
- */
-export function validationRulesForField(field, requestParam = 'command') {
+function validationRulesForField(field, requestParam = 'command') {
   const rules = [];
 
   if (field.kind === 'enum') {
-    if (field.required && !field.nullable) {
-      rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.name})
+    rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.name})
             .IsInEnum();`);
-    }
     return rules.join('\n\n');
   }
 
@@ -1069,7 +1010,12 @@ export function validationRulesForField(field, requestParam = 'command') {
   if (field.kind === 'file' || field.kind === 'image') {
     if (field.cardinality === 'single' && field.required && !field.nullable) {
       rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.foreignKeyName})
-            .NotNull();`);
+            .NotEmpty();`);
+    }
+    if (field.cardinality === 'multiple' && field.maxFiles != null) {
+      rules.push(`        RuleFor(${requestParam} => ${requestParam}.${field.commandIdsName})
+            .Must(ids => ids == null || ids.Count <= ${field.maxFiles})
+            .WithMessage("At most ${field.maxFiles} files are allowed.");`);
     }
     return rules.join('\n\n');
   }
@@ -1124,10 +1070,6 @@ export function validationRulesForField(field, requestParam = 'command') {
   return '';
 }
 
-/**
- * @param {object} field
- * @param {unknown} value
- */
 function formatNumericLiteral(field, value) {
   if (field.type === 'decimal') {
     return `${value}m`;
@@ -1144,9 +1086,6 @@ function formatNumericLiteral(field, value) {
   return String(value);
 }
 
-/**
- * @param {object} config
- */
 export function renderFieldValidators(config) {
   return config.fields
     .map((field) => validationRulesForField(field))
@@ -1154,11 +1093,15 @@ export function renderFieldValidators(config) {
     .join('\n\n');
 }
 
-/**
- * @param {object} config
- */
+export function rowVersionRule(param) {
+  return `        RuleFor(${param} => ${param}.RowVersion)
+            .NotEmpty()
+            .Must(value => Convert.TryFromBase64String(value ?? string.Empty, new byte[value?.Length ?? 0], out _))
+            .WithMessage("RowVersion must be the value returned by the last read.");`;
+}
+
 export function renderCreateValidator(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const rules = renderFieldValidators(config);
   const rulesBlock = rules ? `\n${rules}\n` : '\n';
@@ -1175,11 +1118,8 @@ public sealed class Create${singularName}CommandValidator : AbstractValidator<Cr
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderUpdateValidator(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
   const rules = renderFieldValidators(config);
   const rulesBlock = rules ? `\n\n${rules}` : '';
@@ -1195,22 +1135,14 @@ public sealed class Update${singularName}CommandValidator : AbstractValidator<Up
         RuleFor(command => command.Id)
             .NotEmpty();
 
-        RuleFor(command => command.RowVersion)
-            .NotEmpty();${rulesBlock}
+${rowVersionRule('command')}${rulesBlock}
     }
 }
 `;
 }
 
-/* ------------------------------------------------------------------ */
-/* Delete / Restore                                                   */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {object} config
- */
-export function renderDeleteCommand(config) {
-  const { singularName, pluralName } = config.feature;
+function renderDeleteCommand(config) {
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
@@ -1222,10 +1154,7 @@ public sealed record Delete${singularName}Command(Guid Id) : IRequest<Result>;
 `;
 }
 
-/**
- * @param {object} config
- */
-export function renderDeleteHandler(config) {
+function renderDeleteHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperDeleteHandler(config);
   }
@@ -1275,11 +1204,8 @@ public sealed class Delete${singularName}CommandHandler
 `;
 }
 
-/**
- * @param {object} config
- */
-export function renderRestoreCommand(config) {
-  const { singularName, pluralName } = config.feature;
+function renderRestoreCommand(config) {
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
@@ -1293,15 +1219,14 @@ public sealed record Restore${singularName}Command(Guid Id) : IRequest<Result<${
 `;
 }
 
-/**
- * @param {object} config
- */
-export function renderRestoreHandler(config) {
+function renderRestoreHandler(config) {
   if (isDapperOnly(config.orm)) {
     return renderDapperRestoreHandler(config);
   }
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
+  const includes = buildIncludes(groupFields(config.fields));
+  const includeBlock = includes.length > 0 ? `\n${includes.join('\n')}` : '';
 
   return `${mappingUsing(config)}using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -1327,7 +1252,7 @@ public sealed class Restore${singularName}CommandHandler
         CancellationToken cancellationToken)
     {
         var entity = await _dbContext.${pluralName}
-            .IgnoreQueryFilters()
+            .IgnoreQueryFilters()${includeBlock}
             .FirstOrDefaultAsync(
                 item => item.Id == request.Id && item.IsDeleted,
                 cancellationToken);
@@ -1351,10 +1276,6 @@ public sealed class Restore${singularName}CommandHandler
 `;
 }
 
-/**
- * Join non-empty sections with a blank line between them.
- * @param {string[]} sections
- */
 export function joinSections(sections) {
   return sections.filter((section) => section && section.trim()).join('\n\n');
 }

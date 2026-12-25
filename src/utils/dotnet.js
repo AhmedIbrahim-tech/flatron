@@ -1,18 +1,12 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { runCommandCapture } from './command.js';
 import { GenerationError } from './errors.js';
+import { pathExists, writeFile } from './filesystem.js';
 
 export const CURRENT_DOTNET_VERSION = '10';
 export const CURRENT_TARGET_FRAMEWORK = 'net10.0';
 
-/**
- * Returns the target framework to use for .NET generation.
- * If a specific requested framework/version is provided (e.g. from an existing manifest),
- * normalizes and returns it (e.g. "9" -> "net9.0", "net8.0" -> "net8.0") for backward compatibility.
- * Otherwise, returns the central baseline target framework (`net10.0`).
- *
- * @param {string} [requested]
- * @returns {string}
- */
 export function detectTargetFramework(requested) {
   if (requested) {
     const raw = String(requested).trim().toLowerCase();
@@ -30,7 +24,7 @@ export function detectTargetFramework(requested) {
 export function assertDotnetAvailable() {
   try {
     runCommandCapture('dotnet', ['--version'], { step: 'Check .NET SDK' });
-  } catch (error) {
+  } catch {
     throw new GenerationError(
       'The dotnet CLI was not found. Install the .NET SDK and ensure it is on PATH.',
       {
@@ -42,3 +36,25 @@ export function assertDotnetAvailable() {
   }
 }
 
+export async function ensureInfrastructureFrameworkReference(backendDir) {
+  const csproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
+  if (!(await pathExists(csproj))) {
+    return;
+  }
+  const contents = await fs.readFile(csproj, 'utf8');
+  if (/<FrameworkReference\s+[^>]*Include="Microsoft\.AspNetCore\.App"/i.test(contents)) {
+    return;
+  }
+  await writeFile(
+    csproj,
+    contents
+      .replace(
+        /^[ \t]*<PackageReference\s+[^>]*Include="Microsoft\.Extensions\.(?:Configuration|DependencyInjection|Logging)\.Abstractions"[^>]*\/>\r?\n/gm,
+        '',
+      )
+      .replace(
+        /<\/Project>/,
+        '  <ItemGroup>\n    <FrameworkReference Include="Microsoft.AspNetCore.App" />\n  </ItemGroup>\n</Project>',
+      ),
+  );
+}

@@ -4,12 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 
-import { parseArguments, DEFAULT_OPTIONS } from '../src/cli/arguments.js';
+import { parseArguments } from '../src/cli/arguments.js';
 import {
   defaultFrontendSelection,
   resolveFrontendSelection,
-  describeFrontend,
-  getFrontendDevOrigin,
 } from '../src/models/frontend.js';
 import {
   defaultBackendSelection,
@@ -18,11 +16,15 @@ import {
 import {
   loadUserPreferences,
   saveUserPreferences,
-  clearUserPreferences,
   getUserPreferencesPath,
 } from '../src/utils/user-preferences.js';
 import { resolveReactPackages } from '../src/generators/frontend/react/react-common.generator.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
+
+const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'flatron-home-'));
+process.env.HOME = testHome;
+process.env.USERPROFILE = testHome;
+test.after(() => fs.rmSync(testHome, { recursive: true, force: true }));
 
 test('parseArguments supports --mode and mode aliases', () => {
   const full = parseArguments(['node', 'cli', 'MyApp', '--mode', 'fullstack']);
@@ -205,11 +207,10 @@ test('user preferences save and load in global path', () => {
   const loaded = loadUserPreferences();
   assert.deepEqual(loaded, testPrefs);
 
-  // Restore previous state
   if (original) {
     saveUserPreferences(original);
   } else {
-    clearUserPreferences();
+    fs.rmSync(getUserPreferencesPath(), { force: true });
   }
 });
 

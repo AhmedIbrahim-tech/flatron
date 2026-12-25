@@ -1,21 +1,13 @@
-import path from 'node:path';
 import {
   finalizePlan,
-  paths,
+  modulePaths,
   isReact,
   isAngular,
-  AUTO_HEADER_TS,
-  reactDashboardNavUpdate,
 } from '../modules-orchestrator-helpers.js';
 
-/**
- * @param {object} config
- */
 export function planDashboardModule(config) {
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
+  const paths = modulePaths(config.manifest);
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
-  const registryUpdates = [];
 
   if (isReact(config)) {
     const shared = (...segments) =>
@@ -24,20 +16,22 @@ export function planDashboardModule(config) {
     files.push({
       relativePath: shared('PageHeader.tsx'),
       writeMode: 'ifMissing',
-      contents: `export function PageHeader({
+      contents: `import type { ReactNode } from "react";
+
+export function PageHeader({
   title,
   description,
   actions,
 }: {
   title: string;
   description?: string;
-  actions?: React.ReactNode;
+  actions?: ReactNode;
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
+    <header className="ui-page-header">
       <div>
-        <h1 className="text-2xl font-semibold text-zinc-900">{title}</h1>
-        {description ? <p className="mt-1 text-sm text-zinc-600">{description}</p> : null}
+        <h1>{title}</h1>
+        {description ? <p>{description}</p> : null}
       </div>
       {actions}
     </header>
@@ -51,9 +45,9 @@ export function planDashboardModule(config) {
       writeMode: 'ifMissing',
       contents: `export function EmptyState({ message }: { message: string }) {
   return (
-    <p className="rounded-md border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-600">
-      {message}
-    </p>
+    <div className="ui-empty">
+      <p>{message}</p>
+    </div>
   );
 }
 `,
@@ -63,7 +57,7 @@ export function planDashboardModule(config) {
       relativePath: shared('LoadingSkeleton.tsx'),
       writeMode: 'ifMissing',
       contents: `export function LoadingSkeleton() {
-  return <div className="h-24 animate-pulse rounded-md bg-zinc-100" aria-hidden />;
+  return <p className="ui-loading" role="status">Loading…</p>;
 }
 `,
     });
@@ -73,7 +67,7 @@ export function planDashboardModule(config) {
       writeMode: 'ifMissing',
       contents: `export function ErrorState({ message }: { message: string }) {
   return (
-    <p className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+    <p className="ui-alert" role="alert">
       {message}
     </p>
   );
@@ -86,11 +80,11 @@ export function planDashboardModule(config) {
       writeMode: 'ifMissing',
       contents: `export function StatusBadge({ label, tone = "neutral" }: { label: string; tone?: "neutral" | "success" | "danger" }) {
   const tones = {
-    neutral: "bg-zinc-100 text-zinc-700",
-    success: "bg-emerald-50 text-emerald-800",
-    danger: "bg-red-50 text-red-700",
+    neutral: "ui-tag",
+    success: "ui-tag-ok",
+    danger: "ui-tag-danger",
   };
-  return <span className={\`inline-flex rounded px-2 py-0.5 text-xs font-medium \${tones[tone]}\`}>{label}</span>;
+  return <span className={tones[tone]}>{label}</span>;
 }
 `,
     });
@@ -98,9 +92,7 @@ export function planDashboardModule(config) {
     files.push({
       relativePath: paths.client('navigation', 'generated-dashboard-widgets.ts'),
       writeMode: 'ifMissing',
-      contents: `${AUTO_HEADER_TS}
-
-export type DashboardWidget = {
+      contents: `export type DashboardWidget = {
   id: string;
   title: string;
   group: "Overview" | "Content" | "Management" | "System";
@@ -122,36 +114,26 @@ import { EmptyState } from "@/shared/components/dashboard/EmptyState";
 
 export default function DashboardOverviewPage() {
   return (
-    <main className="mx-auto max-w-5xl px-6 py-10">
-      <PageHeader
-        title="Overview"
-        description="Register widgets from enabled modules. No fabricated metrics are shown."
-      />
+    <div className="ui-page">
+      <PageHeader title="Overview" />
       {generatedDashboardWidgets.length === 0 ? (
-        <EmptyState message="No dashboard widgets registered yet." />
+        <EmptyState message="No dashboard widgets yet." />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul className="ui-index ui-index-columns">
           {generatedDashboardWidgets.map((widget) => (
-            <li key={widget.id} className="rounded-md border border-zinc-200 p-4">
-              <p className="text-xs uppercase tracking-wide text-zinc-500">{widget.group}</p>
-              <p className="mt-1 font-medium text-zinc-900">{widget.title}</p>
+            <li key={widget.id}>
+              <a href={widget.href}>
+                <span>{widget.title}</span>
+                <span className="ui-note">{widget.group}</span>
+              </a>
             </li>
           ))}
         </ul>
       )}
-    </main>
+    </div>
   );
 }
 `,
-    });
-
-    registryUpdates.push({
-      relativePath: paths.client('navigation', 'generated-dashboard-nav.ts'),
-      update: reactDashboardNavUpdate({
-        navKey: 'overview',
-        label: 'Overview',
-        href: '/dashboard',
-      }),
     });
   }
 
@@ -171,11 +153,13 @@ export default function DashboardOverviewPage() {
   selector: "app-page-header",
   standalone: true,
   template: \`
-    <header class="mb-6">
-      <h1 class="text-2xl font-semibold text-zinc-900">{{ title }}</h1>
-      @if (description) {
-        <p class="mt-1 text-sm text-zinc-600">{{ description }}</p>
-      }
+    <header class="ui-page-header">
+      <div>
+        <h1>{{ title }}</h1>
+        @if (description) {
+          <p>{{ description }}</p>
+        }
+      </div>
     </header>
   \`,
 })
@@ -191,7 +175,7 @@ export class PageHeaderComponent {
     id: 'dashboard',
     requires: [],
     files,
-    registryUpdates,
+    registryUpdates: [],
     registrations: [],
     packages: {},
     notes: ['Dashboard widgets registry starts empty — no fake numbers.'],

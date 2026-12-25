@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import type { ReactElement } from "react";
+import { useState, type FormEvent, type ReactElement } from "react";
 import type { AppLinkProps } from "@/shared/navigation/app-link";
 
 type AuthForgotPasswordFormProps = {
@@ -25,7 +24,7 @@ export function AuthForgotPasswordForm({ Link }: AuthForgotPasswordFormProps) {
     setLoading(true);
     await new Promise((resolve) => setTimeout(resolve, 400));
     setLoading(false);
-    setNotice("Enable the auth module to send a reset email.");
+    setNotice("Password reset email is not connected yet.");
   }
 
   return (
@@ -40,8 +39,8 @@ export function AuthForgotPasswordForm({ Link }: AuthForgotPasswordFormProps) {
           onChange={(event) => setEmail(event.target.value)}
         />
       </label>
-      {error ? <p className="ui-error-text">{error}</p> : null}
-      {notice ? <p className="ui-note">{notice}</p> : null}
+      {error ? <p className="ui-alert" role="alert">{error}</p> : null}
+      {notice ? <p className="ui-note" role="status">{notice}</p> : null}
       <button className="ui-btn ui-btn-primary" type="submit" disabled={loading}>
         {loading ? "Sending…" : "Send reset link"}
       </button>

@@ -1,13 +1,6 @@
 import { OPTION_DEFINITIONS } from './option-definitions.js';
+import { identityRequiresEfCore, isJwtAuthMode, normalizeAuthenticationMode } from '../models/backend.js';
 
-/**
- * Validates a single CLI option against allowed values.
- *
- * @param {string} key
- * @param {string} value
- * @param {string} [flagName]
- * @returns {string} Normalized canonical value
- */
 export function validateAndNormalizeOption(key, value, flagName) {
   const def = OPTION_DEFINITIONS[key];
   if (!def) {
@@ -25,16 +18,15 @@ export function validateAndNormalizeOption(key, value, flagName) {
     return def.aliases[raw];
   }
 
+  if (def.notImplemented?.includes(raw)) {
+    return raw;
+  }
+
   throw new Error(
     `Invalid value "${value}" for ${flag}. Supported values: ${def.supported.join(', ')}.`,
   );
 }
 
-/**
- * Checks for boolean flag conflicts (e.g. --signalr and --no-signalr).
- *
- * @param {Record<string, boolean>} explicitBooleans
- */
 export function validateBooleanConflicts(explicitBooleans) {
   const pairs = [
     ['--signalr', '--no-signalr'],
@@ -56,11 +48,6 @@ export function validateBooleanConflicts(explicitBooleans) {
   }
 }
 
-/**
- * Validates cross-option compatibility rules.
- *
- * @param {object} config
- */
 export function validateCompatibility(config) {
   const { mode, backend, frontend } = config;
 
@@ -76,13 +63,19 @@ export function validateCompatibility(config) {
   if (backend?.enabled) {
     const { presentation, orm, authentication } = backend;
 
-    if (orm === 'dapper' && (authentication === 'identity-jwt' || authentication === 'identity' || authentication === 'identity-cookie' || authentication === 'identity-cookies' || authentication === 'jwt' || authentication === 'cookies')) {
+    if (orm === 'dapper' && identityRequiresEfCore(authentication)) {
       throw new Error(
         'Dapper-only cannot be combined with ASP.NET Identity. Identity requires EF Core. Use --orm efcore or --orm hybrid, or set --auth none.',
       );
     }
 
-    if ((presentation === 'mvc' || presentation === 'razor-pages') && (authentication === 'identity-jwt' || authentication === 'jwt')) {
+    if ((presentation === 'mvc' || presentation === 'razor-pages') && backend.realtime === 'signalr') {
+      throw new Error(
+        'SignalR hubs are generated for Web API projects only. Use --backend-type controllers or minimal-api, or remove --signalr.',
+      );
+    }
+
+    if ((presentation === 'mvc' || presentation === 'razor-pages') && isJwtAuthMode(authentication)) {
       throw new Error(
         'MVC and Razor Pages support cookie authentication (Identity + Cookies), not JWT-only.',
       );
@@ -106,10 +99,29 @@ export function validateCompatibility(config) {
         throw new Error(`Angular does not support --http ${httpClient}. Use angular-http.`);
       }
       if (forms === 'rhf-zod' || forms === 'react-hook-form-zod') {
-        throw new Error('Angular does not support --forms rhf-zod. Use angular-reactive or none.');
+        throw new Error('Angular does not support --forms rhf-zod. Use angular-reactive.');
+      }
+      if (forms === 'none') {
+        throw new Error('Angular projects always use Reactive Forms. Use --forms angular-reactive.');
       }
       if (componentSystem === 'shadcn' || componentSystem === 'mui' || componentSystem === 'antd') {
-        throw new Error(`Angular does not support --ui ${componentSystem}. Use angular-material, antd-angular, or none.`);
+        throw new Error(`Angular does not support --ui ${componentSystem}. Use none.`);
+      }
+      if (componentSystem === 'angular-material' || componentSystem === 'antd-angular') {
+        throw new Error(
+          `--ui ${componentSystem} is not implemented for Angular projects yet. Use --ui none and add the library after generation.`,
+        );
+      }
+      if (
+        state === 'none' &&
+        mode === 'fullstack' &&
+        backend?.enabled &&
+        backend.authentication !== undefined &&
+        normalizeAuthenticationMode(backend.authentication) !== 'none'
+      ) {
+        throw new Error(
+          'Angular authentication requires NgRx. Use --state ngrx, or set --auth none to keep --state none.',
+        );
       }
     }
 
@@ -137,5 +149,63 @@ export function validateCompatibility(config) {
     if (styling === 'bootstrap' && componentSystem === 'shadcn') {
       throw new Error('shadcn/ui requires Tailwind CSS. It cannot be used with Bootstrap.');
     }
+  }
+}
+
+const BACKEND_ONLY_FLAGS = [
+  '--backend-type',
+  '--architecture',
+  '--mapping',
+  '--orm',
+  '--db',
+  '--auth',
+  '--no-auth',
+  '--logging',
+  '--background-jobs',
+  '--hangfire',
+  '--sql-server',
+  '--no-sql-server',
+  '--swagger',
+  '--no-swagger',
+  '--health-checks',
+  '--no-health-checks',
+  '--users',
+  '--permissions',
+  '--audit',
+  '--notifications',
+  '--domain-localization',
+];
+
+const FRONTEND_ONLY_FLAGS = [
+  '--frontend',
+  '--frontend-tooling',
+  '--language',
+  '--styling',
+  '--state',
+  '--http',
+  '--forms',
+  '--ui',
+  '--rich-text',
+  '--dashboard',
+];
+
+export function validateFlagUsage(parsed, mode) {
+  if (parsed.fluentValidation === false) {
+    throw new Error('--no-fluent-validation is not supported. Generated features rely on FluentValidation validators.');
+  }
+  if (parsed.globalUsings === false) {
+    throw new Error('--no-global-usings is not supported. Generated code relies on GlobalUsings.cs.');
+  }
+
+  const flags = parsed._explicitFlags instanceof Set ? parsed._explicitFlags : new Set();
+  const [ignored, projectKind] =
+    mode === 'frontend-only'
+      ? [BACKEND_ONLY_FLAGS, 'frontend-only']
+      : mode === 'backend-only'
+        ? [FRONTEND_ONLY_FLAGS, 'backend-only']
+        : [[], ''];
+  const unused = ignored.filter((flag) => flags.has(flag));
+  if (unused.length > 0) {
+    throw new Error(`${unused.join(', ')} cannot be used with a ${projectKind} project.`);
   }
 }

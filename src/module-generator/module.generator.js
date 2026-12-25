@@ -20,21 +20,43 @@ import {
 } from '../feature-generator/utils/manifest.js';
 import { pathExists, writeFile, ensureDir } from '../utils/filesystem.js';
 import { runCommand } from '../utils/command.js';
+import { requireAuthorizationOnGeneratedEndpoints } from '../feature-generator/backend/authorization.js';
+import { preserveSourceFormat } from '../feature-generator/backend/source-text.js';
+import { createEfMigration, describeMigrationCommand, presentationProject } from '../utils/ef-migrations.js';
+import { detectTargetFramework, ensureInfrastructureFrameworkReference } from '../utils/dotnet.js';
+import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { add as installNpmPackages } from '../utils/package-manager.js';
 import { logger } from '../utils/logger.js';
-import { planAuthBackend, planAuthRegistryUpdates, getAuthAppsettingsPatch, AUTH_BACKEND_ORCHESTRATION_NOTES, authBackendConflictPaths } from './auth/auth-backend.generator.js';
-import { assertBackendCompatibility } from '../models/backend.js';
+import {
+  planAuthBackend,
+  planAuthRegistryUpdates,
+  getAuthAppsettingsPatch,
+  AUTH_BACKEND_ORCHESTRATION_NOTES,
+  resolveEffectiveAuthMode,
+} from './auth/auth-backend.generator.js';
+import { assertBackendCompatibility, isCookieAuthMode } from '../models/backend.js';
 import { planAuthFrontend } from './auth/auth-frontend.generator.js';
 import { patchProgramForAuth } from './auth/auth-program-patch.js';
 import { planUsersModule } from './users/users.generator.js';
 import { planPermissionsModule } from './permissions/permissions.generator.js';
 import { planAuditModule } from './audit/audit.generator.js';
+import { planProtectedAuditEndpoints } from './audit/audit-backend.generator.js';
 import { planNotificationsModule } from './notifications/notifications.generator.js';
 import { planLocalizationModule } from './localization/localization.generator.js';
 import { planRichTextModule } from './rich-text/rich-text.generator.js';
 import { planDashboardModule } from './dashboard/dashboard.generator.js';
-import { finalizePlan, setModuleManifestContext } from './modules-orchestrator-helpers.js';
+import { finalizePlan } from './modules-orchestrator-helpers.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
+import {
+  backUpFiles,
+  findUserFileConflicts,
+  toPortablePath,
+  tracksGeneratedFiles,
+  withProjectRollback,
+} from '../utils/project-transaction.js';
+import { applyFrontendLanguage } from './frontend-language.js';
+import { applyLegacyRepairs, describeRepairs, isLegacyProject, planLegacyRepairs } from './legacy-project.js';
+import { readPackageMeta } from '../cli/arguments.js';
 import { upsertUsing } from '../utils/csharp-source.js';
 import { upsertInfrastructureRegistration } from '../feature-generator/backend/clean-architecture.js';
 
@@ -49,10 +71,7 @@ const MIGRATION_NAMES = {
   dashboard: 'AddDashboard',
 };
 
-/**
- * @param {string} [cwd]
- */
-export async function listModulesCli(cwd) {
+export async function listModulesCli() {
   process.stdout.write('\nAvailable Modules:\n\n');
   for (const id of listModuleIds()) {
     const mod = MODULES[id];
@@ -61,9 +80,6 @@ export async function listModulesCli(cwd) {
   process.stdout.write('\n');
 }
 
-/**
- * @param {string} cwd
- */
 export async function printModuleStatus(cwd) {
   const projectRoot = await findProjectRoot(cwd);
   if (!projectRoot) {
@@ -85,9 +101,6 @@ export async function printModuleStatus(cwd) {
   process.stdout.write('\n');
 }
 
-/**
- * @param {object} options
- */
 export async function generateModule(options) {
   const projectRoot =
     options.projectRoot ?? (await findProjectRoot(process.cwd()));
@@ -101,11 +114,21 @@ export async function generateModule(options) {
   }
 
   const manifest = await readManifest(projectRoot);
-  setModuleManifestContext(manifest);
+  const isLegacy = await isLegacyProject(projectRoot, manifest);
+  if (isLegacy && !options.dryRun) {
+    return withProjectRollback(projectRoot, async () => {
+      await applyLegacyRepairs(projectRoot, manifest, readPackageMeta().version);
+      return installModule({ ...options, projectRoot, moduleId, manifest });
+    });
+  }
+  const repairs = isLegacy ? (await planLegacyRepairs(projectRoot, manifest)).repairs : [];
+  return installModule({ ...options, projectRoot, moduleId, manifest, repairs });
+}
+
+async function installModule({ projectRoot, moduleId, manifest, repairs = [], ...options }) {
   const frontendStrategy = resolveFrontendStrategy(manifest);
   const projectName = inferProjectName(projectRoot, manifest);
 
-  // Validate module compatibility before installing
   const compat = validateModuleCompatibility(moduleId, manifest);
   if (!compat.compatible) {
     throw new Error(compat.reason);
@@ -140,13 +163,13 @@ export async function generateModule(options) {
     (id) => !isModuleEnabled(manifest, id) || (id === moduleId && options.force),
   );
 
-  /** @type {object[]} */
   const plans = [];
   for (const id of installOrder) {
     const plan = await planModule(id, {
       projectName,
       projectRoot,
       manifest,
+      repairs,
       frontendStrategy,
       defaultRole: options.defaultRole ?? 'User',
       roles: options.roles ?? ['Admin', 'Editor', 'User'],
@@ -154,17 +177,94 @@ export async function generateModule(options) {
       force: options.force,
       packageManager: manifest.packageManager ?? 'npm',
     });
-    plans.push(plan);
+    if (id === 'auth' && isModuleEnabled(manifest, 'audit')) {
+      plan.files.push(planProtectedAuditEndpoints({ projectName, manifest }));
+    }
+    plans.push(applyFrontendLanguage(plan, manifest));
   }
+
+  const differing = await findUserFileConflicts(
+    projectRoot,
+    plans.flatMap((plan) => plan.files ?? []),
+    { includeIfMissing: options.force },
+  );
+
+  const conflicts = options.force ? differing : await mergeIntoExistingFiles(projectRoot, plans, differing);
 
   if (options.dryRun) {
-    printDryRun(moduleId, plans, manifest);
-    return { dryRun: true, moduleId, plans };
+    printDryRun(moduleId, plans, manifest, { conflicts, repairs });
+    return { dryRun: true, moduleId, plans, conflicts };
   }
 
-  /** @type {{ method: string, namespace: string }[]} */
+  if (conflicts.length > 0 && !options.force) {
+    const reason = (await tracksGeneratedFiles(projectRoot))
+      ? 'would overwrite files you have changed'
+      : 'replaces these files, and this project was created by a version of Flatron that did not record whether you edited them';
+    throw new Error(
+      `Installing ${MODULES[moduleId].name} ${reason}:\n${describeConflicts(plans, conflicts)}\nNothing was changed. Make the changes listed above and run the command again, or use --force to replace the files; the current versions are copied to .flatron/backup first.`,
+    );
+  }
+
+  await withProjectRollback(projectRoot, async () => {
+    if (conflicts.length > 0) {
+      const directory = await backUpFiles(projectRoot, conflicts);
+      logger.info(`Copied ${conflicts.length} replaced file(s) to ${directory}.`);
+    }
+    await applyModulePlans({ projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options });
+  });
+
+  for (const plan of plans) {
+    logger.success(`${MODULES[plan.id]?.name ?? plan.id} installed`);
+    for (const warning of plan.warnings ?? []) {
+      logger.warn(warning);
+    }
+  }
+
+  if (!options.migration && MODULES[moduleId]?.changesDatabase) {
+    const migrationName = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
+    logger.info(
+      `Create the EF migration when ready: ${describeMigrationCommand(migrationName, manifest)} (run in the backend directory). Database update is never run automatically.`,
+    );
+  }
+
+  logger.success(`${MODULES[moduleId].name} module is ready.`);
+
+  return { moduleId, plans, manifest };
+}
+
+async function mergeIntoExistingFiles(projectRoot, plans, differing) {
+  const conflicts = [];
+  for (const file of plans.flatMap((plan) => plan.files ?? [])) {
+    const portable = toPortablePath(file.relativePath);
+    if (!differing.includes(portable)) {
+      continue;
+    }
+    const existing = await fs.readFile(path.join(projectRoot, file.relativePath), 'utf8');
+    const merged = file.merge ? preserveSourceFormat(file.merge)(existing) : null;
+    if (merged === null) {
+      conflicts.push(portable);
+    } else {
+      file.contents = merged;
+      file.writeMode = 'merge';
+    }
+  }
+  return conflicts;
+}
+
+function describeConflicts(plans, conflicts) {
+  const files = plans.flatMap((plan) => plan.files ?? []);
+  return conflicts
+    .map((conflict) => {
+      const step = files.find((file) => toPortablePath(file.relativePath) === conflict)?.manualStep;
+      return `  - ${conflict}${step ? `: ${step}` : ''}`;
+    })
+    .join('\n');
+}
+
+async function applyModulePlans(context) {
+  const { projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options } = context;
+
   const allRegistrations = [];
-  /** @type {string[]} */
   const allNotes = [];
 
   for (const plan of plans) {
@@ -177,20 +277,30 @@ export async function generateModule(options) {
       await applyAuthOrchestration(projectRoot, projectName, frontendStrategy, manifest);
     }
 
+    if (plan.id === 'localization' && manifest?.backend?.enabled !== false) {
+      await ensureInfrastructureFrameworkReference(getBackendDirectory(projectRoot, manifest) ?? projectRoot);
+    }
+
     await installPlanPackages(projectRoot, plan, manifest.packageManager ?? 'npm', frontendStrategy, manifest);
     markModuleEnabled(manifest, plan.id);
   }
 
-  await syncInfrastructureRegistrations(projectRoot, projectName, allRegistrations, manifest);
-  manifest.generatorVersion = MODULE_GENERATOR_VERSION;
+  if (manifest?.backend?.enabled !== false && manifest?.mode !== 'frontend-only' && allRegistrations.length > 0) {
+    await syncInfrastructureRegistrations(projectRoot, projectName, allRegistrations, manifest);
+  }
+  manifest.generatorVersion = manifest.generatorVersion ?? MODULE_GENERATOR_VERSION;
   await writeManifest(projectRoot, manifest);
 
   if (options.migration) {
-    await createModuleMigration(projectRoot, projectName, moduleId, manifest);
-  }
-
-  for (const plan of plans) {
-    logger.success(`✓ ${MODULES[plan.id]?.name ?? plan.id} installed`);
+    if (manifest?.backend?.enabled === false || !plans.some((plan) => MODULES[plan.id]?.changesDatabase)) {
+      logger.info(`No EF migration was created because ${MODULES[moduleId].name} does not change the database.`);
+    } else {
+      await createEfMigration(
+        projectRoot,
+        manifest,
+        MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`,
+      );
+    }
   }
 
   if (options.verbose) {
@@ -198,23 +308,8 @@ export async function generateModule(options) {
       logger.info(note);
     }
   }
-
-  if (!options.migration && MODULES[moduleId]?.changesDatabase) {
-    const migrationName = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
-    logger.info(
-      `Create an EF migration when ready: flatron create module ${moduleId} --migration (or dotnet ef migrations add ${migrationName}). Database update is never run automatically.`,
-    );
-  }
-
-  logger.success(`${MODULES[moduleId].name} module is ready.`);
-
-  return { moduleId, plans, manifest };
 }
 
-/**
- * Install multiple modules (used by project creation).
- * @param {object} options
- */
 export async function installEnabledModules(options) {
   const { projectRoot, moduleIds, yes = true } = options;
   for (const id of moduleIds) {
@@ -231,14 +326,7 @@ export async function installEnabledModules(options) {
   }
 }
 
-/**
- * @param {import('./module.registry.js').ModuleId} moduleId
- * @param {object} config
- */
 async function planModule(moduleId, config) {
-  if (config.manifest) {
-    setModuleManifestContext(config.manifest);
-  }
   switch (moduleId) {
     case 'auth':
       return planAuthCombined(config);
@@ -261,14 +349,13 @@ async function planModule(moduleId, config) {
   }
 }
 
-/**
- * @param {object} config
- */
 function planAuthCombined(config) {
   const orm = config.manifest?.backend?.orm ?? 'efcore';
+  const effectiveAuthMode = resolveEffectiveAuthMode(config.manifest);
   assertBackendCompatibility({
     orm,
-    authentication: config.manifest?.backend?.authentication ?? 'identity-jwt',
+    presentation: config.manifest?.backend?.presentation,
+    authentication: effectiveAuthMode,
   });
   if (orm === 'dapper') {
     throw new Error(
@@ -276,7 +363,11 @@ function planAuthCombined(config) {
     );
   }
 
-  const backendFiles = planAuthBackend(config);
+  const backendFiles = planAuthBackend(config).filter(
+    (file) =>
+      !isModuleEnabled(config.manifest, 'permissions') ||
+      path.basename(file.relativePath) !== 'PermissionAuthorizationHandler.cs',
+  );
   const frontend = config.frontendStrategy?.library
     ? planAuthFrontend(config)
     : { files: [], registryUpdates: [] };
@@ -296,14 +387,10 @@ function planAuthCombined(config) {
       angular: [],
     },
     notes: AUTH_BACKEND_ORCHESTRATION_NOTES,
+    warnings: frontend.notes ?? [],
   });
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} plan
- * @param {boolean} force
- */
 async function writePlanFiles(projectRoot, plan, force) {
   for (const file of plan.files ?? []) {
     const absolute = path.join(projectRoot, file.relativePath);
@@ -313,21 +400,10 @@ async function writePlanFiles(projectRoot, plan, force) {
       continue;
     }
 
-    if (mode === 'create' && (await pathExists(absolute)) && !force) {
-      // Allow overwrite for generator-owned .g.cs / module files when installing fresh
-      if (!/\.g\.(cs|ts|tsx)$/.test(file.relativePath) && !force) {
-        // Still write for first install of module-owned paths
-      }
-    }
-
     await writeFile(absolute, file.contents);
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} plan
- */
 async function applyRegistryUpdates(projectRoot, plan) {
   for (const update of plan.registryUpdates ?? []) {
     const absolute = path.join(projectRoot, update.relativePath);
@@ -337,30 +413,112 @@ async function applyRegistryUpdates(projectRoot, plan) {
     } else {
       await ensureDir(path.dirname(absolute));
     }
-    const next = update.update(existing);
+    const next = preserveSourceFormat(update.update)(existing);
     await writeFile(absolute, next);
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function applyAuthOrchestration(projectRoot, projectName, frontendStrategy, manifest) {
   await patchIdentityDbContext(projectRoot, projectName, manifest);
+  await patchPresentationAuthDi(projectRoot, projectName, manifest);
   await patchProgramCs(projectRoot, projectName, manifest);
+  await protectAppHub(projectRoot, manifest);
+  const protectedFiles = await requireAuthorizationOnGeneratedEndpoints(projectRoot, manifest);
+  if (protectedFiles.length > 0) {
+    logger.info(`Existing endpoints now require sign-in:\n${protectedFiles.map((file) => `  - ${file}`).join('\n')}`);
+  }
+  const publicFeatures = Object.values(manifest?.features ?? {}).filter((feature) => feature.publicRead);
+  if (publicFeatures.length > 0) {
+    logger.info(
+      `Visitors can still read these public features: ${publicFeatures.map((feature) => feature.plural).join(', ')}. Changing their data requires sign-in.`,
+    );
+  }
   await mergeAuthAppsettings(projectRoot, frontendStrategy, manifest);
   await ensureAuthPackages(projectRoot, manifest);
   await ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest);
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {object} [manifest]
- */
+async function protectAppHub(projectRoot, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const hubPath = path.join(backendDir, presentationProject(manifest), 'Hubs', 'AppHub.cs');
+  if (!(await pathExists(hubPath))) {
+    return;
+  }
+  const contents = await fs.readFile(hubPath, 'utf8');
+  if (/\[(Authorize|AllowAnonymous)/.test(contents)) {
+    return;
+  }
+  const updated = contents.replace(/^public (?:sealed )?class AppHub\b/m, '[Authorize]\n$&');
+  if (updated !== contents) {
+    await writeFile(hubPath, upsertUsing(updated, 'using Microsoft.AspNetCore.Authorization;'));
+  }
+}
+
+async function patchPresentationAuthDi(projectRoot, projectName, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const presentation = manifest?.backend?.presentation ?? 'controllers';
+  const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
+  const presentationFolder = isWeb ? 'Web' : 'API';
+  const diFileName = isWeb ? 'WebServiceExtensions.cs' : 'ApiServiceExtensions.cs';
+  const diPath = path.join(backendDir, presentationFolder, 'DependencyInjection', diFileName);
+  if (!(await pathExists(diPath))) {
+    return;
+  }
+
+  const effectiveAuthMode = resolveEffectiveAuthMode(manifest);
+  const isJwt = !isCookieAuthMode(effectiveAuthMode);
+
+  const requiredUsings = [
+    'using Microsoft.AspNetCore.Authorization;',
+    `using ${projectName}.Application.Abstractions.Identity;`,
+    `using ${projectName}.${presentationFolder}.Authorization;`,
+    `using ${projectName}.${presentationFolder}.Services;`,
+    ...(isJwt
+      ? [
+          `using ${projectName}.Application.Abstractions.Authentication;`,
+          `using ${projectName}.${presentationFolder}.Authentication.Services;`,
+          `using ${projectName}.${presentationFolder}.Authentication.Options;`,
+        ]
+      : []),
+  ];
+
+  const requiredStatements = [
+    'services.AddHttpContextAccessor();',
+    'services.AddScoped<ICurrentUser, CurrentUserService>();',
+    ...(isJwt
+      ? [
+          'services.Configure<RefreshTokenCookieOptions>(configuration.GetSection(RefreshTokenCookieOptions.SectionName));',
+          'services.AddScoped<IRefreshTokenCookieManager, RefreshTokenCookieManager>();',
+          'services.AddScoped<IAuthCookieService, AuthCookieService>();',
+        ]
+      : []),
+    'services.AddAuthorization();',
+    'services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();',
+    'services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();',
+  ];
+
+  let contents = await fs.readFile(diPath, 'utf8');
+  const original = contents;
+
+  for (const usingLine of requiredUsings) {
+    contents = upsertUsing(contents, usingLine);
+  }
+
+  const missingStatements = requiredStatements.filter((stmt) => !contents.includes(stmt));
+  if (missingStatements.length > 0 && /return\s+services\s*;/.test(contents)) {
+    const block = missingStatements.map((stmt) => `        ${stmt}`).join('\n');
+    contents = contents.replace(
+      /^([ \t]*)return\s+services\s*;/m,
+      `${block}\n\n$1return services;`,
+    );
+  }
+
+  if (contents !== original) {
+    await writeFile(diPath, contents);
+    logger.success(`${diFileName} updated with authentication services`);
+  }
+}
+
 async function patchIdentityDbContext(projectRoot, projectName, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const dbContextPath = path.join(
@@ -397,10 +555,6 @@ async function patchIdentityDbContext(projectRoot, projectName, manifest) {
   logger.success('ApplicationDbContext upgraded to IdentityDbContext');
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} [manifest]
- */
 async function patchProgramCs(projectRoot, projectName, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -424,17 +578,19 @@ async function patchProgramCs(projectRoot, projectName, manifest) {
       result.changed = true;
     }
   }
+  if (!isWeb && !result.contents.includes('TrustedOriginMiddleware')) {
+    result.contents = result.contents.replace(
+      /^([ \t]*)app\.UseAuthentication\(\);/m,
+      `$1app.UseMiddleware<${projectName}.API.Middleware.TrustedOriginMiddleware>();\n$&`,
+    );
+    result.changed = true;
+  }
   if (result.changed) {
     await writeFile(programPath, result.contents);
     logger.success(`Program.cs patched (${result.applied.join(', ')})`);
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -465,9 +621,6 @@ async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
         AllowedOrigins: [origin],
         AllowCredentials: true,
       },
-      Jwt: {
-        SigningKey: 'development-only-signing-key-change-me-32b',
-      },
     };
     await writeFile(devPath, `${JSON.stringify(deepMerge(current, patch), null, 2)}\n`);
   } else {
@@ -478,7 +631,6 @@ async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
         {
           RefreshToken: { Secure: false, SameSite: 'Lax' },
           Cors: { AllowedOrigins: [origin], AllowCredentials: true },
-          Jwt: { SigningKey: 'development-only-signing-key-change-me-32b' },
         },
         null,
         2,
@@ -487,77 +639,72 @@ async function mergeAuthAppsettings(projectRoot, frontendStrategy, manifest) {
   }
 }
 
-/**
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- */
 function defaultOrigin(frontendStrategy) {
   if (frontendStrategy?.library === 'angular') return 'http://localhost:4200';
   if (frontendStrategy?.framework === 'vite') return 'http://localhost:5173';
   return 'http://localhost:3000';
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} [manifest]
- */
-async function ensureAuthPackages(projectRoot, manifest) {
-  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+export function csprojHasPackageReference(xml, packageName) {
+  const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`<PackageReference\\s+[^>]*Include="${escaped}"`, 'i').test(xml);
+}
+
+export function getRequiredAuthPackages(backendDir, manifest) {
   const presentation = manifest?.backend?.presentation ?? 'controllers';
   const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationFolder = isWeb ? 'Web' : 'API';
-  const authMode = manifest?.backend?.authentication ?? 'identity-jwt';
-  const isJwt = authMode === 'identity-jwt';
+  const effectiveAuthMode = resolveEffectiveAuthMode(manifest);
+  const isJwt = !isCookieAuthMode(effectiveAuthMode);
   const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
   const presentationCsproj = path.join(backendDir, presentationFolder, `${presentationFolder}.csproj`);
-  const appCsproj = path.join(backendDir, 'Application', 'Application.csproj');
 
-  const packages = [
+  return [
     {
       project: infraCsproj,
       packages: [
         'Microsoft.AspNetCore.Identity.EntityFrameworkCore',
-        ...(isJwt ? ['Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt'] : []),
+        ...(isJwt
+          ? ['Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt']
+          : []),
       ],
     },
     ...(isJwt && presentationFolder === 'API'
       ? [
           {
             project: presentationCsproj,
-            packages: ['Microsoft.AspNetCore.Authentication.JwtBearer'],
+            packages: [
+              'Microsoft.AspNetCore.Authentication.JwtBearer',
+              'System.IdentityModel.Tokens.Jwt',
+            ],
           },
         ]
       : []),
   ];
+}
 
+async function ensureAuthPackages(projectRoot, manifest) {
+  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
+  const packages = getRequiredAuthPackages(backendDir, manifest);
+
+  const targetFramework = detectTargetFramework(
+    manifest?.backend?.targetFramework ?? manifest?.backend?.dotnet,
+  );
   for (const entry of packages) {
     if (!(await pathExists(entry.project))) continue;
     for (const pkg of entry.packages) {
       const contents = await fs.readFile(entry.project, 'utf8');
-      if (contents.includes(pkg)) continue;
-      runCommand('dotnet', ['add', entry.project, 'package', pkg], {
+      if (csprojHasPackageReference(contents, pkg)) continue;
+      runCommand('dotnet', buildDotnetAddPackageArgs(entry.project, pkg, { targetFramework, csproj: contents }), {
         cwd: backendDir,
         step: `Add ${pkg}`,
       });
     }
   }
 
-  if (await pathExists(infraCsproj)) {
-    let contents = await fs.readFile(infraCsproj, 'utf8');
-    if (!contents.includes('Microsoft.AspNetCore.App')) {
-      contents = contents.replace(
-        /<\/Project>/,
-        `  <ItemGroup>\n    <FrameworkReference Include="Microsoft.AspNetCore.App" />\n  </ItemGroup>\n</Project>`,
-      );
-      await writeFile(infraCsproj, contents);
-    }
-  }
+  await ensureInfrastructureFrameworkReference(getBackendDirectory(projectRoot, manifest) ?? projectRoot);
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ library?: string|null, framework?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const presentation = manifest?.backend?.presentation ?? 'controllers';
@@ -578,6 +725,7 @@ async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifes
                 policy.WithOrigins(origins)
                     .AllowAnyHeader()
                     .AllowAnyMethod()
+                    .WithExposedHeaders("Content-Disposition")
                     .AllowCredentials();
             });`,
     );
@@ -586,13 +734,6 @@ async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifes
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} plan
- * @param {string} packageManager
- * @param {{ library?: string|null }} frontendStrategy
- * @param {object} [manifest]
- */
 async function installPlanPackages(projectRoot, plan, packageManager, frontendStrategy, manifest) {
   const clientDir = getFrontendDirectory(projectRoot, manifest);
   if (!clientDir || !(await pathExists(clientDir))) return;
@@ -612,12 +753,6 @@ async function installPlanPackages(projectRoot, plan, packageManager, frontendSt
   });
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {{ method: string, namespace: string }[]} registrations
- * @param {object} [manifest]
- */
 async function syncInfrastructureRegistrations(projectRoot, projectName, registrations, manifest) {
   const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
   const target = path.join(
@@ -632,7 +767,6 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
     path.join(backendDir, 'Infrastructure', 'DependencyInjection.Modules.g.cs'),
   ];
 
-  /** @type {{ method: string, namespace: string }[]} */
   const unique = [];
   const seen = new Set();
 
@@ -648,7 +782,7 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
       const fromPlan = registrations.find((r) => r.method === method);
       unique.push({
         method,
-        namespace: fromPlan?.namespace ?? namespaceForModuleMethod(projectName, method),
+        namespace: fromPlan?.namespace ?? `${projectName}.Infrastructure.DependencyInjection`,
       });
     }
   }
@@ -667,7 +801,7 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
       const fromPlan = registrations.find((r) => r.method === method);
       unique.push({
         method,
-        namespace: fromPlan?.namespace ?? namespaceForModuleMethod(projectName, method),
+        namespace: fromPlan?.namespace ?? `${projectName}.Infrastructure.DependencyInjection`,
       });
     }
     await fs.unlink(legacy);
@@ -697,19 +831,6 @@ async function syncInfrastructureRegistrations(projectRoot, projectName, registr
   await writeFile(target, contents);
 }
 
-/**
- * @param {string} projectName
- * @param {string} method
- */
-function namespaceForModuleMethod(projectName, method) {
-  const modulePart = method.replace(/^Add/, '').replace(/Module$/, '');
-  return `${projectName}.Infrastructure.DependencyInjection`;
-}
-
-/**
- * @param {object} manifest
- * @param {string} moduleId
- */
 function markModuleEnabled(manifest, moduleId) {
   manifest.modules = manifest.modules ?? {};
   const key = moduleManifestKey(moduleId);
@@ -717,58 +838,22 @@ function markModuleEnabled(manifest, moduleId) {
     enabled: true,
     version: MODULE_GENERATOR_VERSION,
   };
+
+  if (moduleId === 'auth' && manifest.backend?.enabled !== false) {
+    manifest.backend = manifest.backend ?? { enabled: true };
+    if (!manifest.backend.authentication || manifest.backend.authentication === 'none') {
+      manifest.backend.authentication = resolveEffectiveAuthMode(manifest);
+    }
+  }
 }
 
-/**
- * @param {string} projectRoot
- * @param {string} projectName
- * @param {string} moduleId
- * @param {object} [manifest]
- */
-async function createModuleMigration(projectRoot, projectName, moduleId, manifest) {
-  if (manifest?.backend?.orm === 'dapper') {
-    logger.info('Skipping EF migration because this project uses Dapper-only data access.');
-    return;
-  }
-  const name = MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`;
-  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
-  const infra = path.join(backendDir, 'Infrastructure');
-  const api = path.join(backendDir, 'API');
-  if (!(await pathExists(infra)) || !(await pathExists(api))) {
-    logger.info('Skipping migration — backend projects not found.');
-    return;
-  }
-
-  runCommand(
-    'dotnet',
-    [
-      'ef',
-      'migrations',
-      'add',
-      name,
-      '--project',
-      infra,
-      '--startup-project',
-      api,
-      '--output-dir',
-      'Persistence/Migrations',
-    ],
-    {
-      cwd: backendDir,
-      step: `Create migration ${name}`,
-    },
-  );
-  logger.success(`Migration ${name} created (database update was NOT applied).`);
-}
-
-/**
- * @param {string} moduleId
- * @param {object[]} plans
- * @param {object} manifest
- */
-function printDryRun(moduleId, plans, manifest) {
+function printDryRun(moduleId, plans, manifest, { conflicts, repairs }) {
   process.stdout.write(`\nDry run for module: ${moduleId}\n`);
   process.stdout.write(`Generator version: ${MODULE_GENERATOR_VERSION}\n\n`);
+
+  if (repairs.length > 0) {
+    process.stdout.write(`Repairs for files generated by an older version:\n${describeRepairs(repairs)}\n\n`);
+  }
 
   for (const plan of plans) {
     process.stdout.write(`## ${plan.id}\n`);
@@ -809,26 +894,26 @@ function printDryRun(moduleId, plans, manifest) {
       `  modules.${moduleManifestKey(plan.id)} = { enabled: true, version: "${MODULE_GENERATOR_VERSION}" }\n`,
     );
   }
-  process.stdout.write(
-    `\nRecommended migration: ${MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`}\n`,
-  );
+  if (manifest?.backend?.enabled !== false && plans.some((plan) => MODULES[plan.id]?.changesDatabase)) {
+    process.stdout.write(
+      `\nRecommended migration: ${MIGRATION_NAMES[moduleId] ?? `Add${pascal(moduleId)}`}\n`,
+    );
+  }
+  if (conflicts.length > 0) {
+    process.stdout.write('\nExisting files this would replace (requires --force, copies are kept in .flatron/backup):\n');
+    for (const file of conflicts) {
+      process.stdout.write(`  ! ${file}\n`);
+    }
+  }
   process.stdout.write('(No filesystem changes were made.)\n');
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} manifest
- */
 function inferProjectName(projectRoot, manifest) {
   if (manifest.projectName) return manifest.projectName;
   const folder = path.basename(projectRoot);
   return folder.replace(/(^|[-_])(\w)/g, (_, __, c) => c.toUpperCase());
 }
 
-/**
- * @param {Record<string, unknown>} target
- * @param {Record<string, unknown>} source
- */
 function deepMerge(target, source) {
   const result = { ...target };
   for (const [key, value] of Object.entries(source)) {
@@ -841,8 +926,8 @@ function deepMerge(target, source) {
       !Array.isArray(target[key])
     ) {
       result[key] = deepMerge(
-        /** @type {Record<string, unknown>} */ (target[key]),
-        /** @type {Record<string, unknown>} */ (value),
+        target[key],
+        value,
       );
     } else {
       result[key] = value;
@@ -851,14 +936,9 @@ function deepMerge(target, source) {
   return result;
 }
 
-/**
- * @param {string} value
- */
 function pascal(value) {
   return String(value)
     .split(/[-_]/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join('');
 }
-
-export { findProjectRoot, authBackendConflictPaths };

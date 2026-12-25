@@ -155,7 +155,6 @@ test('4. AutoMapper scaffolding: AutoMapper package and DI registration generate
 });
 
 test('5. create-fullstack-feature respects Modules for Services and Features for CQRS', () => {
-  // Services
   const servicesConfig = sampleFeatureConfig({
     architecture: 'services',
     mapping: 'manual',
@@ -200,12 +199,10 @@ test('5. create-fullstack-feature respects Modules for Services and Features for
     'Expected Mapping/ProductMappings.cs in Modules',
   );
 
-  // Must not have any file in Application/Features
   for (const p of servicesPaths) {
     assert.ok(!p.includes('Application/Features'), `Path should not be in Application/Features: ${p}`);
   }
 
-  // Must not have any MediatR references
   for (const f of servicesFiles) {
     if (f.relativePath.includes('Application')) {
       assert.doesNotMatch(f.contents, /using MediatR;/, `MediatR using found in ${f.relativePath}`);
@@ -215,14 +212,12 @@ test('5. create-fullstack-feature respects Modules for Services and Features for
     }
   }
 
-  // Conflict paths for services
   const conflicts = backendConflictPaths(servicesConfig).map((p) => p.replaceAll('\\', '/'));
   assert.ok(
     conflicts.some((p) => p.includes('Application/Modules/Products')),
     'Conflict path should reference Application/Modules/Products',
   );
 
-  // CQRS
   const cqrsConfig = sampleFeatureConfig({
     architecture: 'cqrs-mediatr',
     mapping: 'manual',
@@ -250,7 +245,6 @@ test('5. create-fullstack-feature respects Modules for Services and Features for
 });
 
 test('5b. create-fullstack-feature respects selected mapping strategy', () => {
-  // Manual mapping feature
   const manualConfig = sampleFeatureConfig({
     architecture: 'services',
     mapping: 'manual',
@@ -271,7 +265,6 @@ test('5b. create-fullstack-feature respects selected mapping strategy', () => {
     assert.doesNotMatch(f.contents, /IMapper/, `IMapper found in ${f.relativePath}`);
   }
 
-  // AutoMapper feature
   const autoMapConfig = sampleFeatureConfig({
     architecture: 'services',
     mapping: 'automapper',
@@ -292,7 +285,6 @@ test('5b. create-fullstack-feature respects selected mapping strategy', () => {
   assert.match(profileFile.contents, /Profile/, 'Profile file should inherit from Profile');
   assert.match(profileFile.contents, /CreateMap/, 'Profile file should call CreateMap');
 
-  // Verify registry update adds AutoMapper registration
   const registryUpdates = planBackendRegistryUpdates(autoMapConfig);
   const diUpdate = registryUpdates.find((u) => u.relativePath.includes('ApplicationServiceExtensions.cs'));
   assert.ok(diUpdate, 'DI update must exist');
@@ -306,7 +298,7 @@ test('5c. Manifest backend.mapping is single source of truth', () => {
 
   const fromManifestManual = resolveBackendMapping({
     manifest: { backend: { mapping: 'manual' } },
-    mapping: 'automapper', // Input option overridden by manifest
+    mapping: 'automapper',
   });
   assert.equal(fromManifestManual, 'manual', 'Manifest must override CLI option');
 

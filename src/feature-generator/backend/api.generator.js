@@ -5,13 +5,10 @@ import {
   authorizationUsings,
   controllerAuthorizationAttribute,
   methodPermissionAttribute,
+  publicReadAttribute,
 } from './authorization.js';
 import { applicationFeatureName, planRouterUpdate } from './clean-architecture.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planApiFiles(config) {
   const { pluralName } = config.feature;
 
@@ -25,16 +22,12 @@ export function planApiFiles(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
 export function planApiRegistryUpdates(config) {
   const { pluralName } = config.feature;
   const ops = config.operations;
-  /** @type {{ name: string, suffix?: string }[]} */
   const routes = [{ name: 'Root' }];
 
-  if (ops.search) {
+  if (ops.list) {
     routes.push({ name: 'Search', suffix: '/Search' });
   }
   if (canBeLookupTarget(config)) {
@@ -61,15 +54,11 @@ export function planApiRegistryUpdates(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
 function renderController(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
 
-  /** @type {string[]} */
   const usings = [
     'using MediatR;',
     'using Microsoft.AspNetCore.Mvc;',
@@ -77,7 +66,7 @@ function renderController(config) {
     ...authorizationUsings(config),
   ];
 
-  if (ops.search) {
+  if (ops.list) {
     usings.push(`using ${ns}.Application.Features.${applicationFeatureName(config)}.Queries.Search;`);
   }
 
@@ -105,11 +94,10 @@ function renderController(config) {
     usings.push(`using ${ns}.Application.Features.${applicationFeatureName(config)}.Commands.Restore;`);
   }
 
-  /** @type {string[]} */
   const actions = [];
 
-  if (ops.search) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpPost(Router.${pluralName}.Search)]
+  if (ops.list) {
+    actions.push(`${publicReadAttribute(config)}    [HttpPost(Router.${pluralName}.Search)]
     public async Task<IActionResult> Search(
         [FromBody] Search${pluralName}Query query,
         CancellationToken cancellationToken)
@@ -133,7 +121,7 @@ function renderController(config) {
   }
 
   if (ops.getById) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpGet(Router.${pluralName}.ById)]
+    actions.push(`${publicReadAttribute(config)}    [HttpGet(Router.${pluralName}.ById)]
     public async Task<IActionResult> GetById(
         Guid id,
         CancellationToken cancellationToken)
@@ -207,15 +195,11 @@ ${actions.join('\n\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
 function renderServiceController(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
 
-  /** @type {string[]} */
   const usings = [
     'using Microsoft.AspNetCore.Mvc;',
     `using ${ns}.API.Contracts;`,
@@ -224,15 +208,14 @@ function renderServiceController(config) {
     ...authorizationUsings(config),
   ];
 
-  if (ops.search || canBeLookupTarget(config)) {
+  if (ops.list || canBeLookupTarget(config)) {
     usings.push(`using ${ns}.Application.Common.Models;`);
   }
 
-  /** @type {string[]} */
   const actions = [];
 
-  if (ops.search) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpPost(Router.${pluralName}.Search)]
+  if (ops.list) {
+    actions.push(`${publicReadAttribute(config)}    [HttpPost(Router.${pluralName}.Search)]
     public async Task<IActionResult> Search(
         [FromBody] Search${pluralName}Dto request,
         CancellationToken cancellationToken)
@@ -255,7 +238,7 @@ function renderServiceController(config) {
   }
 
   if (ops.getById) {
-    actions.push(`${methodPermissionAttribute(config, 'View')}    [HttpGet(Router.${pluralName}.ById)]
+    actions.push(`${publicReadAttribute(config)}    [HttpGet(Router.${pluralName}.ById)]
     public async Task<IActionResult> GetById(
         Guid id,
         CancellationToken cancellationToken)

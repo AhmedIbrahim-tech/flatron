@@ -6,7 +6,16 @@ import { planApiFiles, planApiRegistryUpdates } from './api.generator.js';
 import { planMinimalApiFiles, planMinimalApiRegistryUpdates } from './minimal-api.generator.js';
 import { planMvcFiles } from './mvc.generator.js';
 import { planRazorPagesFiles } from './razor-pages.generator.js';
-import { planFileStorageInfrastructure, planFileStorageRegistry } from './file-storage.generator.js';
+import {
+  planFileFeatureUpdates,
+  planFileStorageInfrastructure,
+  planFileStorageRegistry,
+} from './file-storage.generator.js';
+import { planPublicFileAccess } from './public-access.js';
+import { planWebNavigation } from './web-navigation.js';
+import { assertBackendFeatureSupported } from './feature-support.js';
+import { preserveSourceFormat } from './source-text.js';
+import { planWebFormFiles, planWebFormRegistryUpdates } from './web-forms.js';
 import { hasMediaField } from '../fields/field-mappers.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isServicesArchitecture, usesDapper } from './architecture.js';
@@ -18,16 +27,13 @@ import {
 } from './clean-architecture.js';
 import { isAutoMapper } from '../feature-profile.js';
 
-/**
- * @param {object} config
- * @param {{ hasFileStorage?: boolean }} [context]
- */
 export function planBackendFeature(config, context = {}) {
   if (!config.generation.backend) {
     return [];
   }
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
+  assertBackendFeatureSupported(config, context);
+
   const files = [];
 
   if (hasMediaField(config.fields) && !context.hasFileStorage) {
@@ -46,9 +52,9 @@ export function planBackendFeature(config, context = {}) {
   if (presentation === 'minimal-api') {
     files.push(...planMinimalApiFiles(config));
   } else if (presentation === 'mvc') {
-    files.push(...planMvcFiles(config));
+    files.push(...planMvcFiles(config), ...planWebFormFiles(config));
   } else if (presentation === 'razor-pages') {
-    files.push(...planRazorPagesFiles(config));
+    files.push(...planRazorPagesFiles(config), ...planWebFormFiles(config));
   } else {
     files.push(...planApiFiles(config));
   }
@@ -56,17 +62,11 @@ export function planBackendFeature(config, context = {}) {
   return files;
 }
 
-/**
- * Registry updates for Application Services DI (no-op for CQRS).
- * @param {object} config
- * @param {{ hasFileStorage?: boolean }} [context]
- */
 export function planBackendRegistryUpdates(config, context = {}) {
   if (!config.generation.backend) {
     return [];
   }
 
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const updates = [];
 
   if (usesDapper(config.orm)) {
@@ -80,6 +80,8 @@ export function planBackendRegistryUpdates(config, context = {}) {
     updates.push(...planMinimalApiRegistryUpdates(config));
   } else if (presentation === 'controllers') {
     updates.push(...planApiRegistryUpdates(config));
+  } else {
+    updates.push(...planWebFormRegistryUpdates(config));
   }
 
   if (isServicesArchitecture(config.architecture)) {
@@ -96,14 +98,14 @@ export function planBackendRegistryUpdates(config, context = {}) {
   if (hasMediaField(config.fields) && !context.hasFileStorage) {
     updates.push(...planFileStorageRegistry(config));
   }
+  if (hasMediaField(config.fields)) {
+    updates.push(...planFileFeatureUpdates(config));
+  }
+  updates.push(...planPublicFileAccess(config), ...planWebNavigation(config));
 
-  return updates;
+  return updates.map((entry) => ({ ...entry, update: preserveSourceFormat(entry.update) }));
 }
 
-/**
- * Conflict markers for an existing backend feature.
- * @param {object} config
- */
 export function backendConflictPaths(config) {
   const { singularName, pluralName } = config.feature;
   const presentation = config.presentation ?? 'controllers';

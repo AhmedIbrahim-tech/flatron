@@ -1,20 +1,5 @@
-/**
- * V4 application modules registry and dependency graph.
- */
-
 export const MODULE_GENERATOR_VERSION = '4.0.0';
 
-/** @typedef {'auth'|'users'|'permissions'|'audit'|'notifications'|'localization'|'rich-text'|'dashboard'} ModuleId */
-
-/**
- * @type {Record<ModuleId, {
- *   id: ModuleId,
- *   name: string,
- *   description: string,
- *   requires: ModuleId[],
- *   packages?: { backend?: string[], react?: string[], angular?: string[] }
- * }>}
- */
 export const MODULES = {
   auth: {
     id: 'auth',
@@ -33,6 +18,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: true,
     changesDatabase: true,
     packages: {
       backend: [
@@ -57,6 +44,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: true,
     changesDatabase: true,
   },
   permissions: {
@@ -74,6 +63,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: false,
     changesDatabase: true,
   },
   audit: {
@@ -91,6 +82,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: true,
     changesDatabase: true,
   },
   notifications: {
@@ -101,14 +94,16 @@ export const MODULES = {
     includes: [
       'Notification entity, repository, and persistence models',
       'In-app notification dispatch service (INotificationService)',
-      'User notification query, mark-read, and dismiss endpoints',
-      'Optional SignalR real-time notification push (when realtime is enabled)',
+      'User notification query, unread count, and mark-read endpoints',
+      'Authenticated SignalR push to the recipient (when the project uses SignalR)',
       'Frontend notification bell, unread badge, and notification center list',
     ],
     requires: ['auth'],
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: true,
     changesDatabase: true,
   },
   localization: {
@@ -126,6 +121,8 @@ export const MODULES = {
     requiresBackend: true,
     requiresFrontend: false,
     requiresEfCore: true,
+    requiresApiPresentation: true,
+    requiresAngularNgRx: false,
     changesDatabase: true,
   },
   'rich-text': {
@@ -142,6 +139,8 @@ export const MODULES = {
     requiresBackend: false,
     requiresFrontend: true,
     requiresEfCore: false,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: false,
     changesDatabase: false,
     packages: {
       react: ['@tiptap/react', '@tiptap/starter-kit', '@tiptap/extension-link'],
@@ -161,14 +160,12 @@ export const MODULES = {
     requiresBackend: false,
     requiresFrontend: true,
     requiresEfCore: false,
+    requiresApiPresentation: false,
+    requiresAngularNgRx: false,
     changesDatabase: false,
   },
 };
 
-/**
- * @param {string} id
- * @returns {ModuleId | null}
- */
 export function normalizeModuleId(id) {
   const key = String(id ?? '')
     .trim()
@@ -180,28 +177,17 @@ export function normalizeModuleId(id) {
   }
 
   if (key in MODULES) {
-    return /** @type {ModuleId} */ (key);
+    return key;
   }
 
   return null;
 }
 
-/**
- * Resolve transitive dependencies (dependencies first).
- * @param {ModuleId} moduleId
- * @returns {ModuleId[]}
- */
 export function resolveModuleInstallOrder(moduleId) {
-  /** @type {ModuleId[]} */
   const ordered = [];
-  /** @type {Set<string>} */
   const visiting = new Set();
-  /** @type {Set<string>} */
   const visited = new Set();
 
-  /**
-   * @param {ModuleId} id
-   */
   function visit(id) {
     if (visited.has(id)) {
       return;
@@ -223,10 +209,6 @@ export function resolveModuleInstallOrder(moduleId) {
   return ordered;
 }
 
-/**
- * @param {object} manifest
- * @param {ModuleId} moduleId
- */
 export function isModuleEnabled(manifest, moduleId) {
   const modules = manifest?.modules ?? {};
   const key = moduleId === 'rich-text' ? 'richText' : moduleId;
@@ -234,10 +216,6 @@ export function isModuleEnabled(manifest, moduleId) {
   return Boolean(entry?.enabled);
 }
 
-/**
- * Manifest key for a module id.
- * @param {ModuleId} moduleId
- */
 export function moduleManifestKey(moduleId) {
   if (moduleId === 'rich-text') {
     return 'richText';
@@ -245,19 +223,11 @@ export function moduleManifestKey(moduleId) {
   return moduleId;
 }
 
-/**
- * @param {object} manifest
- * @param {ModuleId} moduleId
- */
 export function getMissingDependencies(manifest, moduleId) {
   const mod = MODULES[moduleId];
   return mod.requires.filter((dep) => !isModuleEnabled(manifest, dep));
 }
 
-/**
- * Default modules block for a new project.
- * @param {object} options
- */
 export function buildDefaultModulesBlock(options) {
   const auth = Boolean(options.modules?.auth ?? options.auth);
   const users = Boolean(options.modules?.users ?? (auth && options.userManagement !== false));
@@ -268,9 +238,6 @@ export function buildDefaultModulesBlock(options) {
   const richText = Boolean(options.modules?.richText ?? options.richText);
   const dashboard = Boolean(options.modules?.dashboard ?? options.dashboard);
 
-  /**
-   * @param {boolean} enabled
-   */
   const entry = (enabled) =>
     enabled
       ? { enabled: true, version: MODULE_GENERATOR_VERSION }
@@ -292,12 +259,6 @@ export function listModuleIds() {
   return Object.keys(MODULES);
 }
 
-/**
- * Validate whether a module is compatible with a given Flatron project manifest.
- * @param {string} moduleId
- * @param {object} manifest
- * @returns {{ compatible: boolean, reason?: string }}
- */
 export function validateModuleCompatibility(moduleId, manifest) {
   const mod = MODULES[moduleId];
   if (!mod) {
@@ -312,6 +273,9 @@ export function validateModuleCompatibility(moduleId, manifest) {
   const isBackendOnly =
     manifest?.mode === 'backend-only' || manifest?.frontend?.enabled === false;
   const orm = manifest?.backend?.orm ?? 'efcore';
+  const presentation = manifest?.backend?.presentation ?? 'controllers';
+  const frontendLibrary = manifest?.frontend?.library ?? null;
+  const frontendState = manifest?.frontend?.state ?? null;
 
   if (mod.requiresBackend && isFrontendOnly) {
     return {
@@ -332,6 +296,41 @@ export function validateModuleCompatibility(moduleId, manifest) {
       compatible: false,
       reason: `The '${mod.name}' module requires EF Core persistence. The current project uses Dapper-only data access.`,
     };
+  }
+
+  if (
+    mod.requiresApiPresentation &&
+    !isFrontendOnly &&
+    (presentation === 'mvc' || presentation === 'razor-pages')
+  ) {
+    return {
+      compatible: false,
+      reason: `The '${mod.name}' module requires a Web API backend presentation (Controllers or Minimal API). The current project uses "${presentation}".`,
+    };
+  }
+
+  if (
+    mod.requiresAngularNgRx &&
+    !isBackendOnly &&
+    frontendLibrary === 'angular' &&
+    frontendState === 'none'
+  ) {
+    return {
+      compatible: false,
+      reason: `The '${mod.name}' module's Angular UI requires NgRx state management. The current project uses Angular with state "none".`,
+    };
+  }
+
+  for (const depId of resolveModuleInstallOrder(moduleId)) {
+    if (depId === moduleId) continue;
+    if (isModuleEnabled(manifest, depId)) continue;
+    const depResult = validateModuleCompatibility(depId, manifest);
+    if (!depResult.compatible) {
+      return {
+        compatible: false,
+        reason: `The '${mod.name}' module depends on '${MODULES[depId].name}', which is incompatible: ${depResult.reason}`,
+      };
+    }
   }
 
   return { compatible: true };

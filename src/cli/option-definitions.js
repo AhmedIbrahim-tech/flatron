@@ -1,7 +1,3 @@
-/**
- * Canonical CLI option definitions, supported values, and aliases.
- */
-
 export const OPTION_DEFINITIONS = {
   type: {
     flag: '--type',
@@ -118,10 +114,11 @@ export const OPTION_DEFINITIONS = {
   },
   ui: {
     flag: '--ui',
-    supported: ['shadcn', 'mui', 'antd', 'angular-material', 'antd-angular', 'none'],
+    supported: ['shadcn', 'mui', 'antd', 'none'],
+    notImplemented: ['angular-material', 'antd-angular'],
     aliases: {
       'material': 'angular-material',
     },
-    description: 'UI component library (shadcn | mui | antd | angular-material | antd-angular | none)',
+    description: 'UI component library (shadcn | mui | antd | none)',
   },
 };

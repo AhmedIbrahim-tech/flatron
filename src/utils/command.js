@@ -11,9 +11,6 @@ export {
 
 const WINDOWS_SHIMS = new Set(['npm', 'npx', 'yarn', 'pnpm', 'pnpx', 'corepack']);
 
-/**
- * @param {'npm' | 'npx'} command
- */
 function findNpmCli(command) {
   const cliName = command === 'npx' ? 'npx-cli.js' : 'npm-cli.js';
   const candidates = [
@@ -24,9 +21,6 @@ function findNpmCli(command) {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-/**
- * @returns {string | undefined}
- */
 function findCorepackCli() {
   const candidates = [
     path.join(path.dirname(process.execPath), 'node_modules', 'corepack', 'dist', 'corepack.js'),
@@ -36,11 +30,6 @@ function findCorepackCli() {
   return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
-/**
- * Resolve a spawn target without interpolating user input into a shell string.
- * @param {string} command
- * @returns {{ file: string, prefix: string[], display: string }}
- */
 export function resolveSpawnTarget(command) {
   if (command === 'npm' || command === 'npx') {
     const cli = findNpmCli(command);
@@ -63,35 +52,20 @@ export function resolveSpawnTarget(command) {
   return { file, prefix: [], display: command };
 }
 
-/**
- * @param {string} command
- * @param {string[]} args
- */
-export function formatCommand(command, args) {
+function formatCommand(command, args) {
   return [command, ...args].join(' ');
 }
 
 let isVerboseMode = false;
 
-/**
- * @param {boolean} value
- */
 export function setVerbose(value) {
   isVerboseMode = Boolean(value);
 }
 
-/**
- * @returns {boolean}
- */
 export function isVerbose() {
   return isVerboseMode;
 }
 
-/**
- * @param {string} command
- * @param {string[]} args
- * @param {{ cwd?: string, stdio?: import('node:child_process').StdioOptions, env?: NodeJS.ProcessEnv, step?: string, verbose?: boolean }} [options]
- */
 export function runCommand(command, args, options = {}) {
   const target = resolveSpawnTarget(command);
   const cwd = options.cwd ?? process.cwd();
@@ -132,11 +106,6 @@ export function runCommand(command, args, options = {}) {
   return result;
 }
 
-/**
- * @param {string} command
- * @param {string[]} args
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, step?: string }} [options]
- */
 export function runCommandCapture(command, args, options = {}) {
   return runCommand(command, args, {
     ...options,

@@ -2,7 +2,8 @@ import { FEATURE_GENERATOR_VERSION } from './feature.arguments.js';
 import { registerFeaturePermissions } from '../module-generator/permissions/permissions.generator.js';
 import { pathExists, ensureDir, writeFile } from '../utils/filesystem.js';
 import { logger } from '../utils/logger.js';
-import { runCommand } from '../utils/command.js';
+import { normalizeAuthenticationMode } from '../models/backend.js';
+import { createEfMigration, describeMigrationCommand } from '../utils/ef-migrations.js';
 import { buildFeatureConfig } from './feature.config.js';
 import { planBackendFeature, backendConflictPaths, planBackendRegistryUpdates } from './backend/backend-feature.generator.js';
 import {
@@ -10,6 +11,7 @@ import {
   frontendConflictPaths,
   applyRegistryUpdate,
 } from './frontend/frontend-feature.generator.js';
+import { writeFeatureMessages } from './frontend/feature-localization.js';
 import {
   findProjectRoot,
   readManifest,
@@ -17,14 +19,14 @@ import {
   resolveFrontendStrategy,
 } from './utils/manifest.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
-import { setModuleManifestContext } from '../module-generator/modules-orchestrator-helpers.js';
+import { withProjectRollback } from '../utils/project-transaction.js';
+import { applyLegacyRepairs, isLegacyProject } from '../module-generator/legacy-project.js';
+import { readPackageMeta } from '../cli/arguments.js';
 import { isDapperOnly } from './backend/architecture.js';
+import { usesPermissionAttributes } from './backend/authorization.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-/**
- * @param {object} resolvedOptions
- */
 export async function generateFeature(resolvedOptions) {
   const projectRoot =
     resolvedOptions.projectRoot ?? (await findProjectRoot(process.cwd()));
@@ -34,7 +36,16 @@ export async function generateFeature(resolvedOptions) {
   }
 
   const manifest = await readManifest(projectRoot);
-  setModuleManifestContext(manifest);
+  if (!resolvedOptions.dryRun && (await isLegacyProject(projectRoot, manifest))) {
+    return withProjectRollback(projectRoot, async () => {
+      await applyLegacyRepairs(projectRoot, manifest, readPackageMeta().version);
+      return planAndWriteFeature(resolvedOptions, projectRoot, manifest);
+    });
+  }
+  return planAndWriteFeature(resolvedOptions, projectRoot, manifest);
+}
+
+async function planAndWriteFeature(resolvedOptions, projectRoot, manifest) {
   const projectName = manifest.projectName;
   if (!projectName) {
     throw new Error('Project manifest is missing projectName. Re-run flatron or set projectName in .fullstack-app.json.');
@@ -94,6 +105,13 @@ export async function generateFeature(resolvedOptions) {
     );
   }
 
+  return withProjectRollback(projectRoot, () =>
+    writeFeature({ projectRoot, manifest, config, backendFiles, frontendFiles, registryUpdates }),
+  );
+}
+
+async function writeFeature(context) {
+  const { projectRoot, manifest, config, backendFiles, frontendFiles, registryUpdates } = context;
   const written = new Set();
   for (const file of [...backendFiles, ...frontendFiles]) {
     const key = file.relativePath.replaceAll('\\', '/');
@@ -117,23 +135,41 @@ export async function generateFeature(resolvedOptions) {
   await maybeWriteLocalization(projectRoot, config);
   await maybeRegisterFeaturePermissions(projectRoot, manifest, config);
 
-  logger.success(`Feature ${config.feature.singularName} generated.`);
-  logger.info('Feature generated. Run migration when ready.');
+  const usesEfMigrations = config.generation.backend && !isDapperOnly(config.orm);
+  if (config.migration && usesEfMigrations) {
+    await createEfMigration(projectRoot, manifest, migrationName(config));
+  }
 
-  if (config.migration && config.generation.backend && !isDapperOnly(config.orm)) {
-    await generateMigration(projectRoot, config);
+  logger.success(`Feature ${config.feature.singularName} generated.`);
+  if (config.surface.public && hasAuthentication(manifest)) {
+    const { pluralName } = config.feature;
+    if (config.generation.backend) {
+      logger.warn(
+        `${pluralName} is public: visitors can read all its fields, files, and related names without signing in. Creating, updating, deleting, and restoring still require sign-in. Keep private data in a separate dashboard feature.`,
+      );
+    } else if (hasBackendCode(manifest) && !manifest.features[config.feature.camelPluralName].publicRead) {
+      logger.warn(
+        `Only frontend code was generated. Visitors cannot load the public ${pluralName} pages until the API allows it: generate the backend with --surface public too.`,
+      );
+    }
+  }
+  if (config.migration && !usesEfMigrations) {
+    logger.info(
+      config.generation.backend
+        ? 'No EF migration was created because this project uses Dapper-only data access.'
+        : 'No EF migration was created because no backend code was generated.',
+    );
+  } else if (!config.migration && usesEfMigrations) {
+    logger.info(
+      `Create the EF migration when ready: ${describeMigrationCommand(migrationName(config), manifest)} (run in the backend directory).`,
+    );
   }
 
   return { dryRun: false, files: allFiles, config };
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} manifest
- * @param {object} config
- */
 async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
-  if (!config.permissions) {
+  if (!usesPermissionAttributes(config)) {
     return;
   }
 
@@ -151,7 +187,7 @@ async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
   }
 
   const update = registerFeaturePermissions(
-    { projectName: config.projectName },
+    { projectName: config.projectName, manifest },
     config.feature.pluralName,
     actions,
   );
@@ -164,10 +200,6 @@ async function maybeRegisterFeaturePermissions(projectRoot, manifest, config) {
   logger.success(`Registered permissions for ${config.feature.pluralName}`);
 }
 
-/**
- * @param {object} config
- * @param {object} manifest
- */
 function validateRelationshipTargets(config, manifest) {
   const features = manifest.features ?? {};
   for (const field of config.fields) {
@@ -200,13 +232,7 @@ function validateRelationshipTargets(config, manifest) {
   }
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} config
- * @param {{ relativePath: string, writeMode?: string }[]} files
- */
 async function findConflicts(projectRoot, config, files) {
-  /** @type {string[]} */
   const conflicts = [];
 
   const markers = [
@@ -227,7 +253,7 @@ async function findConflicts(projectRoot, config, files) {
     }
 
     const full = path.join(projectRoot, file.relativePath);
-    if (await pathExists(full)) {
+    if ((await pathExists(full)) && !(await isUntouchedSample(full, file))) {
       conflicts.push(file.relativePath);
     }
   }
@@ -235,11 +261,10 @@ async function findConflicts(projectRoot, config, files) {
   return [...new Set(conflicts)];
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ relativePath: string, contents: string, writeMode?: string }} file
- * @param {boolean} force
- */
+async function isUntouchedSample(fullPath, file) {
+  return Boolean(file.replacesSample) && (await fs.readFile(fullPath, 'utf8')).trim() === file.replacesSample;
+}
+
 async function writePlannedFile(projectRoot, file, force) {
   const fullPath = path.join(projectRoot, file.relativePath);
   const mode = file.writeMode ?? 'create';
@@ -257,17 +282,13 @@ async function writePlannedFile(projectRoot, file, force) {
     return;
   }
 
-  if (await pathExists(fullPath)) {
+  if ((await pathExists(fullPath)) && !(await isUntouchedSample(fullPath, file))) {
     throw new Error(`Refusing to overwrite existing file: ${file.relativePath}`);
   }
 
   await writeFile(fullPath, file.contents);
 }
 
-/**
- * @param {{ relativePath: string, writeMode?: string }[]} files
- * @param {object} config
- */
 function printDryRun(files, config) {
   logger.info('Dry run — no files will be changed.\n');
   logger.info(`Feature: ${config.feature.singularName} / ${config.feature.pluralName}`);
@@ -289,11 +310,6 @@ function printDryRun(files, config) {
   logger.info('\nNo files changed.');
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} manifest
- * @param {object} config
- */
 async function updateFeatureMetadata(projectRoot, manifest, config) {
   const key = config.feature.camelPluralName;
   const surfaces = [];
@@ -301,12 +317,15 @@ async function updateFeatureMetadata(projectRoot, manifest, config) {
   if (config.surface.public) surfaces.push('public');
 
   manifest.features = manifest.features ?? {};
+  const previous = manifest.features[key];
+  const publicRead = config.generation.backend ? config.surface.public : previous?.publicRead === true;
   manifest.features[key] = {
     entity: config.feature.singularName,
     plural: config.feature.pluralName,
-    backend: config.generation.backend,
-    frontend: config.generation.frontend,
+    backend: config.generation.backend || previous?.backend === true,
+    frontend: config.generation.frontend || previous?.frontend === true,
     surface: surfaces,
+    ...(publicRead ? { publicRead } : {}),
     generatedWith: FEATURE_GENERATOR_VERSION,
     fields: config.fields.map(serializeFieldMetadata),
   };
@@ -315,9 +334,6 @@ async function updateFeatureMetadata(projectRoot, manifest, config) {
   await writeManifest(projectRoot, manifest);
 }
 
-/**
- * @param {object} field
- */
 function serializeFieldMetadata(field) {
   if (field.kind === 'relationship') {
     return {
@@ -354,124 +370,30 @@ function serializeFieldMetadata(field) {
   };
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} config
- */
 async function maybeWriteLocalization(projectRoot, config) {
   if (!config.generation.frontend) {
     return;
   }
 
-  const strategy = config.frontendStrategy;
-  const keyBase = `features.${config.feature.camelPluralName}`;
-  const en = {
-    title: config.labels.enPlural,
-    create: `Create ${config.labels.enSingular}`,
-    edit: `Edit ${config.labels.enSingular}`,
-  };
-
   const frontendDir = getFrontendDirectory(projectRoot, config) ?? projectRoot;
-
-  if (strategy?.library === 'react' && strategy.framework === 'next') {
-    await mergeJsonMessages(
-      path.join(frontendDir, 'src', 'i18n', 'messages', 'en.json'),
-      keyBase,
-      en,
-    );
-    if (config.labels.arPlural) {
-      await mergeJsonMessages(
-        path.join(frontendDir, 'src', 'i18n', 'messages', 'ar.json'),
-        keyBase,
-        {
-          title: config.labels.arPlural,
-          create: config.labels.arSingular
-            ? `إنشاء ${config.labels.arSingular}`
-            : en.create,
-          edit: config.labels.arSingular
-            ? `تعديل ${config.labels.arSingular}`
-            : en.edit,
-        },
-      );
-    }
-  }
-
-  if (strategy?.library === 'react' && strategy.framework === 'vite') {
-    await mergeJsonMessages(
-      path.join(frontendDir, 'src', 'i18n', 'messages', 'en.json'),
-      keyBase,
-      en,
-    );
-  }
+  await writeFeatureMessages(frontendDir, config);
 }
 
-/**
- * @param {string} filePath
- * @param {string} keyBase
- * @param {object} value
- */
-async function mergeJsonMessages(filePath, keyBase, value) {
-  if (!(await pathExists(filePath))) {
-    return;
-  }
-
-  const data = JSON.parse(await fs.readFile(filePath, 'utf8'));
-  const parts = keyBase.split('.');
-  let cursor = data;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    cursor[parts[i]] = cursor[parts[i]] ?? {};
-    cursor = cursor[parts[i]];
-  }
-  cursor[parts[parts.length - 1]] = {
-    ...(cursor[parts[parts.length - 1]] ?? {}),
-    ...value,
-  };
-  await writeFile(filePath, `${JSON.stringify(data, null, 2)}\n`);
+function migrationName(config) {
+  return `Add${config.feature.pluralName}Feature`;
 }
 
-/**
- * @param {string} projectRoot
- * @param {object} config
- */
-async function generateMigration(projectRoot, config) {
-  if (isDapperOnly(config.orm)) {
-    logger.info('Skipping EF migration because this project uses Dapper-only data access.');
-    return;
-  }
-  const backendDir = getBackendDirectory(projectRoot, config) ?? projectRoot;
-  const name = `Add${config.feature.pluralName}Feature`;
-  logger.step(`Generating EF migration ${name}...`);
-  try {
-    runCommand(
-      'dotnet',
-      [
-        'ef',
-        'migrations',
-        'add',
-        name,
-        '--project',
-        'Infrastructure',
-        '--startup-project',
-        'API',
-        '--output-dir',
-        'Persistence/Migrations',
-      ],
-      {
-        cwd: backendDir,
-        step: `EF migration ${name}`,
-      },
-    );
-    logger.success(`Migration ${name} created (database was not updated).`);
-  } catch (error) {
-    logger.error(
-      `Could not generate migration. Install EF tools (dotnet tool install -g dotnet-ef) and ensure SQL provider is configured. ${error instanceof Error ? error.message : error}`,
-    );
-  }
+function hasBackendCode(manifest) {
+  return manifest?.backend?.enabled === true;
 }
 
-/**
- * @param {string} [cwd]
- */
+function hasAuthentication(manifest) {
+  return (
+    Boolean(manifest?.modules?.auth?.enabled) ||
+    normalizeAuthenticationMode(manifest?.backend?.authentication) !== 'none'
+  );
+}
+
 export async function listFeatures(cwd = process.cwd()) {
   const projectRoot = await findProjectRoot(cwd);
   if (!projectRoot) {
@@ -522,9 +444,6 @@ export async function listFeatures(cwd = process.cwd()) {
   }
 }
 
-/**
- * @param {{ library: string|null, framework: string|null }} strategy
- */
 function describeFramework(strategy) {
   if (strategy.library === 'react') {
     return `React + ${strategy.framework}`;

@@ -1,5 +1,14 @@
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { copyTemplate, ensureDir, isNonEmptyDirectory, templatesRoot } from '../utils/filesystem.js';
+import { confirm } from '@inquirer/prompts';
+import {
+  copyTemplate,
+  ensureDir,
+  isNonEmptyDirectory,
+  pathExists,
+  templatesRoot,
+} from '../utils/filesystem.js';
+import { isPromptCancellation } from '../utils/cli-cancellation.js';
 import { GenerationError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 import { runCommand } from '../utils/command.js';
@@ -11,12 +20,11 @@ import { writeGenerationManifest } from './manifest.generator.js';
 import { describeFrontend } from '../models/frontend.js';
 import { describeBackend } from '../models/backend.js';
 import { installEnabledModules } from '../module-generator/module.generator.js';
+import { assertModulesCompatible, listProjectModules } from '../module-generator/project-modules.js';
+import { recordGeneratedFiles } from '../utils/project-transaction.js';
 import { saveUserPreferences } from '../utils/user-preferences.js';
 import { resolveProjectPaths } from '../utils/project-paths.js';
 
-/**
- * @param {object} options
- */
 export async function generateProject(options) {
   const targetDirectory = path.join(options.output, options.folderName);
 
@@ -31,9 +39,43 @@ export async function generateProject(options) {
     );
   }
 
+  assertModulesCompatible(options);
+
   logger.info('Generating project...');
+  const directoryExisted = await pathExists(targetDirectory);
   await ensureDir(targetDirectory);
   logger.success('Root directory created');
+
+  try {
+    await scaffoldProject(options, targetDirectory);
+  } catch (error) {
+    await removeIncompleteProject(targetDirectory, directoryExisted);
+    throw error;
+  }
+
+  await maybeSaveUserPreferences(options);
+}
+
+async function removeIncompleteProject(targetDirectory, directoryExisted) {
+  try {
+    if (directoryExisted) {
+      for (const entry of await fs.readdir(targetDirectory)) {
+        await fs.rm(path.join(targetDirectory, entry), { recursive: true, force: true, maxRetries: 3 });
+      }
+    } else {
+      await fs.rm(targetDirectory, { recursive: true, force: true, maxRetries: 3 });
+    }
+    logger.info('Removed the incomplete project so the command can be run again.');
+  } catch (cleanupError) {
+    logger.warn(
+      `Could not remove the incomplete project at ${targetDirectory}: ${
+        cleanupError instanceof Error ? cleanupError.message : cleanupError
+      }`,
+    );
+  }
+}
+
+async function scaffoldProject(options, targetDirectory) {
 
   const hasBackend = Boolean(options.backend?.enabled || options.backend === true);
   const hasFrontend = Boolean(options.frontend?.enabled);
@@ -85,8 +127,14 @@ export async function generateProject(options) {
 
   await writeGenerationManifest(generationOptions);
 
-  const modulesToInstall = resolveModulesToInstall(options);
-  if (modulesToInstall.length > 0 && hasBackend) {
+  await recordGeneratedFiles(targetDirectory, new Map());
+
+  for (const { reason } of options.skippedModules ?? []) {
+    logger.info(`Domain localization was skipped. ${reason} UI localization is still included.`);
+  }
+
+  const modulesToInstall = listProjectModules(options);
+  if (modulesToInstall.length > 0) {
     logger.info(`Installing V4 modules: ${modulesToInstall.join(', ')}`);
     await installEnabledModules({
       projectRoot: targetDirectory,
@@ -114,14 +162,8 @@ export async function generateProject(options) {
     logger.info(`Frontend: ${describeFrontend(options.frontend)}`);
   }
   logger.info('Generated files were left in place. Inspect them before running the apps.');
-
-  // Post-generation preference saving prompt
-  await maybeSaveUserPreferences(options);
 }
 
-/**
- * @param {object} options
- */
 async function maybeSaveUserPreferences(options) {
   let shouldSave = options.saveDefaults;
 
@@ -131,7 +173,10 @@ async function maybeSaveUserPreferences(options) {
         message: 'Save these choices as my default?',
         default: false,
       });
-    } catch {
+    } catch (error) {
+      if (!isPromptCancellation(error)) {
+        throw error;
+      }
       shouldSave = false;
     }
   }
@@ -169,27 +214,4 @@ async function maybeSaveUserPreferences(options) {
       logger.success('Saved developer preferences globally in ~/.flatron/config.json');
     }
   }
-}
-
-/**
- * @param {object} options
- * @returns {string[]}
- */
-function resolveModulesToInstall(options) {
-  const modules = options.modules ?? {};
-  /** @type {string[]} */
-  const ordered = [];
-  const push = (id, enabled) => {
-    if (enabled && !ordered.includes(id)) ordered.push(id);
-  };
-
-  push('auth', Boolean(modules.auth ?? options.auth ?? (options.backend?.authentication && options.backend.authentication !== 'none')));
-  push('permissions', Boolean(modules.permissions));
-  push('users', Boolean(modules.users));
-  push('audit', Boolean(modules.audit));
-  push('notifications', Boolean(modules.notifications));
-  push('localization', Boolean(modules.localization));
-  push('rich-text', Boolean(modules.richText));
-  push('dashboard', Boolean(modules.dashboard ?? options.dashboard));
-  return ordered;
 }

@@ -1,58 +1,45 @@
 import { canBeLookupTarget } from './lookup.generator.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import { isServicesArchitecture } from './architecture.js';
+import { endpointAuthorization, endpointAuthorizationUsings } from './authorization.js';
 import { applicationFeatureName, planRouterUpdate } from './clean-architecture.js';
+import { insertBeforeRun, prependUsing } from './source-text.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
 export function planMinimalApiFiles(config) {
   const { singularName, pluralName } = config.feature;
-  const isServices = isServicesArchitecture(config.architecture);
+  const endpoints = describeEndpoints(config);
 
   const base = (...segments) =>
     getBackendFilePath(config, 'API', 'Endpoints', pluralName, ...segments);
 
   return [
-    {
-      relativePath: base(`Create${singularName}Endpoint.cs`),
-      contents: renderCreateEndpoint(config, isServices),
-    },
-    {
-      relativePath: base(`Update${singularName}Endpoint.cs`),
-      contents: renderUpdateEndpoint(config, isServices),
-    },
-    {
-      relativePath: base(`Delete${singularName}Endpoint.cs`),
-      contents: renderDeleteEndpoint(config, isServices),
-    },
-    {
-      relativePath: base(`Get${singularName}ByIdEndpoint.cs`),
-      contents: renderGetByIdEndpoint(config, isServices),
-    },
-    {
-      relativePath: base(`Get${pluralName}Endpoint.cs`),
-      contents: renderGetListEndpoint(config, isServices),
-    },
+    planEndpointResults(config),
+    ...endpoints.map((endpoint) => ({
+      relativePath: base(`${endpoint.name}Endpoint.cs`),
+      contents: renderEndpoint(config, endpoint),
+    })),
     {
       relativePath: base(`${singularName}Endpoints.cs`),
-      contents: renderEndpointsRoot(config),
+      contents: renderEndpointsRoot(config, endpoints),
     },
   ];
 }
 
-/**
- * @param {object} config
- */
+export function planEndpointResults(config) {
+  return {
+    relativePath: getBackendFilePath(config, 'API', 'Endpoints', 'EndpointResults.cs'),
+    contents: renderEndpointResults(config.projectName),
+    writeMode: 'ifMissing',
+  };
+}
+
 export function planMinimalApiRegistryUpdates(config) {
   const { singularName, pluralName } = config.feature;
   const ops = config.operations;
   const ns = config.projectName;
 
-  /** @type {{ name: string, suffix?: string }[]} */
   const routes = [{ name: 'Root' }];
-  if (ops.search) routes.push({ name: 'Search', suffix: '/Search' });
+  if (ops.list) routes.push({ name: 'Search', suffix: '/Search' });
   if (canBeLookupTarget(config)) routes.push({ name: 'Lookup', suffix: '/Lookup' });
   if (ops.getById) routes.push({ name: 'ById', suffix: '/{id:guid}' });
   if (ops.create) routes.push({ name: 'Create' });
@@ -60,296 +47,176 @@ export function planMinimalApiRegistryUpdates(config) {
   if (ops.delete) routes.push({ name: 'Delete', suffix: '/{id:guid}' });
   if (ops.restore) routes.push({ name: 'Restore', suffix: '/{id:guid}/Restore' });
 
-  const programCsPath = getBackendFilePath(config, 'API', 'Program.cs');
-
   return [
     planRouterUpdate(config, ns, pluralName, pluralName, routes),
-    {
-      relativePath: programCsPath,
-      update: (existing) => {
-        let content = existing;
-        const usingLine = `using ${ns}.API.Endpoints.${pluralName};`;
-        if (!content.includes(usingLine)) {
-          content = `${usingLine}\n${content}`;
-        }
-        const mapLine = `app.Map${singularName}Endpoints();`;
-        if (!content.includes(mapLine)) {
-          const runAnchor = /app\.Run\(\);/;
-          if (runAnchor.test(content)) {
-            content = content.replace(runAnchor, `${mapLine}\napp.Run();`);
-          }
-        }
-        return content;
-      },
-    },
+    planEndpointMapping(config, `${ns}.API.Endpoints.${pluralName}`, `Map${singularName}Endpoints`),
   ];
 }
 
-function renderGetListEndpoint(config, isServices) {
+export function planEndpointMapping(config, endpointNamespace, mapMethod) {
+  return {
+    relativePath: getBackendFilePath(config, 'API', 'Program.cs'),
+    update: (existing) =>
+      insertBeforeRun(prependUsing(existing, `using ${endpointNamespace};`), `app.${mapMethod}();`),
+  };
+}
+
+function describeEndpoints(config) {
+  const { singularName, pluralName } = config.feature;
+  const ops = config.operations;
+  const isServices = isServicesArchitecture(config.architecture);
+  const feature = `${config.projectName}.Application.Features.${applicationFeatureName(config)}`;
+  const module = `${config.projectName}.Application.Modules.${pluralName}`;
+  const dtoUsing = isServices ? [`using ${module}.DTOs;`] : [];
+  const cqrsUsing = (segment) => (isServices ? [] : [`using ${feature}.${segment};`]);
+  const invoke = (service, request) =>
+    isServices ? `service.${service}` : `sender.Send(${request}, cancellationToken)`;
+
+  const endpoints = [];
+
+  if (ops.list) {
+    endpoints.push({
+      name: `Get${pluralName}`,
+      endpointName: `Search${pluralName}`,
+      verb: 'MapPost',
+      route: 'Search',
+      action: 'View',
+      params: [`Search${pluralName}${isServices ? 'Dto' : 'Query'} request`],
+      call: invoke('SearchAsync(request, cancellationToken)', 'request'),
+      result: 'Results.Ok(result.Value)',
+      usings: [...dtoUsing, ...cqrsUsing('Queries.Search')],
+    });
+  }
+
+  if (canBeLookupTarget(config)) {
+    endpoints.push({
+      name: `Lookup${pluralName}`,
+      verb: 'MapGet',
+      route: 'Lookup',
+      action: 'View',
+      params: ['string? search', 'int? take'],
+      call: invoke(
+        'LookupAsync(search, take ?? 50, cancellationToken)',
+        `new Lookup${pluralName}Query(search, take ?? 50)`,
+      ),
+      result: 'Results.Ok(result.Value)',
+      usings: cqrsUsing('Queries.Lookup'),
+    });
+  }
+
+  if (ops.getById) {
+    endpoints.push({
+      name: `Get${singularName}ById`,
+      verb: 'MapGet',
+      route: 'ById',
+      action: 'View',
+      params: ['Guid id'],
+      call: invoke('GetByIdAsync(id, cancellationToken)', `new Get${singularName}ByIdQuery(id)`),
+      result: 'Results.Ok(result.Value)',
+      usings: cqrsUsing('Queries.GetById'),
+    });
+  }
+
+  if (ops.create) {
+    endpoints.push({
+      name: `Create${singularName}`,
+      verb: 'MapPost',
+      route: 'Create',
+      action: 'Create',
+      params: [`Create${singularName}${isServices ? 'Dto' : 'Command'} request`],
+      call: invoke('CreateAsync(request, cancellationToken)', 'request'),
+      result: `Results.Created($"/{Router.${pluralName}.Root}/{result.Value.Id}", result.Value)`,
+      usings: [...dtoUsing, ...cqrsUsing('Commands.Create')],
+    });
+  }
+
+  if (ops.update) {
+    endpoints.push({
+      name: `Update${singularName}`,
+      verb: 'MapPut',
+      route: 'Update',
+      action: 'Update',
+      params: ['Guid id', `Update${singularName}${isServices ? 'Dto' : 'Command'} request`],
+      call: invoke('UpdateAsync(id, request, cancellationToken)', 'request with { Id = id }'),
+      result: 'Results.Ok(result.Value)',
+      usings: [...dtoUsing, ...cqrsUsing('Commands.Update')],
+    });
+  }
+
+  if (ops.delete) {
+    endpoints.push({
+      name: `Delete${singularName}`,
+      verb: 'MapDelete',
+      route: 'Delete',
+      action: 'Delete',
+      params: ['Guid id'],
+      call: invoke('DeleteAsync(id, cancellationToken)', `new Delete${singularName}Command(id)`),
+      result: 'Results.NoContent()',
+      usings: cqrsUsing('Commands.Delete'),
+    });
+  }
+
+  if (ops.restore) {
+    endpoints.push({
+      name: `Restore${singularName}`,
+      verb: 'MapPost',
+      route: 'Restore',
+      action: 'Restore',
+      params: ['Guid id'],
+      call: invoke('RestoreAsync(id, cancellationToken)', `new Restore${singularName}Command(id)`),
+      result: 'Results.Ok(result.Value)',
+      usings: cqrsUsing('Commands.Restore'),
+    });
+  }
+
+  return endpoints;
+}
+
+function renderEndpoint(config, endpoint) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
-  const featureName = applicationFeatureName(config);
+  const isServices = isServicesArchitecture(config.architecture);
 
   const usings = [
     'using Microsoft.AspNetCore.Builder;',
     'using Microsoft.AspNetCore.Http;',
     'using Microsoft.AspNetCore.Routing;',
     `using ${ns}.API.Contracts;`,
+    ...endpointAuthorizationUsings(config, endpoint.route),
+    ...(isServices
+      ? [`using ${ns}.Application.Modules.${pluralName}.Interfaces;`]
+      : ['using MediatR;']),
+    ...endpoint.usings,
   ];
+  const params = [
+    ...endpoint.params,
+    isServices ? `I${singularName}Service service` : 'ISender sender',
+    'CancellationToken cancellationToken',
+  ].join(', ');
 
-  if (isServices) {
-    usings.push(
-      `using ${ns}.Application.Modules.${pluralName}.DTOs;`,
-      `using ${ns}.Application.Modules.${pluralName}.Interfaces;`,
-    );
-  } else {
-    usings.push(
-      'using MediatR;',
-      `using ${ns}.Application.Features.${featureName}.Queries.Search;`,
-    );
-  }
-
-  const handlerCall = isServices
-    ? 'var result = await service.SearchAsync(request, cancellationToken);'
-    : 'var result = await sender.Send(request, cancellationToken);';
-
-  const params = isServices
-    ? `Search${pluralName}Dto request, I${singularName}Service service, CancellationToken cancellationToken`
-    : `Search${pluralName}Query request, ISender sender, CancellationToken cancellationToken`;
-
-  return `${usings.join('\n')}
+  return `${[...new Set(usings)].join('\n')}
 
 namespace ${ns}.API.Endpoints.${pluralName};
 
-public static class Get${pluralName}Endpoint
+public static class ${endpoint.name}Endpoint
 {
-    public static void MapGet${pluralName}Endpoint(this IEndpointRouteBuilder app)
+    public static void Map${endpoint.name}Endpoint(this IEndpointRouteBuilder app)
     {
-        app.MapPost(Router.${pluralName}.Search, async (${params}) =>
+        app.${endpoint.verb}(Router.${pluralName}.${endpoint.route}, async (${params}) =>
         {
-            ${handlerCall}
+            var result = await ${endpoint.call};
             return result.IsSuccess
-                ? Results.Ok(result.Value)
-                : Results.BadRequest(result.Error);
-        })
-        .WithName("Search${pluralName}")
+                ? ${endpoint.result}
+                : EndpointResults.Problem(result.Error);
+        })${endpointAuthorization(config, endpoint.action, endpoint.route)}
+        .WithName("${endpoint.endpointName ?? endpoint.name}")
         .WithTags("${pluralName}");
     }
 }
 `;
 }
 
-function renderGetByIdEndpoint(config, isServices) {
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const featureName = applicationFeatureName(config);
-
-  const usings = [
-    'using Microsoft.AspNetCore.Builder;',
-    'using Microsoft.AspNetCore.Http;',
-    'using Microsoft.AspNetCore.Routing;',
-    `using ${ns}.API.Contracts;`,
-  ];
-
-  if (isServices) {
-    usings.push(`using ${ns}.Application.Modules.${pluralName}.Interfaces;`);
-  } else {
-    usings.push(
-      'using MediatR;',
-      `using ${ns}.Application.Features.${featureName}.Queries.GetById;`,
-    );
-  }
-
-  const handlerCall = isServices
-    ? 'var result = await service.GetByIdAsync(id, cancellationToken);'
-    : `var result = await sender.Send(new Get${singularName}ByIdQuery(id), cancellationToken);`;
-
-  const params = isServices
-    ? `Guid id, I${singularName}Service service, CancellationToken cancellationToken`
-    : `Guid id, ISender sender, CancellationToken cancellationToken`;
-
-  return `${usings.join('\n')}
-
-namespace ${ns}.API.Endpoints.${pluralName};
-
-public static class Get${singularName}ByIdEndpoint
-{
-    public static void MapGet${singularName}ByIdEndpoint(this IEndpointRouteBuilder app)
-    {
-        app.MapGet(Router.${pluralName}.ById, async (${params}) =>
-        {
-            ${handlerCall}
-            return result.IsSuccess
-                ? Results.Ok(result.Value)
-                : Results.NotFound(result.Error);
-        })
-        .WithName("Get${singularName}ById")
-        .WithTags("${pluralName}");
-    }
-}
-`;
-}
-
-function renderCreateEndpoint(config, isServices) {
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const featureName = applicationFeatureName(config);
-
-  const usings = [
-    'using Microsoft.AspNetCore.Builder;',
-    'using Microsoft.AspNetCore.Http;',
-    'using Microsoft.AspNetCore.Routing;',
-    `using ${ns}.API.Contracts;`,
-  ];
-
-  if (isServices) {
-    usings.push(
-      `using ${ns}.Application.Modules.${pluralName}.DTOs;`,
-      `using ${ns}.Application.Modules.${pluralName}.Interfaces;`,
-    );
-  } else {
-    usings.push(
-      'using MediatR;',
-      `using ${ns}.Application.Features.${featureName}.Commands.Create;`,
-    );
-  }
-
-  const handlerCall = isServices
-    ? 'var result = await service.CreateAsync(request, cancellationToken);'
-    : 'var result = await sender.Send(request, cancellationToken);';
-
-  const params = isServices
-    ? `Create${singularName}Dto request, I${singularName}Service service, CancellationToken cancellationToken`
-    : `Create${singularName}Command request, ISender sender, CancellationToken cancellationToken`;
-
-  return `${usings.join('\n')}
-
-namespace ${ns}.API.Endpoints.${pluralName};
-
-public static class Create${singularName}Endpoint
-{
-    public static void MapCreate${singularName}Endpoint(this IEndpointRouteBuilder app)
-    {
-        app.MapPost(Router.${pluralName}.Create, async (${params}) =>
-        {
-            ${handlerCall}
-            return result.IsSuccess
-                ? Results.Created($"{Router.${pluralName}.Root}/{result.Value.Id}", result.Value)
-                : Results.BadRequest(result.Error);
-        })
-        .WithName("Create${singularName}")
-        .WithTags("${pluralName}");
-    }
-}
-`;
-}
-
-function renderUpdateEndpoint(config, isServices) {
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const featureName = applicationFeatureName(config);
-
-  const usings = [
-    'using Microsoft.AspNetCore.Builder;',
-    'using Microsoft.AspNetCore.Http;',
-    'using Microsoft.AspNetCore.Routing;',
-    `using ${ns}.API.Contracts;`,
-  ];
-
-  if (isServices) {
-    usings.push(
-      `using ${ns}.Application.Modules.${pluralName}.DTOs;`,
-      `using ${ns}.Application.Modules.${pluralName}.Interfaces;`,
-    );
-  } else {
-    usings.push(
-      'using MediatR;',
-      `using ${ns}.Application.Features.${featureName}.Commands.Update;`,
-    );
-  }
-
-  const handlerCall = isServices
-    ? 'var result = await service.UpdateAsync(id, request, cancellationToken);'
-    : 'var result = await sender.Send(request, cancellationToken);';
-
-  const params = isServices
-    ? `Guid id, Update${singularName}Dto request, I${singularName}Service service, CancellationToken cancellationToken`
-    : `Guid id, Update${singularName}Command request, ISender sender, CancellationToken cancellationToken`;
-
-  return `${usings.join('\n')}
-
-namespace ${ns}.API.Endpoints.${pluralName};
-
-public static class Update${singularName}Endpoint
-{
-    public static void MapUpdate${singularName}Endpoint(this IEndpointRouteBuilder app)
-    {
-        app.MapPut(Router.${pluralName}.Update, async (${params}) =>
-        {
-            ${handlerCall}
-            return result.IsSuccess
-                ? Results.Ok(result.Value)
-                : Results.BadRequest(result.Error);
-        })
-        .WithName("Update${singularName}")
-        .WithTags("${pluralName}");
-    }
-}
-`;
-}
-
-function renderDeleteEndpoint(config, isServices) {
-  const { singularName, pluralName } = config.feature;
-  const ns = config.projectName;
-  const featureName = applicationFeatureName(config);
-
-  const usings = [
-    'using Microsoft.AspNetCore.Builder;',
-    'using Microsoft.AspNetCore.Http;',
-    'using Microsoft.AspNetCore.Routing;',
-    `using ${ns}.API.Contracts;`,
-  ];
-
-  if (isServices) {
-    usings.push(`using ${ns}.Application.Modules.${pluralName}.Interfaces;`);
-  } else {
-    usings.push(
-      'using MediatR;',
-      `using ${ns}.Application.Features.${featureName}.Commands.Delete;`,
-    );
-  }
-
-  const handlerCall = isServices
-    ? 'var result = await service.DeleteAsync(id, cancellationToken);'
-    : `var result = await sender.Send(new Delete${singularName}Command(id), cancellationToken);`;
-
-  const params = isServices
-    ? `Guid id, I${singularName}Service service, CancellationToken cancellationToken`
-    : `Guid id, ISender sender, CancellationToken cancellationToken`;
-
-  return `${usings.join('\n')}
-
-namespace ${ns}.API.Endpoints.${pluralName};
-
-public static class Delete${singularName}Endpoint
-{
-    public static void MapDelete${singularName}Endpoint(this IEndpointRouteBuilder app)
-    {
-        app.MapDelete(Router.${pluralName}.Delete, async (${params}) =>
-        {
-            ${handlerCall}
-            return result.IsSuccess
-                ? Results.NoContent()
-                : Results.BadRequest(result.Error);
-        })
-        .WithName("Delete${singularName}")
-        .WithTags("${pluralName}");
-    }
-}
-`;
-}
-
-function renderEndpointsRoot(config) {
+function renderEndpointsRoot(config, endpoints) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
 
@@ -362,12 +229,37 @@ public static class ${singularName}Endpoints
 {
     public static IEndpointRouteBuilder Map${singularName}Endpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet${pluralName}Endpoint();
-        app.MapGet${singularName}ByIdEndpoint();
-        app.MapCreate${singularName}Endpoint();
-        app.MapUpdate${singularName}Endpoint();
-        app.MapDelete${singularName}Endpoint();
+${endpoints.map((endpoint) => `        app.Map${endpoint.name}Endpoint();`).join('\n')}
         return app;
+    }
+}
+`;
+}
+
+function renderEndpointResults(ns) {
+  return `using Microsoft.AspNetCore.Http;
+using ${ns}.Application.Common.Results;
+
+namespace ${ns}.API.Endpoints;
+
+internal static class EndpointResults
+{
+    public static IResult Problem(Error error)
+    {
+        var statusCode = error.Type switch
+        {
+            ErrorType.Validation => StatusCodes.Status400BadRequest,
+            ErrorType.NotFound => StatusCodes.Status404NotFound,
+            ErrorType.Conflict => StatusCodes.Status409Conflict,
+            ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
+            ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+            _ => StatusCodes.Status500InternalServerError,
+        };
+
+        return Results.Problem(
+            detail: error.Message,
+            statusCode: statusCode,
+            title: error.Code);
     }
 }
 `;

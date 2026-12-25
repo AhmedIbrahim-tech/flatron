@@ -1,12 +1,5 @@
-/**
- * Normalizes CLI options to internal generator models.
- */
+import { normalizeAuthenticationMode } from '../models/backend.js';
 
-/**
- * Normalizes backend options to internal representation.
- * @param {Record<string, unknown>} raw
- * @param {string} mode
- */
 export function normalizeBackendOptions(raw, mode) {
   let presentation = raw.backendType ?? raw.presentation;
   if (mode === 'fullstack') {
@@ -21,9 +14,8 @@ export function normalizeBackendOptions(raw, mode) {
 
   let database = raw.db ?? raw.database;
 
-  let authentication = raw.auth ?? raw.authMode;
-  if (authentication === 'jwt') authentication = 'identity-jwt';
-  else if (authentication === 'cookies' || authentication === 'identity-cookie' || authentication === 'identity-cookies') authentication = 'identity';
+  const rawAuth = raw.auth ?? raw.authMode;
+  const authentication = rawAuth !== undefined ? normalizeAuthenticationMode(rawAuth, rawAuth) : undefined;
 
   let logging = raw.logging;
   if (logging === 'builtin') logging = 'ilogger';
@@ -49,21 +41,14 @@ export function normalizeBackendOptions(raw, mode) {
   };
 }
 
-/**
- * Normalizes frontend options to internal representation.
- * @param {Record<string, unknown>} raw
- */
 export function normalizeFrontendOptions(raw) {
   const library = raw.frontend ?? raw.frontendLibrary;
   let framework = raw.frontendTooling ?? raw.reactFramework;
-  if (library === 'angular') {
+  if (library === 'angular' && framework === 'angular-cli') {
     framework = null;
   }
 
-  let language = raw.language;
-  if (library === 'angular') {
-    language = 'typescript';
-  }
+  const language = raw.language;
 
   const styling = raw.styling;
   const state = raw.state;

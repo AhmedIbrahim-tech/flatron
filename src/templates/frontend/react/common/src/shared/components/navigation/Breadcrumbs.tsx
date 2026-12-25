@@ -14,21 +14,17 @@ type BreadcrumbsProps = {
 export function Breadcrumbs({ items, Link }: BreadcrumbsProps) {
   return (
     <nav className="ui-crumbs" aria-label="Breadcrumb">
-      {items.map((item, index) => {
-        const last = index === items.length - 1;
-        return (
-          <span key={`${item.label}-${index}`} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-            {item.href && Link && !last ? (
+      <ol>
+        {items.map((item, index) => (
+          <li key={item.href ?? item.label}>
+            {item.href && Link && index < items.length - 1 ? (
               <Link href={item.href}>{item.label}</Link>
             ) : (
-              <span style={{ color: last ? "var(--ui-ink)" : undefined, fontWeight: last ? 600 : 400 }}>
-                {item.label}
-              </span>
+              <span aria-current="page">{item.label}</span>
             )}
-            {last ? null : <span aria-hidden="true">/</span>}
-          </span>
-        );
-      })}
+          </li>
+        ))}
+      </ol>
     </nav>
   );
 }

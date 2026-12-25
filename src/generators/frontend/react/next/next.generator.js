@@ -1,3 +1,4 @@
+import { ensureImport } from '../../../../utils/ts-source.js';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runCommand } from '../../../../utils/command.js';
@@ -6,10 +7,9 @@ import { copyTemplate, pathExists, templatesRoot, writeFile, writeFileIfMissing 
 import { logger } from '../../../../utils/logger.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../../client-setup.js';
 import { installReactCommonPackages, overlayReactCommon, writeReactProviders, finalizeReactLanguage } from '../react-common.generator.js';
+import { BOOTSTRAP_STYLESHEET } from '../../ui-styles.js';
+import { setupShadcn } from '../shadcn.js';
 
-/**
- * @param {object} options
- */
 export async function generateNextFrontend(options) {
   const packageManagerFlag = getCreateNextAppPackageManagerFlag(options.packageManager);
   const frontend = options.frontend ?? {};
@@ -60,6 +60,8 @@ export async function generateNextFrontend(options) {
 
   logger.success('Frontend dependencies installed');
 
+  await removeScaffoldedRoutes(clientDir);
+
   await overlayReactCommon({
     clientDir,
     packageManager: options.packageManager,
@@ -78,25 +80,16 @@ export async function generateNextFrontend(options) {
   if (isTailwind) {
     await writeFileIfMissing(path.join(clientDir, 'src', 'app', 'globals.css'), '@import "tailwindcss";\n');
   } else {
-    // Bootstrap styling import
-    await writeFile(
-      path.join(clientDir, 'src', 'app', 'globals.css'),
-      '@import "bootstrap/dist/css/bootstrap.min.css";\n\nbody { margin: 0; padding: 0; }\n',
-    );
+    await writeFile(path.join(clientDir, 'src', 'app', 'globals.css'), BOOTSTRAP_STYLESHEET);
   }
 
-  const defaultPageTs = path.join(clientDir, 'src', 'app', 'page.tsx');
-  const defaultPageJs = path.join(clientDir, 'src', 'app', 'page.jsx');
-  if (await pathExists(defaultPageTs)) {
-    await fs.unlink(defaultPageTs);
-  }
-  if (await pathExists(defaultPageJs)) {
-    await fs.unlink(defaultPageJs);
+  if (frontend.componentSystem === 'shadcn') {
+    await setupShadcn(clientDir, { framework: 'next', isTs });
   }
 
-  if (frontend.localization ?? options.localization) {
-    await writeNextIntlConfig(clientDir, frontend);
-  } else {
+  const localized = Boolean(frontend.localization ?? options.localization);
+  await updateNextConfig(clientDir, frontend, localized);
+  if (!localized) {
     await fs.rm(path.join(clientDir, 'src', 'i18n'), { recursive: true, force: true });
     await writePlainLayout(clientDir, options.replacements);
     await writePlainHomePage(clientDir, options.replacements);
@@ -105,51 +98,43 @@ export async function generateNextFrontend(options) {
   await finalizeReactLanguage(clientDir, frontend);
 }
 
-async function writeNextIntlConfig(clientDir, frontend = {}) {
-  const isJs = frontend.language === 'javascript';
-  const configPathTs = path.join(clientDir, 'next.config.ts');
-  const configPathMjs = path.join(clientDir, 'next.config.mjs');
-  const configPathJs = path.join(clientDir, 'next.config.js');
-  const pluginPath = isJs ? './src/i18n/request.js' : './src/i18n/request.ts';
-  const dest = isJs ? configPathMjs : configPathTs;
-
-  await writeFile(
-    dest,
-    isJs
-      ? `import createNextIntlPlugin from "next-intl/plugin";
-
-const withNextIntl = createNextIntlPlugin("${pluginPath}");
-
-const nextConfig = {};
-
-export default withNextIntl(nextConfig);
-`
-      : `import type { NextConfig } from "next";
-import createNextIntlPlugin from "next-intl/plugin";
-
-const withNextIntl = createNextIntlPlugin("${pluginPath}");
-
-const nextConfig: NextConfig = {};
-
-export default withNextIntl(nextConfig);
-`,
-  );
-
-  if (!isJs) {
-    if (await pathExists(configPathMjs)) {
-      await fs.unlink(configPathMjs);
-    }
-    if (await pathExists(configPathJs)) {
-      await fs.unlink(configPathJs);
-    }
-  } else {
-    if (await pathExists(configPathTs)) {
-      await fs.unlink(configPathTs);
-    }
-    if (await pathExists(configPathJs)) {
-      await fs.unlink(configPathJs);
+async function removeScaffoldedRoutes(clientDir) {
+  for (const name of ['page', 'layout']) {
+    for (const extension of ['tsx', 'jsx', 'js']) {
+      await fs.rm(path.join(clientDir, 'src', 'app', `${name}.${extension}`), { force: true });
     }
   }
+}
+
+async function updateNextConfig(clientDir, frontend, localized) {
+  const names = ['next.config.ts', 'next.config.mjs', 'next.config.js'];
+  const present = await Promise.all(names.map((name) => pathExists(path.join(clientDir, name))));
+  const existing = names.filter((name, index) => present[index]);
+  if (existing.length !== 1) {
+    throw new Error(`Expected one next.config file in ${clientDir}, found ${existing.length}.`);
+  }
+  const file = path.join(clientDir, existing[0]);
+  const config = removeCacheComponents(await fs.readFile(file, 'utf8'));
+  const extension = frontend.language === 'javascript' ? 'js' : 'ts';
+  await writeFile(file, localized ? addNextIntlPlugin(config, `./src/i18n/request.${extension}`) : config);
+}
+
+export function removeCacheComponents(source) {
+  return source.replace(/^ *(?:(?:cacheComponents|partialPrefetching): true,|\/\* config options here \*\/)\r?\n/gm, '');
+}
+
+export function addNextIntlPlugin(source, requestPath) {
+  const exported = /^export default (\w+);[ \t]*$/m;
+  if (!exported.test(source)) {
+    throw new Error('next.config has no "export default nextConfig;" line to add next-intl to.');
+  }
+  return ensureImport(
+    source.replace(
+      exported,
+      `const withNextIntl = createNextIntlPlugin("${requestPath}");\n\nexport default withNextIntl($1);`,
+    ),
+    'import createNextIntlPlugin from "next-intl/plugin";',
+  );
 }
 
 async function writePlainLayout(clientDir, replacements) {

@@ -12,7 +12,6 @@ import { resolveReactOverlayProfile } from '../src/generators/frontend/react/rea
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function walkFiles(dir) {
-  /** @type {string[]} */
   const files = [];
   if (!fs.existsSync(dir)) {
     return files;

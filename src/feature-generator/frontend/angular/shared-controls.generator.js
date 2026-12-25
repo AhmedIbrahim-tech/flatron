@@ -1,22 +1,29 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { templatesRoot } from '../../../utils/filesystem.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
+import { readSharedTemplate } from '../react/shared-controls.generator.js';
+import { SAVE_FILE } from '../save-file-source.js';
 
-/**
- * Plan the shared Angular form controls and support models used by generated
- * features (relationship lookups, enum selects, and media uploads).
- *
- * Every entry uses `writeMode: 'ifMissing'` so re-running the feature generator
- * never clobbers a shared control the user may have customised.
- *
- * @param {object} [config]
- * @returns {{ relativePath: string, contents: string, writeMode: 'ifMissing' }[]}
- */
+export function readAngularSharedTemplate(file) {
+  return file === 'utils/format.ts'
+    ? readSharedTemplate(file)
+    : readFileSync(path.join(templatesRoot(), 'frontend/angular/src/app/shared', file), 'utf8');
+}
+
 export function planSharedAngularControls(config = {}) {
   const formsDir = (...segments) =>
     getFrontendFilePath(config, 'src', 'app', 'shared', 'components', 'forms', ...segments);
-  const modelsDir = (...segments) =>
-    getFrontendFilePath(config, 'src', 'app', 'shared', 'models', ...segments);
+  const sharedDir = (...segments) =>
+    getFrontendFilePath(config, 'src', 'app', 'shared', ...segments);
+  const modelsDir = (...segments) => sharedDir('models', ...segments);
 
   return [
+    ...['components/modal.component.ts', 'components/pager.component.ts', 'utils/format.ts'].map((file) => ({
+      relativePath: sharedDir(...file.split('/')),
+      contents: readAngularSharedTemplate(file),
+      writeMode: 'ifMissing',
+    })),
     {
       relativePath: modelsDir('lookup.model.ts'),
       contents: renderLookupModel(),
@@ -28,18 +35,8 @@ export function planSharedAngularControls(config = {}) {
       writeMode: 'ifMissing',
     },
     {
-      relativePath: formsDir('lookup-select.component.ts'),
-      contents: renderLookupSelect(),
-      writeMode: 'ifMissing',
-    },
-    {
       relativePath: formsDir('multi-lookup-select.component.ts'),
       contents: renderMultiLookupSelect(),
-      writeMode: 'ifMissing',
-    },
-    {
-      relativePath: formsDir('enum-select.component.ts'),
-      contents: renderEnumSelect(),
       writeMode: 'ifMissing',
     },
     {
@@ -52,94 +49,53 @@ export function planSharedAngularControls(config = {}) {
       contents: renderImageUploadField(),
       writeMode: 'ifMissing',
     },
+    {
+      relativePath: formsDir('multi-file-upload-field.component.ts'),
+      contents: renderMultiFileUploadField(),
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('components', 'stored-image.component.ts'),
+      contents: STORED_IMAGE,
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('components', 'stored-file-link.component.ts'),
+      contents: STORED_FILE_LINK,
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('utils', 'save-file.ts'),
+      contents: SAVE_FILE,
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('services', 'lookup.service.ts'),
+      contents: LOOKUP_SERVICE,
+      writeMode: 'ifMissing',
+    },
+    {
+      relativePath: sharedDir('utils', 'date-time-input.ts'),
+      contents: DATE_TIME_INPUT,
+      writeMode: 'ifMissing',
+    },
   ];
 }
 
 function renderLookupModel() {
-  return `export type LookupOption = {
+  return `export interface LookupOption {
   value: string;
   label: string;
-};
+}
 `;
 }
 
 function renderStoredFileModel() {
-  return `export type StoredFile = {
+  return `export interface StoredFile {
   id: string;
   fileName: string;
-  url: string;
   contentType: string;
   size: number;
-};
-`;
-}
-
-function renderLookupSelect() {
-  return `import { Component, forwardRef, input, signal } from "@angular/core";
-import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
-import type { LookupOption } from "../../models/lookup.model";
-
-@Component({
-  selector: "app-lookup-select",
-  standalone: true,
-  providers: [
-    {
-      provide: NG_VALUE_ACCESSOR,
-      useExisting: forwardRef(() => LookupSelectComponent),
-      multi: true,
-    },
-  ],
-  template: \`
-    <select
-      class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-60"
-      [value]="value() ?? ''"
-      [disabled]="disabled()"
-      (change)="handleChange($any($event.target).value)"
-      (blur)="handleBlur()"
-    >
-      <option value="">{{ placeholder() }}</option>
-      @for (option of options(); track option.value) {
-        <option [value]="option.value">{{ option.label }}</option>
-      }
-    </select>
-  \`,
-})
-export class LookupSelectComponent implements ControlValueAccessor {
-  readonly options = input<LookupOption[]>([]);
-  readonly placeholder = input<string>("Select...");
-
-  protected readonly value = signal<string | null>(null);
-  protected readonly disabled = signal(false);
-
-  private onChange: (value: string | null) => void = () => {};
-  private onTouched: () => void = () => {};
-
-  writeValue(value: string | null): void {
-    this.value.set(value ?? null);
-  }
-
-  registerOnChange(fn: (value: string | null) => void): void {
-    this.onChange = fn;
-  }
-
-  registerOnTouched(fn: () => void): void {
-    this.onTouched = fn;
-  }
-
-  setDisabledState(isDisabled: boolean): void {
-    this.disabled.set(isDisabled);
-  }
-
-  protected handleChange(raw: string): void {
-    const next = raw ? raw : null;
-    this.value.set(next);
-    this.onChange(next);
-    this.onTouched();
-  }
-
-  protected handleBlur(): void {
-    this.onTouched();
-  }
 }
 `;
 }
@@ -160,15 +116,14 @@ import type { LookupOption } from "../../models/lookup.model";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-2 rounded-md border border-zinc-300 bg-white p-3">
+    <div class="ui-choices">
       @if (options().length === 0) {
-        <p class="text-sm text-zinc-500">No options available.</p>
+        <p class="ui-note">Nothing to choose from yet.</p>
       }
       @for (option of options(); track option.value) {
-        <label class="flex items-center gap-2 text-sm text-zinc-800">
+        <label class="ui-check">
           <input
             type="checkbox"
-            class="h-4 w-4 rounded border-zinc-300"
             [checked]="isSelected(option.value)"
             [disabled]="disabled()"
             (change)="toggle(option.value, $any($event.target).checked)"
@@ -185,8 +140,8 @@ export class MultiLookupSelectComponent implements ControlValueAccessor {
   protected readonly selected = signal<string[]>([]);
   protected readonly disabled = signal(false);
 
-  private onChange: (value: string[]) => void = () => {};
-  private onTouched: () => void = () => {};
+  private onChange: (value: string[]) => void = () => undefined;
+  private onTouched: () => void = () => undefined;
 
   writeValue(value: string[] | null): void {
     this.selected.set(value ?? []);
@@ -224,87 +179,20 @@ export class MultiLookupSelectComponent implements ControlValueAccessor {
 `;
 }
 
-function renderEnumSelect() {
-  return `import { Component, forwardRef, input, signal } from "@angular/core";
-import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
-import type { LookupOption } from "../../models/lookup.model";
-
-@Component({
-  selector: "app-enum-select",
-  standalone: true,
-  providers: [
-    {
-      provide: NG_VALUE_ACCESSOR,
-      useExisting: forwardRef(() => EnumSelectComponent),
-      multi: true,
-    },
-  ],
-  template: \`
-    <select
-      class="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:opacity-60"
-      [value]="value() ?? ''"
-      [disabled]="disabled()"
-      (change)="handleChange($any($event.target).value)"
-      (blur)="handleBlur()"
-    >
-      <option value="">{{ placeholder() }}</option>
-      @for (option of options(); track option.value) {
-        <option [value]="option.value">{{ option.label }}</option>
-      }
-    </select>
-  \`,
-})
-export class EnumSelectComponent implements ControlValueAccessor {
-  readonly options = input<LookupOption[]>([]);
-  readonly placeholder = input<string>("Select...");
-
-  protected readonly value = signal<string | null>(null);
-  protected readonly disabled = signal(false);
-
-  private onChange: (value: string | null) => void = () => {};
-  private onTouched: () => void = () => {};
-
-  writeValue(value: string | null): void {
-    this.value.set(value ?? null);
-  }
-
-  registerOnChange(fn: (value: string | null) => void): void {
-    this.onChange = fn;
-  }
-
-  registerOnTouched(fn: () => void): void {
-    this.onTouched = fn;
-  }
-
-  setDisabledState(isDisabled: boolean): void {
-    this.disabled.set(isDisabled);
-  }
-
-  protected handleChange(raw: string): void {
-    const next = raw ? raw : null;
-    this.value.set(next);
-    this.onChange(next);
-    this.onTouched();
-  }
-
-  protected handleBlur(): void {
-    this.onTouched();
-  }
-}
-`;
-}
-
 function renderFileUploadField() {
   return `import { HttpClient } from "@angular/common/http";
 import { Component, forwardRef, inject, input, signal } from "@angular/core";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 import type { StoredFile } from "../../models/stored-file.model";
+import { getErrorMessage } from "../../utils/get-error-message";
+import { StoredFileLinkComponent } from "../stored-file-link.component";
 
 const FILES_ENDPOINT = "/api/v1/Files";
 
 @Component({
   selector: "app-file-upload-field",
   standalone: true,
+  imports: [StoredFileLinkComponent],
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,
@@ -313,24 +201,29 @@ const FILES_ENDPOINT = "/api/v1/Files";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-2">
+    <div class="ui-files">
       <input
+        [id]="inputId()"
         type="file"
-        class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
+        class="ui-input"
         [accept]="accept()"
         [disabled]="disabled() || uploading()"
         (change)="onFileSelected($event)"
         (blur)="handleBlur()"
       />
       @if (uploading()) {
-        <p class="text-sm text-zinc-500">Uploading...</p>
-      } @else if (fileName(); as name) {
-        <p class="text-sm text-zinc-600">Uploaded: {{ name }}</p>
+        <p class="ui-note" role="status">Uploading…</p>
+      } @else if (value(); as fileId) {
+        <app-stored-file-link [fileId]="fileId" [label]="fileName() ?? 'Saved file'" />
+      }
+      @if (error(); as message) {
+        <p class="ui-error-text" role="alert">{{ message }}</p>
       }
     </div>
   \`,
 })
 export class FileUploadFieldComponent implements ControlValueAccessor {
+  readonly inputId = input("");
   readonly accept = input<string>("*/*");
 
   private readonly http = inject(HttpClient);
@@ -338,12 +231,16 @@ export class FileUploadFieldComponent implements ControlValueAccessor {
   protected readonly value = signal<string | null>(null);
   protected readonly fileName = signal<string | null>(null);
   protected readonly uploading = signal(false);
+  protected readonly error = signal<string | null>(null);
   protected readonly disabled = signal(false);
 
-  private onChange: (value: string | null) => void = () => {};
-  private onTouched: () => void = () => {};
+  private onChange: (value: string | null) => void = () => undefined;
+  private onTouched: () => void = () => undefined;
 
   writeValue(value: string | null): void {
+    if (value !== this.value()) {
+      this.fileName.set(null);
+    }
     this.value.set(value ?? null);
   }
 
@@ -372,6 +269,7 @@ export class FileUploadFieldComponent implements ControlValueAccessor {
 
     const formData = new FormData();
     formData.append("file", file);
+    this.error.set(null);
     this.uploading.set(true);
 
     this.http.post<StoredFile>(FILES_ENDPOINT, formData).subscribe({
@@ -382,7 +280,8 @@ export class FileUploadFieldComponent implements ControlValueAccessor {
         this.onChange(stored.id);
         this.onTouched();
       },
-      error: () => {
+      error: (cause: unknown) => {
+        this.error.set(getErrorMessage(cause));
         this.uploading.set(false);
       },
     });
@@ -396,12 +295,15 @@ function renderImageUploadField() {
 import { Component, forwardRef, inject, input, signal } from "@angular/core";
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
 import type { StoredFile } from "../../models/stored-file.model";
+import { StoredImageComponent } from "../stored-image.component";
+import { getErrorMessage } from "../../utils/get-error-message";
 
 const FILES_ENDPOINT = "/api/v1/Files";
 
 @Component({
   selector: "app-image-upload-field",
   standalone: true,
+  imports: [StoredImageComponent],
   providers: [
     {
       provide: NG_VALUE_ACCESSOR,
@@ -410,38 +312,40 @@ const FILES_ENDPOINT = "/api/v1/Files";
     },
   ],
   template: \`
-    <div class="flex flex-col gap-3">
-      @if (previewUrl(); as url) {
-        <img
-          [src]="url"
-          alt="Preview"
-          class="h-32 w-32 rounded-md border border-zinc-200 object-cover"
-        />
+    <div class="ui-files">
+      @if (value(); as fileId) {
+        <app-stored-image class="ui-thumb ui-thumb-lg" [fileId]="fileId" />
       }
       <input
+        [id]="inputId()"
         type="file"
         accept="image/*"
-        class="block w-full text-sm text-zinc-700 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:text-white"
+        class="ui-input"
         [disabled]="disabled() || uploading()"
         (change)="onFileSelected($event)"
         (blur)="handleBlur()"
       />
       @if (uploading()) {
-        <p class="text-sm text-zinc-500">Uploading...</p>
+        <p class="ui-note" role="status">Uploading…</p>
+      }
+      @if (error(); as message) {
+        <p class="ui-error-text" role="alert">{{ message }}</p>
       }
     </div>
   \`,
 })
 export class ImageUploadFieldComponent implements ControlValueAccessor {
+  readonly inputId = input("");
+
   private readonly http = inject(HttpClient);
 
   protected readonly value = signal<string | null>(null);
-  protected readonly previewUrl = signal<string | null>(null);
   protected readonly uploading = signal(false);
+  protected readonly error = signal<string | null>(null);
   protected readonly disabled = signal(false);
 
-  private onChange: (value: string | null) => void = () => {};
-  private onTouched: () => void = () => {};
+  private onChange: (value: string | null) => void = () => undefined;
+  private onTouched: () => void = () => undefined;
 
   writeValue(value: string | null): void {
     this.value.set(value ?? null);
@@ -472,17 +376,18 @@ export class ImageUploadFieldComponent implements ControlValueAccessor {
 
     const formData = new FormData();
     formData.append("file", file);
+    this.error.set(null);
     this.uploading.set(true);
 
     this.http.post<StoredFile>(FILES_ENDPOINT, formData).subscribe({
       next: (stored) => {
         this.value.set(stored.id);
-        this.previewUrl.set(stored.url);
         this.uploading.set(false);
         this.onChange(stored.id);
         this.onTouched();
       },
-      error: () => {
+      error: (cause: unknown) => {
+        this.error.set(getErrorMessage(cause));
         this.uploading.set(false);
       },
     });
@@ -490,3 +395,295 @@ export class ImageUploadFieldComponent implements ControlValueAccessor {
 }
 `;
 }
+
+function renderMultiFileUploadField() {
+  return `import { HttpClient } from "@angular/common/http";
+import { Component, computed, forwardRef, inject, input, signal } from "@angular/core";
+import { ControlValueAccessor, NG_VALUE_ACCESSOR } from "@angular/forms";
+import { concatMap, from } from "rxjs";
+import type { StoredFile } from "../../models/stored-file.model";
+import { StoredFileLinkComponent } from "../stored-file-link.component";
+import { StoredImageComponent } from "../stored-image.component";
+import { getErrorMessage } from "../../utils/get-error-message";
+
+const FILES_ENDPOINT = "/api/v1/Files";
+
+@Component({
+  selector: "app-multi-file-upload-field",
+  standalone: true,
+  imports: [StoredFileLinkComponent, StoredImageComponent],
+  providers: [
+    {
+      provide: NG_VALUE_ACCESSOR,
+      useExisting: forwardRef(() => MultiFileUploadFieldComponent),
+      multi: true,
+    },
+  ],
+  template: \`
+    <div class="ui-files">
+      <input
+        [id]="inputId()"
+        type="file"
+        multiple
+        class="ui-input"
+        [accept]="images() ? 'image/*' : '*/*'"
+        [disabled]="disabled() || uploading()"
+        (change)="onFilesSelected($event)"
+        (blur)="onTouched()"
+      />
+      @if (uploading()) {
+        <p class="ui-note" role="status">Uploading…</p>
+      }
+      @if (error(); as message) {
+        <p class="ui-error-text" role="alert">{{ message }}</p>
+      }
+      <ul class="ui-files">
+        @for (file of files(); track file.id) {
+          <li>
+            @if (images()) {
+              <app-stored-image class="ui-thumb" [fileId]="file.id" />
+            } @else {
+              <app-stored-file-link [fileId]="file.id" [label]="file.name" />
+            }
+            <button
+              type="button"
+              class="ui-link-danger"
+              [disabled]="disabled()"
+              [attr.aria-label]="'Remove ' + file.name"
+              (click)="remove(file.id)"
+            >
+              Remove
+            </button>
+          </li>
+        }
+      </ul>
+    </div>
+  \`,
+})
+export class MultiFileUploadFieldComponent implements ControlValueAccessor {
+  readonly inputId = input("");
+  readonly images = input(false);
+  readonly maxFiles = input<number | null>(null);
+
+  private readonly http = inject(HttpClient);
+  private readonly ids = signal<string[]>([]);
+  private readonly names = signal<Record<string, string>>({});
+
+  protected readonly uploading = signal(false);
+  protected readonly disabled = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  protected readonly files = computed(() =>
+    this.ids().map((id) => ({ id, name: this.names()[id] ?? "Saved file" })),
+  );
+
+  private onChange: (value: string[]) => void = () => undefined;
+  protected onTouched: () => void = () => undefined;
+
+  writeValue(value: string[] | null): void {
+    this.ids.set(value ?? []);
+  }
+
+  registerOnChange(fn: (value: string[]) => void): void {
+    this.onChange = fn;
+  }
+
+  registerOnTouched(fn: () => void): void {
+    this.onTouched = fn;
+  }
+
+  setDisabledState(isDisabled: boolean): void {
+    this.disabled.set(isDisabled);
+  }
+
+  protected remove(id: string): void {
+    this.update(this.ids().filter((item) => item !== id));
+  }
+
+  protected onFilesSelected(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    const selected = Array.from(target.files ?? []);
+    target.value = "";
+    if (selected.length === 0) {
+      return;
+    }
+
+    const limit = this.maxFiles();
+    if (limit !== null && this.ids().length + selected.length > limit) {
+      this.error.set("You can attach at most " + limit + " files.");
+      return;
+    }
+
+    this.error.set(null);
+    this.uploading.set(true);
+    from(selected)
+      .pipe(
+        concatMap((file) => {
+          const formData = new FormData();
+          formData.append("file", file);
+          return this.http.post<StoredFile>(FILES_ENDPOINT, formData);
+        }),
+      )
+      .subscribe({
+        next: (stored) => {
+          this.names.update((names) => ({ ...names, [stored.id]: stored.fileName }));
+          this.update([...this.ids(), stored.id]);
+        },
+        error: (cause: unknown) => {
+          this.error.set(getErrorMessage(cause));
+          this.uploading.set(false);
+        },
+        complete: () => this.uploading.set(false),
+      });
+  }
+
+  private update(ids: string[]): void {
+    this.ids.set(ids);
+    this.onChange(ids);
+    this.onTouched();
+  }
+}
+`;
+}
+
+const STORED_IMAGE = `import { HttpClient } from "@angular/common/http";
+import { Component, effect, inject, input, signal } from "@angular/core";
+
+@Component({
+  selector: "app-stored-image",
+  standalone: true,
+  template: \`
+    @if (url(); as source) {
+      <img [src]="source" [alt]="alt()" />
+    } @else if (failed()) {
+      <span class="ui-sr-only">Image unavailable</span>
+    }
+  \`,
+})
+export class StoredImageComponent {
+  readonly fileId = input.required<string>();
+  readonly alt = input("");
+
+  private readonly http = inject(HttpClient);
+  protected readonly url = signal<string | null>(null);
+  protected readonly failed = signal(false);
+
+  constructor() {
+    effect((onCleanup) => {
+      let objectUrl: string | null = null;
+      this.url.set(null);
+      this.failed.set(false);
+      const request = this.http
+        .get("/api/v1/Files/" + this.fileId(), { responseType: "blob" })
+        .subscribe({
+          next: (blob) => {
+            objectUrl = URL.createObjectURL(blob);
+            this.url.set(objectUrl);
+          },
+          error: () => this.failed.set(true),
+        });
+
+      onCleanup(() => {
+        request.unsubscribe();
+        if (objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+        }
+      });
+    });
+  }
+}
+`;
+
+const STORED_FILE_LINK = `import { HttpClient } from "@angular/common/http";
+import { Component, inject, input, signal } from "@angular/core";
+import { fileNameFrom, saveFile } from "../utils/save-file";
+
+@Component({
+  selector: "app-stored-file-link",
+  standalone: true,
+  template: \`
+    <button
+      type="button"
+      class="ui-link"
+      [disabled]="loading()"
+      (click)="download()"
+    >
+      {{ failed() ? "Download failed, try again" : label() }}
+    </button>
+  \`,
+})
+export class StoredFileLinkComponent {
+  readonly fileId = input.required<string>();
+  readonly label = input("Download");
+
+  private readonly http = inject(HttpClient);
+  protected readonly loading = signal(false);
+  protected readonly failed = signal(false);
+
+  protected download(): void {
+    this.loading.set(true);
+    this.failed.set(false);
+    this.http
+      .get("/api/v1/Files/" + this.fileId(), { observe: "response", responseType: "blob" })
+      .subscribe({
+        next: ({ body, headers }) => {
+          this.loading.set(false);
+          if (body) {
+            const fileName = fileNameFrom(headers.get("content-disposition"));
+            saveFile(body, fileName ?? "file-" + this.fileId().slice(0, 8));
+          }
+        },
+        error: () => {
+          this.loading.set(false);
+          this.failed.set(true);
+        },
+      });
+  }
+}
+`;
+
+const LOOKUP_SERVICE = `import { HttpClient } from "@angular/common/http";
+import { Injectable, Signal, inject } from "@angular/core";
+import { toSignal } from "@angular/core/rxjs-interop";
+import { catchError, map, of } from "rxjs";
+import type { LookupOption } from "../models/lookup.model";
+
+interface LookupItem {
+  id: string;
+  displayName: string;
+}
+
+@Injectable({ providedIn: "root" })
+export class LookupService {
+  private readonly http = inject(HttpClient);
+
+  options(endpoint: string): Signal<LookupOption[]> {
+    return toSignal(
+      this.http.get<LookupItem[]>(endpoint).pipe(
+        map((items) => items.map(({ id, displayName }) => ({ value: id, label: displayName }))),
+        catchError((error: unknown) => {
+          console.error("Unable to load options from " + endpoint, error);
+          return of([]);
+        }),
+      ),
+      { initialValue: [] },
+    );
+  }
+}
+`;
+
+const DATE_TIME_INPUT = `export function toDateTimeInput(value: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+
+  const hasOffset = /(?:Z|[+-]\\d{2}:\\d{2})$/i.test(value);
+  const date = new Date(hasOffset ? value : value + "Z");
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+export function fromDateTimeInput(value: string | null): string | null {
+  return value ? new Date(value).toISOString() : null;
+}
+`;

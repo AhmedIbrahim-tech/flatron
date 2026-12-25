@@ -1,13 +1,48 @@
 import path from 'node:path';
 import { writeFile } from '../utils/filesystem.js';
 import { describeFrontend } from '../models/frontend.js';
-import { describeBackend } from '../models/backend.js';
+import { isCookieAuthMode, isJwtAuthMode, shouldGenerateIdentityArtifacts } from '../models/backend.js';
 import { readPackageMeta } from '../cli/arguments.js';
 import { resolveProjectPaths } from '../utils/project-paths.js';
 
-/**
- * @param {object} options
- */
+function configurationSection(backend, startupProject) {
+  const lines = ['## Database and Secrets', ''];
+
+  if (backend.database === 'postgresql') {
+    lines.push(
+      'The committed connection string has no password. Store the full one in user secrets for local development:',
+      '',
+      '```bash',
+      `dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=<name>;Username=<user>;Password=<password>" --project ${startupProject}`,
+      '```',
+      '',
+    );
+  }
+
+  if (backend.orm !== 'dapper') {
+    lines.push(
+      'Create and apply the first migration:',
+      '',
+      '```bash',
+      `dotnet ef migrations add Initial --project Infrastructure --startup-project ${startupProject} --output-dir Persistence/Migrations`,
+      `dotnet ef database update --project Infrastructure --startup-project ${startupProject}`,
+      '```',
+      '',
+    );
+  }
+
+  lines.push('In production, set configuration through environment variables or your secret store:', '');
+  lines.push('- `ConnectionStrings__DefaultConnection`');
+  if (isJwtAuthMode(backend.authentication)) {
+    lines.push(
+      '- `Jwt__SigningKey`: a random value of at least 32 bytes. The API does not start in production without it.',
+    );
+  }
+  lines.push('');
+
+  return lines;
+}
+
 export async function writeGeneratedReadme(options) {
   const pm = options.packageManager ?? 'npm';
   const installCmd = pm === 'yarn' ? 'yarn' : `${pm} install`;
@@ -22,6 +57,8 @@ export async function writeGeneratedReadme(options) {
     frontend,
   });
 
+  const isWeb = backend.presentation === 'mvc' || backend.presentation === 'razor-pages';
+  const startupProject = isWeb ? 'Web' : 'API';
   const sections = [];
 
   sections.push(`# ${options.displayName}`, '', `Generated with Flatron.`, '');
@@ -30,19 +67,29 @@ export async function writeGeneratedReadme(options) {
   if (backend.enabled) {
     const isBackendNested = paths.backend === 'Backend';
     const prefix = isBackendNested ? 'Backend/' : '';
+    const hub = backend.realtime === 'signalr' && !isWeb;
     sections.push(
-      '### Backend (ASP.NET Core Web API)',
+      `### Backend (${isWeb ? (backend.presentation === 'mvc' ? 'ASP.NET Core MVC' : 'ASP.NET Core Razor Pages') : 'ASP.NET Core Web API'})`,
       `- **Architecture**: Clean Architecture (${backend.architecture === 'services' ? 'Application Services' : 'CQRS + MediatR'})`,
       `- **Data Access**: ${backend.orm === 'dapper' ? 'Dapper' : backend.orm === 'efcore-dapper' ? 'EF Core + Dapper' : 'Entity Framework Core'}`,
       `- **Database**: ${backend.database === 'postgresql' ? 'PostgreSQL' : backend.database === 'sqlite' ? 'SQLite' : 'SQL Server'}`,
       `- **Logging**: ${backend.logging === 'ilogger' ? 'Built-in ILogger' : 'Serilog'}`,
-      `- **Authentication**: ${backend.authentication === 'none' ? 'None' : backend.authentication === 'identity' ? 'ASP.NET Core Identity' : 'ASP.NET Core Identity + JWT'}`,
-      backend.realtime === 'signalr' ? '- **Real Time**: SignalR Hubs (`/hubs/app`)' : '',
-      backend.backgroundJobs === 'hangfire' ? '- **Background Jobs**: Hangfire Dashboard (`/hangfire`)' : '',
+      `- **Authentication**: ${!shouldGenerateIdentityArtifacts(backend.authentication) ? 'None' : isCookieAuthMode(backend.authentication) ? 'ASP.NET Core Identity' : 'ASP.NET Core Identity + JWT'}`,
+      ...(hub ? ['- **Real Time**: SignalR hub (`/hubs/app`)'] : []),
+      ...(hub && options.modules?.notifications
+        ? ['- **Notifications**: pushed to the signed-in recipient over `/hubs/notifications`']
+        : []),
+      ...(backend.backgroundJobs === 'hangfire'
+        ? [
+            '- **Background Jobs**: Hangfire dashboard (`/hangfire`), limited to the `Admin` role, or to local requests in Development when authentication is off',
+          ]
+        : []),
       '',
       'Folder structure:',
-      `- \`${prefix}API/\` — controllers, \`Contracts/Router.cs\`, middleware, filters, hubs, layer DI`,
-      `- \`${prefix}Application/\` — feature use cases (\`Features/{Name}/Commands|Queries|DTOs\`), abstractions, layer DI`,
+      isWeb
+        ? `- \`${prefix}Web/\` — ${backend.presentation === 'mvc' ? 'controllers, views, view models' : 'Razor Pages'}, layer DI`
+        : `- \`${prefix}API/\` — ${backend.presentation === 'minimal-api' ? 'endpoints' : 'controllers'}, \`Contracts/Router.cs\`, middleware, filters, hubs, layer DI`,
+      `- \`${prefix}Application/\` — feature use cases (\`${backend.architecture === 'services' ? 'Modules/{Name}' : 'Features/{Name}/Commands|Queries|DTOs'}\`), abstractions, layer DI`,
       `- \`${prefix}Domain/\` — entities, value objects, domain events, specifications, exceptions`,
       `- \`${prefix}Infrastructure/\` — persistence, identity, authentication implementations, seeders, layer DI`,
       `- \`${prefix}${options.pascalName}.slnx\` — solution file`,
@@ -62,17 +109,20 @@ export async function writeGeneratedReadme(options) {
       `- **Forms**: ${frontend.forms === 'none' ? 'None' : frontend.library === 'angular' ? 'Angular Reactive Forms' : 'React Hook Form + Zod'}`,
       `- **Component System**: ${frontend.componentSystem === 'shadcn' ? 'shadcn/ui' : frontend.componentSystem === 'mui' ? 'Material UI' : frontend.componentSystem === 'antd' ? 'Ant Design' : 'None'}`,
       `- **Layout Foundations**: Auth Layout (\`/login\`, \`/register\`, \`/forgot-password\`), Dashboard Layout (\`/dashboard\`), Website Layout (\`/\`)`,
-      frontend.realtime === 'signalr' ? '- **Real Time**: SignalR Client Connection Hook / Service' : '',
+      ...(frontend.realtime === 'signalr' ? ['- **Real Time**: SignalR client'] : []),
       '',
       isFrontendNested ? `- \`${prefix}\` — Frontend application root` : `- Frontend files live at the project root`,
       '',
     );
   }
 
-  sections.push('## Requirements', '', '- Node.js 20+');
+  sections.push('## Requirements', '');
+  if (frontend.enabled) {
+    sections.push('- Node.js 20+');
+  }
   if (backend.enabled) {
     sections.push(
-      '- .NET SDK 9.0+',
+      '- .NET SDK 10.0+',
       backend.database === 'postgresql'
         ? '- PostgreSQL Server'
         : backend.database === 'sqlite'
@@ -88,15 +138,20 @@ export async function writeGeneratedReadme(options) {
       '## Run the Backend API',
       '',
       '```bash',
-      isBackendNested ? 'cd Backend' : '',
+      ...(isBackendNested ? ['cd Backend'] : []),
       'dotnet restore',
       'dotnet build',
-      'dotnet run --project API',
+      `dotnet run --project ${startupProject}`,
       '```',
       '',
-      'The API listens on `http://localhost:5000` (Swagger docs available at `http://localhost:5000/swagger` in Development).',
-      'Health check endpoint is at `http://localhost:5000/health`.',
+      ...(isWeb
+        ? ['The console prints the address the site listens on.']
+        : [
+            `The API listens on \`http://localhost:5000\`${backend.swagger === false ? '' : ' (Swagger UI at `/swagger` in Development)'}.`,
+          ]),
+      ...(backend.healthChecks === false ? [] : ['The health check endpoint is `/health`.']),
       '',
+      ...configurationSection(backend, startupProject),
     );
   }
 
@@ -106,7 +161,7 @@ export async function writeGeneratedReadme(options) {
       '## Run the Frontend Client',
       '',
       '```bash',
-      isFrontendNested ? 'cd Frontend' : '',
+      ...(isFrontendNested ? ['cd Frontend'] : []),
       installCmd,
       devCmd,
       '```',
@@ -119,6 +174,6 @@ export async function writeGeneratedReadme(options) {
 
   await writeFile(
     path.join(options.targetDirectory, 'README.md'),
-    sections.filter((line) => line !== undefined && line !== '').join('\n') + '\n',
+    `${sections.join('\n').replace(/\n{3,}/g, '\n\n').trim()}\n`,
   );
 }

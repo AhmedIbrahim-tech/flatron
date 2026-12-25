@@ -8,16 +8,16 @@ import { AuthFrameComponent } from "../../shared/components/auth-frame.component
   imports: [RouterLink, AuthFrameComponent],
   template: `
     <app-auth-frame title="Reset password" description="We will email a reset link when the auth module is enabled.">
-      <form class="ui-form-stack" (submit)="submit($event)">
+      <form class="ui-form-stack" novalidate (submit)="submit($event)">
         <label class="ui-field">
           Email
           <input class="ui-input" type="email" autocomplete="email" [value]="email()" (input)="email.set($any($event.target).value)" />
         </label>
         @if (error()) {
-          <p class="ui-error-text">{{ error() }}</p>
+          <p class="ui-alert" role="alert">{{ error() }}</p>
         }
         @if (notice()) {
-          <p class="ui-note">{{ notice() }}</p>
+          <p class="ui-note" role="status">{{ notice() }}</p>
         }
         <button class="ui-btn ui-btn-primary" type="submit" [disabled]="loading()">
           {{ loading() ? "Sending…" : "Send reset link" }}
@@ -46,7 +46,7 @@ export class ForgotPasswordPageComponent {
     this.loading.set(true);
     window.setTimeout(() => {
       this.loading.set(false);
-      this.notice.set("Enable the auth module to send a reset email.");
+      this.notice.set("Password reset is not connected yet. Enable the auth module to use it.");
     }, 400);
   }
 }

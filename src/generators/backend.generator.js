@@ -1,19 +1,24 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { runCommand } from '../utils/command.js';
 import { copyTemplate, ensureDir, pathExists, removeFilesMatching, templatesRoot, upsertCsprojProperties, writeFile } from '../utils/filesystem.js';
-import { assertDotnetAvailable, detectTargetFramework } from '../utils/dotnet.js';
+import { assertDotnetAvailable, CURRENT_TARGET_FRAMEWORK, detectTargetFramework } from '../utils/dotnet.js';
+import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { logger } from '../utils/logger.js';
-import { assertBackendCompatibility, shouldGenerateIdentityArtifacts } from '../models/backend.js';
+import {
+  assertBackendCompatibility,
+  isJwtAuthMode,
+  normalizeAuthenticationMode,
+  shouldGenerateIdentityArtifacts,
+} from '../models/backend.js';
 import {
   renderApplicationServiceExtensions,
   renderApiServiceExtensions,
   renderWebServiceExtensions,
 } from '../feature-generator/backend/clean-architecture.js';
+import { writeWebShell } from './web-shell.js';
 
-/**
- * @param {object} options
- */
 export async function generateBackend(options) {
   assertDotnetAvailable();
   const backend = typeof options.backend === 'object' ? options.backend : {};
@@ -32,7 +37,10 @@ export async function generateBackend(options) {
   const logging = backend.logging ?? options.logging ?? 'serilog';
   const backgroundJobs = backend.backgroundJobs ?? options.backgroundJobs ?? 'none';
   const realtime = backend.realtime ?? options.realtime ?? 'none';
-  const authMode = backend.authentication ?? options.authMode ?? (options.auth ? 'identity-jwt' : 'none');
+  const authMode = normalizeAuthenticationMode(
+    backend.authentication ?? options.authMode ?? (options.auth ? 'identity-jwt' : 'none'),
+    'none',
+  );
 
   const isWebProject = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationFolder = isWebProject ? 'Web' : 'API';
@@ -50,6 +58,8 @@ export async function generateBackend(options) {
     backgroundJobs,
     realtime,
     authMode,
+    swagger: options.backend?.swagger,
+    healthChecks: options.backend?.healthChecks,
   };
 
   assertBackendCompatibility({ orm, authentication: authMode, presentation });
@@ -106,18 +116,13 @@ export async function generateBackend(options) {
   addProjectReferences(backendDir, presentationFolder);
   logger.success('Project references configured');
 
-  addBackendPackages(backendDir, backendConfig, presentationFolder);
-  await configureToolingPrivateAssets(backendDir);
+  addBackendPackages(backendDir, backendConfig, presentationFolder, targetFramework);
+  await configureToolingPrivateAssets(backendDir, presentationFolder);
   logger.success('Backend packages installed');
 
   await overlayBackendTemplates(options, backendConfig, backendDir);
 }
 
-
-/**
- * @param {string} cwd
- * @param {string} presentationFolder
- */
 function addProjectReferences(cwd, presentationFolder) {
   runCommand(
     'dotnet',
@@ -150,12 +155,7 @@ function addProjectReferences(cwd, presentationFolder) {
   );
 }
 
-/**
- * @param {string} cwd
- * @param {object} config
- */
-function addBackendPackages(cwd, config, presentationFolder = 'API') {
-  // 1. Application Layer Packages
+function addBackendPackages(cwd, config, presentationFolder = 'API', targetFramework = CURRENT_TARGET_FRAMEWORK) {
   const applicationPackages = [
     'FluentValidation',
     'FluentValidation.DependencyInjectionExtensions',
@@ -175,13 +175,16 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
     applicationPackages.push('Microsoft.EntityFrameworkCore');
   }
 
-  addPackages(cwd, path.join('Application', 'Application.csproj'), applicationPackages);
+  addPackages(cwd, path.join('Application', 'Application.csproj'), applicationPackages, targetFramework);
 
-  // 2. Infrastructure Layer Packages
-  const infrastructurePackages = [
-    'Microsoft.Extensions.Configuration.Abstractions',
-    'Microsoft.Extensions.DependencyInjection.Abstractions',
-  ];
+  const usesSharedFramework =
+    shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper';
+  const infrastructurePackages = usesSharedFramework
+    ? []
+    : [
+        'Microsoft.Extensions.Configuration.Abstractions',
+        'Microsoft.Extensions.DependencyInjection.Abstractions',
+      ];
 
   if (config.orm === 'efcore' || config.orm === 'efcore-dapper') {
     infrastructurePackages.push(
@@ -213,13 +216,13 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
 
   if (shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper') {
     infrastructurePackages.push('Microsoft.AspNetCore.Identity.EntityFrameworkCore');
-    if (config.authMode === 'identity-jwt') {
+    if (isJwtAuthMode(config.authMode)) {
       infrastructurePackages.push('Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt');
     }
   }
 
   if (config.backgroundJobs === 'hangfire') {
-    infrastructurePackages.push('Hangfire.Core', 'Hangfire.AspNetCore');
+    infrastructurePackages.push('Hangfire.Core', 'Hangfire.AspNetCore', 'Newtonsoft.Json');
     if (config.database === 'sqlserver') {
       infrastructurePackages.push('Hangfire.SqlServer');
     } else if (config.database === 'postgresql') {
@@ -229,14 +232,19 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
     }
   }
 
-  addPackages(cwd, path.join('Infrastructure', 'Infrastructure.csproj'), infrastructurePackages);
+  addPackages(cwd, path.join('Infrastructure', 'Infrastructure.csproj'), infrastructurePackages, targetFramework);
 
-  // 3. Presentation Layer Packages
   const presentationPackages = [];
 
+  if (config.orm === 'efcore' || config.orm === 'efcore-dapper') {
+    presentationPackages.push('Microsoft.EntityFrameworkCore.Design');
+  }
+
   if (presentationFolder === 'API') {
-    presentationPackages.push('Swashbuckle.AspNetCore');
-    if (config.authMode === 'identity-jwt') {
+    if (config.swagger !== false) {
+      presentationPackages.push('Swashbuckle.AspNetCore');
+    }
+    if (isJwtAuthMode(config.authMode)) {
       presentationPackages.push('Microsoft.AspNetCore.Authentication.JwtBearer', 'System.IdentityModel.Tokens.Jwt');
     }
   }
@@ -250,49 +258,66 @@ function addBackendPackages(cwd, config, presentationFolder = 'API') {
   }
 
   if (presentationPackages.length > 0) {
-    addPackages(cwd, path.join(presentationFolder, `${presentationFolder}.csproj`), presentationPackages);
+    addPackages(cwd, path.join(presentationFolder, `${presentationFolder}.csproj`), presentationPackages, targetFramework);
   }
 }
 
-/**
- * Configure PrivateAssets and IncludeAssets for EF Core design-time/tooling packages in Infrastructure.csproj.
- *
- * @param {string} backendDir
- */
-async function configureToolingPrivateAssets(backendDir) {
-  const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
-  if (!(await pathExists(infraCsproj))) {
+async function enableUserSecrets(backendDir, pascalName, presentationFolder) {
+  const csprojPath = path.join(backendDir, presentationFolder, `${presentationFolder}.csproj`);
+  if (!(await pathExists(csprojPath))) {
+    return;
+  }
+  const xml = await fs.readFile(csprojPath, 'utf8');
+  if (!xml.includes('<UserSecretsId>')) {
+    await writeFile(
+      csprojPath,
+      xml.replace(
+        '</PropertyGroup>',
+        `  <UserSecretsId>${pascalName}-${randomUUID()}</UserSecretsId>\n  </PropertyGroup>`,
+      ),
+    );
+  }
+}
+
+async function configureToolingPrivateAssets(backendDir, presentationFolder) {
+  for (const project of ['Infrastructure', presentationFolder]) {
+    await markToolingPackagesPrivate(path.join(backendDir, project, `${project}.csproj`));
+  }
+}
+
+async function markToolingPackagesPrivate(csprojPath) {
+  if (!(await pathExists(csprojPath))) {
     return;
   }
 
-  let xml = await fs.readFile(infraCsproj, 'utf8');
+  let xml = await fs.readFile(csprojPath, 'utf8');
 
-  // Match PackageReference for Microsoft.EntityFrameworkCore.Design
   xml = xml.replace(
     /<PackageReference\s+Include="Microsoft\.EntityFrameworkCore\.Design"\s+Version="([^"]+)"\s*\/>/g,
     '<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="$1">\n      <PrivateAssets>all</PrivateAssets>\n      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>\n    </PackageReference>',
   );
 
-  // Match PackageReference for Microsoft.EntityFrameworkCore.Tools
   xml = xml.replace(
     /<PackageReference\s+Include="Microsoft\.EntityFrameworkCore\.Tools"\s+Version="([^"]+)"\s*\/>/g,
     '<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="$1">\n      <PrivateAssets>all</PrivateAssets>\n      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>\n    </PackageReference>',
   );
 
-  await writeFile(infraCsproj, xml);
+  await writeFile(csprojPath, xml);
 }
 
-/**
- * @param {string} cwd
- * @param {string} csproj
- * @param {string[]} packages
- */
-function addPackages(cwd, csproj, packages) {
+function addPackages(cwd, csproj, packages, targetFramework = CURRENT_TARGET_FRAMEWORK) {
   for (const packageName of packages) {
-    runCommand('dotnet', ['add', csproj, 'package', packageName, '--no-restore'], {
-      cwd,
-      step: `Add package ${packageName}`,
-    });
+    runCommand(
+      'dotnet',
+      buildDotnetAddPackageArgs(csproj, packageName, {
+        targetFramework,
+        noRestore: true,
+      }),
+      {
+        cwd,
+        step: `Add package ${packageName}`,
+      },
+    );
   }
 }
 
@@ -329,34 +354,24 @@ async function removeObsoleteArchitectureFiles(backendDir) {
     path.join('Domain', 'Specifications'),
   ]) {
     const absolute = path.join(backendDir, relativeDir);
-    try {
-      const entries = await fs.readdir(absolute);
-      if (entries.length === 0) {
-        await fs.rmdir(absolute);
-      }
-    } catch {
-      // Folder absent or not empty.
+    const entries = await fs.readdir(absolute).catch(() => null);
+    if (entries?.length === 0) {
+      await fs.rmdir(absolute);
     }
   }
 }
 
-/**
- * @param {object} options
- * @param {object} config
- * @param {string} backendDir
- */
 async function overlayBackendTemplates(options, config, backendDir) {
   const pascalName = options.pascalName;
   const presentation = config.presentation ?? 'controllers';
   const isWebProject = presentation === 'mvc' || presentation === 'razor-pages';
   const presentationFolder = isWebProject ? 'Web' : 'API';
 
-  // Connection strings based on database
   let connectionString = `Server=localhost;Database=${pascalName};Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True`;
   if (config.database === 'sqlserver') {
     connectionString = `Server=(localdb)\\\\mssqllocaldb;Database=${pascalName}Db;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=True`;
   } else if (config.database === 'postgresql') {
-    connectionString = `Host=localhost;Port=5432;Database=${pascalName}Db;Username=postgres;Password=postgres`;
+    connectionString = `Host=localhost;Port=5432;Database=${pascalName}Db;Username=postgres`;
   } else if (config.database === 'sqlite') {
     connectionString = `Data Source=${pascalName}.db`;
   }
@@ -371,6 +386,7 @@ async function overlayBackendTemplates(options, config, backendDir) {
 
   if (isWebProject) {
     await fs.rm(path.join(backendDir, 'API'), { recursive: true, force: true });
+    await writeWebShell(path.join(backendDir, 'Web'), presentation, replacements);
     await ensureDir(path.join(backendDir, 'Web', 'DependencyInjection'));
     if (presentation === 'mvc') {
       await ensureDir(path.join(backendDir, 'Web', 'ViewModels'));
@@ -418,7 +434,6 @@ async function overlayBackendTemplates(options, config, backendDir) {
     await removeFilesMatching(path.join(backendDir, 'Infrastructure', 'Authentication'), () => true);
   }
 
-  // Ensure FrameworkReference in Infrastructure.csproj if identity is enabled
   if (shouldGenerateIdentityArtifacts(config.authMode) && config.orm !== 'dapper') {
     const infraCsprojPath = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
     if (await pathExists(infraCsprojPath)) {
@@ -433,7 +448,18 @@ async function overlayBackendTemplates(options, config, backendDir) {
     }
   }
 
-  // Write tailored appsettings.json
+  await enableUserSecrets(backendDir, pascalName, presentationFolder);
+
+  if (config.swagger === false && !isWebProject) {
+    const launchSettingsPath = path.join(backendDir, 'API', 'Properties', 'launchSettings.json');
+    const launchSettings = JSON.parse(await fs.readFile(launchSettingsPath, 'utf8'));
+    for (const profile of Object.values(launchSettings.profiles)) {
+      delete profile.launchUrl;
+      profile.launchBrowser = false;
+    }
+    await writeFile(launchSettingsPath, `${JSON.stringify(launchSettings, null, 2)}\n`);
+  }
+
   await writeAppSettings(backendDir, pascalName, connectionString, config, presentationFolder);
 
   await writeInfrastructureDi(backendDir, pascalName, config);
@@ -442,24 +468,22 @@ async function overlayBackendTemplates(options, config, backendDir) {
   await writePresentationProgramCs(backendDir, pascalName, config, presentationFolder);
   await writeGlobalUsings(backendDir, pascalName, config, presentationFolder);
 
-  // If Dapper is selected, write IDbConnectionFactory
   if (config.orm === 'dapper' || config.orm === 'efcore-dapper') {
     await writeDapperConnectionFactory(backendDir, pascalName, config);
   }
 
-  // If SignalR is selected and API project, write AppHub
+  if (config.backgroundJobs === 'hangfire') {
+    await writeFile(
+      path.join(backendDir, presentationFolder, 'Filters', 'HangfireDashboardAuthorizationFilter.cs'),
+      renderHangfireDashboardFilter(pascalName, presentationFolder),
+    );
+  }
+
   if (config.realtime === 'signalr' && presentationFolder === 'API') {
     await writeSignalRHub(backendDir, pascalName);
   }
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {string} connectionString
- * @param {object} config
- * @param {string} presentationFolder
- */
 async function writeAppSettings(targetDir, pascalName, connectionString, config, presentationFolder) {
   const isWeb = presentationFolder === 'Web';
   const appSettings = {
@@ -530,15 +554,6 @@ async function writeAppSettings(targetDir, pascalName, connectionString, config,
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
-/**
- * @param {string} pascalName
- * @param {object} config
- */
 export function renderInfrastructureDi(pascalName, config) {
   let dbRegistration = '';
   let usings = [
@@ -593,7 +608,7 @@ export function renderInfrastructureDi(pascalName, config) {
     let storageMethod = 'UseSqlServerStorage(connectionString)';
     if (config.database === 'postgresql') {
       usings.push('using Hangfire.PostgreSql;');
-      storageMethod = 'UsePostgreSqlStorage(connectionString)';
+      storageMethod = 'UsePostgreSqlStorage(storage => storage.UseNpgsqlConnection(connectionString))';
     }
     if (config.database === 'sqlite') {
       usings.push('using Hangfire.MemoryStorage;');
@@ -637,17 +652,11 @@ ${dbRegistration}
         IServiceCollection services,
         IConfiguration configuration)
     {
-        // Feature generator appends optional infrastructure registrations here.
     }
 }
 `;
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeInfrastructureDi(targetDir, pascalName, config) {
   await writeFile(
     path.join(targetDir, 'Infrastructure', 'DependencyInjection', 'InfrastructureServiceExtensions.cs'),
@@ -655,11 +664,6 @@ async function writeInfrastructureDi(targetDir, pascalName, config) {
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeApplicationDi(targetDir, pascalName, config) {
   const content = renderApplicationServiceExtensions(pascalName, {
     servicesArchitecture: config.architecture === 'services',
@@ -671,15 +675,10 @@ async function writeApplicationDi(targetDir, pascalName, config) {
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- * @param {string} presentationFolder
- */
 async function writePresentationDi(targetDir, pascalName, config, presentationFolder) {
-  const hasAuth = shouldGenerateIdentityArtifacts(config.authMode);
-  const isJwt = hasAuth && (config.authMode === 'jwt' || config.authentication === 'identity-jwt' || (!config.authMode && !config.authentication));
+  const authMode = normalizeAuthenticationMode(config.authMode ?? config.authentication, 'none');
+  const hasAuth = shouldGenerateIdentityArtifacts(authMode);
+  const isJwt = isJwtAuthMode(authMode);
   if (presentationFolder === 'Web') {
     await writeFile(
       path.join(targetDir, 'Web', 'DependencyInjection', 'WebServiceExtensions.cs'),
@@ -699,6 +698,8 @@ async function writePresentationDi(targetDir, pascalName, config, presentationFo
       renderApiServiceExtensions(pascalName, {
         minimalApi: config.presentation === 'minimal-api',
         extraRegistrations: extra,
+        swagger: config.swagger,
+        healthChecks: config.healthChecks,
         hasAuth,
         isJwt,
       }),
@@ -706,16 +707,7 @@ async function writePresentationDi(targetDir, pascalName, config, presentationFo
   }
 }
 
-/**
- * Generate layer-specific GlobalUsings.cs for each project.
- *
- * @param {string} backendDir
- * @param {string} pascalName
- * @param {object} config
- * @param {string} presentationFolder
- */
-export async function writeGlobalUsings(backendDir, pascalName, config, presentationFolder) {
-  // 1. Domain/GlobalUsings.cs (Framework-independent, BCL only)
+async function writeGlobalUsings(backendDir, pascalName, config, presentationFolder) {
   const domainUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -728,7 +720,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `${domainUsings.join('\n')}\n`,
   );
 
-  // 2. Application/GlobalUsings.cs
   const applicationUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -738,14 +729,11 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `global using ${pascalName}.Domain.Common;`,
     `global using ${pascalName}.Domain.Exceptions;`,
     `global using ${pascalName}.Application.Common.Results;`,
+    'global using FluentValidation;',
   ];
 
   if (config.architecture === 'cqrs-mediatr') {
     applicationUsings.push('global using MediatR;');
-  }
-
-  if (config.validation === 'fluentvalidation') {
-    applicationUsings.push('global using FluentValidation;');
   }
 
   if (config.mapping === 'automapper') {
@@ -757,7 +745,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `${applicationUsings.join('\n')}\n`,
   );
 
-  // 3. Infrastructure/GlobalUsings.cs
   const infrastructureUsings = [
     'global using System;',
     'global using System.Collections.Generic;',
@@ -786,7 +773,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     `${infrastructureUsings.join('\n')}\n`,
   );
 
-  // 4. Presentation (API or Web) GlobalUsings.cs
   const isWeb = presentationFolder === 'Web';
   const presentationUsings = [
     'global using System;',
@@ -813,8 +799,9 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
     presentationUsings.push('global using Serilog;');
   }
 
-  if (shouldGenerateIdentityArtifacts(config.authMode)) {
-    const isJwt = config.authMode === 'jwt' || config.authentication === 'identity-jwt' || (!config.authMode && !config.authentication);
+  const authMode = normalizeAuthenticationMode(config.authMode ?? config.authentication, 'none');
+  if (shouldGenerateIdentityArtifacts(authMode)) {
+    const isJwt = isJwtAuthMode(authMode);
     presentationUsings.push(
       'global using Microsoft.AspNetCore.Authorization;',
       `global using ${pascalName}.${presentationFolder}.Attributes;`,
@@ -833,12 +820,6 @@ export async function writeGlobalUsings(backendDir, pascalName, config, presenta
   );
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- * @param {string} presentationFolder
- */
 async function writePresentationProgramCs(targetDir, pascalName, config, presentationFolder) {
   if (presentationFolder === 'Web') {
     await writeWebProgramCs(targetDir, pascalName, config);
@@ -847,11 +828,25 @@ async function writePresentationProgramCs(targetDir, pascalName, config, present
   }
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
+function serilogProgramParts(config) {
+  if (config.logging !== 'serilog') {
+    return { serilogBuilder: '', serilogMiddleware: '' };
+  }
+  return {
+    serilogBuilder: `
+builder.Host.UseSerilog((context, services, configuration) =>
+{
+    configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext()
+        .WriteTo.Console();
+});
+`,
+    serilogMiddleware: 'app.UseSerilogRequestLogging();\n',
+  };
+}
+
 async function writeApiProgramCs(targetDir, pascalName, config) {
   const usings = [
     `using ${pascalName}.API.DependencyInjection;`,
@@ -862,22 +857,7 @@ async function writeApiProgramCs(targetDir, pascalName, config) {
   if (config.logging === 'serilog') {
     usings.push('using Serilog;');
   }
-
-  let serilogBuilder = '';
-  let serilogMiddleware = '';
-  if (config.logging === 'serilog') {
-    serilogBuilder = `
-builder.Host.UseSerilog((context, services, configuration) =>
-{
-    configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .WriteTo.Console();
-});
-`;
-    serilogMiddleware = 'app.UseSerilogRequestLogging();\n';
-  }
+  const { serilogBuilder, serilogMiddleware } = serilogProgramParts(config);
 
   let signalrEndpoint = '';
   if (config.realtime === 'signalr') {
@@ -886,8 +866,8 @@ builder.Host.UseSerilog((context, services, configuration) =>
 
   let hangfireEndpoint = '';
   if (config.backgroundJobs === 'hangfire') {
-    usings.push('using Hangfire;');
-    hangfireEndpoint = 'app.UseHangfireDashboard("/hangfire");\n';
+    usings.push('using Hangfire;', `using ${pascalName}.API.Filters;`);
+    hangfireEndpoint = renderHangfireDashboardEndpoint();
   }
 
   const distinctUsings = [...new Set(usings)].join('\n');
@@ -907,30 +887,24 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 ${serilogMiddleware}
-if (app.Environment.IsDevelopment())
+${config.swagger === false ? '' : `if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-if (!app.Environment.IsDevelopment())
+`}if (!app.Environment.IsDevelopment())
 {
     app.UseHttpsRedirection();
 }
 
 app.UseCors("Client");
-app.MapHealthChecks("/health");
-${hangfireEndpoint}${signalrEndpoint}${controllerMapping}app.Run();
+${config.healthChecks === false ? '' : 'app.MapHealthChecks("/health");\n'}${hangfireEndpoint}${signalrEndpoint}${controllerMapping}app.Run();
 `;
 
   await writeFile(path.join(targetDir, 'API', 'Program.cs'), content);
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
 async function writeWebProgramCs(targetDir, pascalName, config) {
   const usings = [
     `using ${pascalName}.Application.DependencyInjection;`,
@@ -941,27 +915,12 @@ async function writeWebProgramCs(targetDir, pascalName, config) {
   if (config.logging === 'serilog') {
     usings.push('using Serilog;');
   }
-
-  let serilogBuilder = '';
-  let serilogMiddleware = '';
-  if (config.logging === 'serilog') {
-    serilogBuilder = `
-builder.Host.UseSerilog((context, services, configuration) =>
-{
-    configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .WriteTo.Console();
-});
-`;
-    serilogMiddleware = 'app.UseSerilogRequestLogging();\n';
-  }
+  const { serilogBuilder, serilogMiddleware } = serilogProgramParts(config);
 
   let hangfireEndpoint = '';
   if (config.backgroundJobs === 'hangfire') {
-    usings.push('using Hangfire;');
-    hangfireEndpoint = 'app.UseHangfireDashboard("/hangfire");\n';
+    usings.push('using Hangfire;', `using ${pascalName}.Web.Filters;`);
+    hangfireEndpoint = renderHangfireDashboardEndpoint();
   }
 
   const isRazor = config.presentation === 'razor-pages';
@@ -982,7 +941,7 @@ ${serilogBuilder}
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddWebServices(builder.Configuration);
-
+${config.healthChecks === false ? '' : 'builder.Services.AddHealthChecks();\n'}
 var app = builder.Build();
 
 ${serilogMiddleware}
@@ -992,6 +951,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+app.UseStatusCodePagesWithReExecute("${exceptionPath}");
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 
@@ -999,19 +959,72 @@ app.UseRouting();
 
 app.UseAuthorization();
 ${hangfireEndpoint}
-${routingEndpoint}app.Run();
+${config.healthChecks === false ? '' : 'app.MapHealthChecks("/health");\n'}${routingEndpoint}app.Run();
 `;
 
   await writeFile(path.join(targetDir, 'Web', 'Program.cs'), content);
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- * @param {object} config
- */
+export function renderHangfireDashboardEndpoint() {
+  return `app.MapHangfireDashboard("/hangfire", new DashboardOptions
+{
+    Authorization =
+    [
+        new HangfireDashboardAuthorizationFilter(
+            app.Configuration["Hangfire:DashboardRole"] ?? "Admin"),
+    ],
+});
+`;
+}
+
+export function renderHangfireDashboardFilter(ns, presentationFolder) {
+  return `using System.Net;
+using Hangfire.Dashboard;
+using Microsoft.AspNetCore.Authentication;
+
+namespace ${ns}.${presentationFolder}.Filters;
+
+public sealed class HangfireDashboardAuthorizationFilter : IDashboardAuthorizationFilter
+{
+    private readonly string _requiredRole;
+
+    public HangfireDashboardAuthorizationFilter(string requiredRole)
+    {
+        _requiredRole = requiredRole;
+    }
+
+    public bool Authorize(DashboardContext context)
+    {
+        var httpContext = context.GetHttpContext();
+        var schemes = httpContext.RequestServices.GetService<IAuthenticationSchemeProvider>();
+        var authenticationConfigured = schemes is not null
+            && schemes.GetAllSchemesAsync().GetAwaiter().GetResult().Any();
+
+        if (authenticationConfigured)
+        {
+            return httpContext.User.Identity?.IsAuthenticated == true
+                && httpContext.User.IsInRole(_requiredRole);
+        }
+
+        var environment = httpContext.RequestServices.GetRequiredService<IHostEnvironment>();
+        return environment.IsDevelopment() && IsLocalRequest(httpContext);
+    }
+
+    private static bool IsLocalRequest(HttpContext httpContext)
+    {
+        if (httpContext.Request.Headers.ContainsKey("X-Forwarded-For"))
+        {
+            return false;
+        }
+
+        var remoteAddress = httpContext.Connection.RemoteIpAddress;
+        return remoteAddress is not null && IPAddress.IsLoopback(remoteAddress);
+    }
+}
+`;
+}
+
 async function writeDapperConnectionFactory(targetDir, pascalName, config) {
-  // Interface in Application
   const iface = `using System.Data;
 
 namespace ${pascalName}.Application.Abstractions.Persistence;
@@ -1023,7 +1036,6 @@ public interface IDbConnectionFactory
 `;
   await writeFile(path.join(targetDir, 'Application', 'Abstractions', 'Persistence', 'IDbConnectionFactory.cs'), iface);
 
-  // Implementation in Infrastructure
   let connectionClass = 'SqlConnection';
   let connectionUsing = 'using Microsoft.Data.SqlClient;';
   if (config.database === 'postgresql') {
@@ -1033,6 +1045,8 @@ public interface IDbConnectionFactory
     connectionClass = 'SqliteConnection';
     connectionUsing = 'using Microsoft.Data.Sqlite;';
   }
+
+  const typeHandlers = dapperTypeHandlers(config.database, pascalName);
 
   const impl = `using System.Data;
 using Microsoft.Extensions.Configuration;
@@ -1044,7 +1058,12 @@ namespace ${pascalName}.Infrastructure.Persistence;
 public class DbConnectionFactory : IDbConnectionFactory
 {
     private readonly string _connectionString;
-
+${typeHandlers ? `
+    static DbConnectionFactory()
+    {
+        ${typeHandlers.className}.Register();
+    }
+` : ''}
     public DbConnectionFactory(IConfiguration configuration)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection")
@@ -1058,12 +1077,133 @@ public class DbConnectionFactory : IDbConnectionFactory
 }
 `;
   await writeFile(path.join(targetDir, 'Infrastructure', 'Persistence', 'DbConnectionFactory.cs'), impl);
+
+  if (typeHandlers) {
+    await writeFile(
+      path.join(targetDir, 'Infrastructure', 'Persistence', `${typeHandlers.className}.cs`),
+      typeHandlers.contents,
+    );
+  }
 }
 
-/**
- * @param {string} targetDir
- * @param {string} pascalName
- */
+export function dapperTypeHandlers(database, ns) {
+  if (database === 'sqlite') {
+    return { className: 'SqliteTypeHandlers', contents: renderSqliteTypeHandlers(ns) };
+  }
+  return database === 'postgresql'
+    ? { className: 'PostgreSqlTypeHandlers', contents: renderPostgreSqlTypeHandlers(ns) }
+    : null;
+}
+
+export function renderPostgreSqlTypeHandlers(ns) {
+  return `using System.Data;
+using Dapper;
+
+namespace ${ns}.Infrastructure.Persistence;
+
+internal static class PostgreSqlTypeHandlers
+{
+    public static void Register()
+    {
+        SqlMapper.RemoveTypeMap(typeof(DateTime));
+        SqlMapper.RemoveTypeMap(typeof(DateTime?));
+        SqlMapper.RemoveTypeMap(typeof(DateTimeOffset));
+        SqlMapper.RemoveTypeMap(typeof(DateTimeOffset?));
+        SqlMapper.AddTypeHandler(new DateTimeHandler());
+        SqlMapper.AddTypeHandler(new DateTimeOffsetHandler());
+    }
+
+    private sealed class DateTimeHandler : SqlMapper.TypeHandler<DateTime>
+    {
+        public override void SetValue(IDbDataParameter parameter, DateTime value)
+        {
+            parameter.Value = value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                : value.ToUniversalTime();
+        }
+
+        public override DateTime Parse(object value) => (DateTime)value;
+    }
+
+    private sealed class DateTimeOffsetHandler : SqlMapper.TypeHandler<DateTimeOffset>
+    {
+        public override void SetValue(IDbDataParameter parameter, DateTimeOffset value)
+        {
+            parameter.Value = value.ToUniversalTime();
+        }
+
+        public override DateTimeOffset Parse(object value) => value is DateTimeOffset offset
+            ? offset
+            : new DateTimeOffset(DateTime.SpecifyKind((DateTime)value, DateTimeKind.Utc));
+    }
+}
+`;
+}
+
+function renderSqliteTypeHandlers(ns) {
+  return `using System.Data;
+using System.Globalization;
+using Dapper;
+
+namespace ${ns}.Infrastructure.Persistence;
+
+internal static class SqliteTypeHandlers
+{
+    public static void Register()
+    {
+        SqlMapper.AddTypeHandler(new GuidHandler());
+        SqlMapper.AddTypeHandler(new DateTimeHandler());
+        SqlMapper.AddTypeHandler(new DateTimeOffsetHandler());
+        SqlMapper.AddTypeHandler(new DecimalHandler());
+    }
+
+    private abstract class PassThroughHandler<T> : SqlMapper.TypeHandler<T>
+    {
+        public override void SetValue(IDbDataParameter parameter, T? value)
+        {
+            parameter.Value = value is null ? DBNull.Value : value;
+        }
+    }
+
+    private sealed class GuidHandler : PassThroughHandler<Guid>
+    {
+        public override Guid Parse(object value) => value switch
+        {
+            Guid guid => guid,
+            byte[] bytes => new Guid(bytes),
+            _ => Guid.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!),
+        };
+    }
+
+    private sealed class DateTimeHandler : PassThroughHandler<DateTime>
+    {
+        public override DateTime Parse(object value) => value is DateTime dateTime
+            ? dateTime
+            : DateTime.Parse(
+                Convert.ToString(value, CultureInfo.InvariantCulture)!,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind);
+    }
+
+    private sealed class DateTimeOffsetHandler : PassThroughHandler<DateTimeOffset>
+    {
+        public override DateTimeOffset Parse(object value) => value is DateTimeOffset dateTimeOffset
+            ? dateTimeOffset
+            : DateTimeOffset.Parse(
+                Convert.ToString(value, CultureInfo.InvariantCulture)!,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal);
+    }
+
+    private sealed class DecimalHandler : PassThroughHandler<decimal>
+    {
+        public override decimal Parse(object value) =>
+            Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    }
+}
+`;
+}
+
 async function writeSignalRHub(targetDir, pascalName) {
   const hub = `using Microsoft.AspNetCore.SignalR;
 

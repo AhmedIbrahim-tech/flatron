@@ -8,14 +8,12 @@ export function getErrorMessage(error: unknown): string {
       return data;
     }
 
-    if (
-      data &&
-      typeof data === "object" &&
-      "title" in data &&
-      typeof data.title === "string" &&
-      data.title.length > 0
-    ) {
-      return data.title;
+    if (data && typeof data === "object") {
+      const { detail, title } = data as { detail?: unknown; title?: unknown };
+      const message = detail || title;
+      if (typeof message === "string") {
+        return message;
+      }
     }
 
     if (error.message) {

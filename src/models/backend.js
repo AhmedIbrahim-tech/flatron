@@ -1,31 +1,13 @@
-export const BACKEND_PRESENTATIONS = /** @type {const} */ (['controllers', 'minimal-api', 'mvc', 'razor-pages']);
-export const BACKEND_ARCHITECTURES = /** @type {const} */ (['cqrs-mediatr', 'services']);
-export const BACKEND_MAPPINGS = /** @type {const} */ (['manual', 'automapper']);
-export const BACKEND_ORMS = /** @type {const} */ (['efcore', 'dapper', 'efcore-dapper']);
-export const BACKEND_DATABASES = /** @type {const} */ (['sqlserver', 'postgresql', 'sqlite']);
-export const BACKEND_LOGGINGS = /** @type {const} */ (['serilog', 'ilogger']);
-export const BACKEND_BACKGROUND_JOBS = /** @type {const} */ (['none', 'hangfire']);
-export const BACKEND_REALTIMES = /** @type {const} */ (['none', 'signalr']);
-export const BACKEND_AUTHENTICATIONS = /** @type {const} */ (['identity-jwt', 'identity', 'identity-cookie', 'identity-cookies', 'none']);
+export const BACKEND_PRESENTATIONS = ['controllers', 'minimal-api', 'mvc', 'razor-pages'];
+export const BACKEND_ARCHITECTURES = ['cqrs-mediatr', 'services'];
+export const BACKEND_MAPPINGS = ['manual', 'automapper'];
+export const BACKEND_ORMS = ['efcore', 'dapper', 'efcore-dapper'];
+export const BACKEND_DATABASES = ['sqlserver', 'postgresql', 'sqlite'];
+export const BACKEND_LOGGINGS = ['serilog', 'ilogger'];
+export const BACKEND_BACKGROUND_JOBS = ['none', 'hangfire'];
+export const BACKEND_REALTIMES = ['none', 'signalr'];
+export const BACKEND_AUTHENTICATIONS = ['identity-jwt', 'identity', 'identity-cookie', 'identity-cookies', 'none'];
 
-/**
- * @typedef {object} BackendSelection
- * @property {boolean} enabled
- * @property {'controllers' | 'minimal-api' | 'mvc' | 'razor-pages'} [presentation]
- * @property {'cqrs-mediatr' | 'services'} [architecture]
- * @property {'manual' | 'automapper'} [mapping]
- * @property {'efcore' | 'dapper' | 'efcore-dapper'} [orm]
- * @property {'sqlserver' | 'postgresql' | 'sqlite'} [database]
- * @property {'serilog' | 'ilogger'} [logging]
- * @property {'none' | 'hangfire'} [backgroundJobs]
- * @property {'none' | 'signalr'} [realtime]
- * @property {'identity-jwt' | 'identity' | 'identity-cookie' | 'identity-cookies' | 'none'} [authentication]
- */
-
-/**
- * Recommended ASP.NET Core Clean Architecture defaults.
- * @returns {BackendSelection}
- */
 export function defaultBackendSelection() {
   return {
     enabled: true,
@@ -41,34 +23,47 @@ export function defaultBackendSelection() {
   };
 }
 
-const IDENTITY_AUTHENTICATIONS = new Set(['identity-jwt', 'identity', 'identity-cookie', 'identity-cookies']);
+const JWT_AUTHENTICATIONS = new Set(['identity-jwt', 'jwt']);
+const COOKIE_AUTHENTICATIONS = new Set(['identity', 'identity-cookie', 'identity-cookies', 'cookies']);
 
-/**
- * ASP.NET Identity stores (users, roles, claims) require EF Core.
- * Dapper-only projects cannot host Identity without generating a broken app.
- * @param {string} [authentication]
- */
+export function normalizeAuthenticationMode(authentication, fallback = 'none') {
+  if (authentication == null || authentication === '') {
+    return fallback;
+  }
+
+  const normalized = String(authentication).trim().toLowerCase();
+  if (JWT_AUTHENTICATIONS.has(normalized)) {
+    return 'identity-jwt';
+  }
+  if (COOKIE_AUTHENTICATIONS.has(normalized)) {
+    return 'identity';
+  }
+  if (normalized === 'none') {
+    return 'none';
+  }
+  return fallback;
+}
+
+export function isJwtAuthMode(authentication) {
+  return normalizeAuthenticationMode(authentication) === 'identity-jwt';
+}
+
+export function isCookieAuthMode(authentication) {
+  return normalizeAuthenticationMode(authentication) === 'identity';
+}
+
 export function identityRequiresEfCore(authentication) {
-  return IDENTITY_AUTHENTICATIONS.has(authentication);
+  return normalizeAuthenticationMode(authentication) !== 'none';
 }
 
-/**
- * Identity seeders, JWT placeholders, and Identity EF packages are only
- * produced when authentication is enabled.
- * @param {string} [authentication]
- */
 export function shouldGenerateIdentityArtifacts(authentication) {
-  return Boolean(authentication) && authentication !== 'none';
+  return normalizeAuthenticationMode(authentication) !== 'none';
 }
 
-/**
- * Rejects backend option combinations that cannot generate a valid app.
- * @param {{ presentation?: string, orm?: string, authentication?: string }} [backend]
- */
 export function assertBackendCompatibility(backend = {}) {
   const presentation = backend.presentation ?? 'controllers';
   const orm = backend.orm ?? 'efcore';
-  const authentication = backend.authentication ?? 'none';
+  const authentication = normalizeAuthenticationMode(backend.authentication, 'none');
 
   if (orm === 'dapper' && identityRequiresEfCore(authentication)) {
     throw new Error(
@@ -76,16 +71,13 @@ export function assertBackendCompatibility(backend = {}) {
     );
   }
 
-  if ((presentation === 'mvc' || presentation === 'razor-pages') && authentication === 'identity-jwt') {
+  if ((presentation === 'mvc' || presentation === 'razor-pages') && isJwtAuthMode(authentication)) {
     throw new Error(
       'MVC and Razor Pages support cookie authentication (Identity + Cookies), not JWT-only.',
     );
   }
 }
 
-/**
- * @param {BackendSelection | null | undefined} backend
- */
 export function describeBackend(backend) {
   if (!backend || !backend.enabled) {
     return 'None';
@@ -125,9 +117,9 @@ export function describeBackend(backend) {
     parts.push('SQLite');
   }
 
-  if (backend.authentication === 'identity-jwt') {
+  if (isJwtAuthMode(backend.authentication)) {
     parts.push('Identity + JWT');
-  } else if (backend.authentication === 'identity' || backend.authentication === 'identity-cookie') {
+  } else if (isCookieAuthMode(backend.authentication)) {
     parts.push('Identity + Cookies');
   }
 

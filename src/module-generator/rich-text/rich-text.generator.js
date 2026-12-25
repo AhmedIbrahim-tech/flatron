@@ -1,26 +1,23 @@
-import path from 'node:path';
 import {
   finalizePlan,
-  paths,
+  modulePaths,
+  hasBackend,
   isReact,
   isAngular,
   moduleRegistrationFile,
 } from '../modules-orchestrator-helpers.js';
 
-/**
- * @param {object} config
- */
 export function planRichTextModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ method: string, namespace: string }[]} */
   const registrations = [];
 
-  files.push({
-    relativePath: paths.application('Abstractions', 'Content', 'IContentDocumentProcessor.cs'),
-    writeMode: 'ifMissing',
-    contents: `namespace ${ns}.Application.Abstractions.Content;
+  if (hasBackend(config)) {
+    files.push({
+      relativePath: paths.application('Abstractions', 'Content', 'IContentDocumentProcessor.cs'),
+      writeMode: 'ifMissing',
+      contents: `namespace ${ns}.Application.Abstractions.Content;
 
 public interface IContentDocumentProcessor
 {
@@ -30,11 +27,11 @@ public interface IContentDocumentProcessor
 
 public sealed record ContentValidationResult(bool IsValid, string? ErrorMessage);
 `,
-  });
+    });
 
-  files.push({
-    relativePath: paths.application('Content', 'ContentDocumentProcessor.cs'),
-    contents: `using System.Text.Json;
+    files.push({
+      relativePath: paths.application('Content', 'ContentDocumentProcessor.cs'),
+      contents: `using System.Text.Json;
 using ${ns}.Application.Abstractions.Content;
 
 namespace ${ns}.Application.Content;
@@ -167,27 +164,30 @@ public sealed class ContentDocumentProcessor : IContentDocumentProcessor
     }
 }
 `,
-  });
+    });
 
-  const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
-    moduleName: 'RichText',
-    usings: [
-      `using ${ns}.Application.Abstractions.Content;`,
-      `using ${ns}.Application.Content;`,
-    ],
-    body: [
-      '        services.AddSingleton<IContentDocumentProcessor, ContentDocumentProcessor>();',
-    ],
-  });
-  files.push(registrationFile);
-  registrations.push(registration);
+    const { file: registrationFile, registration } = moduleRegistrationFile({
+      config,
+      moduleName: 'RichText',
+      usings: [
+        `using ${ns}.Application.Abstractions.Content;`,
+        `using ${ns}.Application.Content;`,
+      ],
+      body: [
+        '        services.AddSingleton<IContentDocumentProcessor, ContentDocumentProcessor>();',
+      ],
+    });
+    files.push(registrationFile);
+    registrations.push(registration);
+  }
 
   if (isReact(config)) {
     files.push({
       relativePath: paths.client('shared', 'components', 'rich-text', 'RichTextRenderer.tsx'),
       writeMode: 'ifMissing',
       contents: `"use client";
+
+import type { ReactNode } from "react";
 
 type TipTapNode = {
   type?: string;
@@ -203,16 +203,16 @@ function safeHref(href: string | undefined): string | undefined {
   return undefined;
 }
 
-function renderNode(node: TipTapNode, key: number): React.ReactNode {
+function renderNode(node: TipTapNode, key: number): ReactNode {
   if (node.type === "text") {
-    let el: React.ReactNode = node.text ?? "";
+    let el: ReactNode = node.text ?? "";
     for (const mark of node.marks ?? []) {
       if (mark.type === "bold") el = <strong key={\`b-\${key}\`}>{el}</strong>;
       if (mark.type === "italic") el = <em key={\`i-\${key}\`}>{el}</em>;
       if (mark.type === "link") {
         const href = safeHref(mark.attrs?.href);
         el = href ? (
-          <a key={\`a-\${key}\`} href={href} className="underline text-zinc-900" rel="noopener noreferrer">
+          <a key={\`a-\${key}\`} href={href} className="ui-link" rel="noopener noreferrer">
             {el}
           </a>
         ) : (
@@ -226,19 +226,19 @@ function renderNode(node: TipTapNode, key: number): React.ReactNode {
   const children = (node.content ?? []).map((child, index) => renderNode(child, index));
   switch (node.type) {
     case "paragraph":
-      return <p key={key} className="mb-3 text-zinc-800">{children}</p>;
+      return <p key={key}>{children}</p>;
     case "heading":
-      return <h2 key={key} className="mb-3 text-xl font-semibold text-zinc-900">{children}</h2>;
+      return <h2 key={key}>{children}</h2>;
     case "bulletList":
-      return <ul key={key} className="mb-3 list-disc pl-5">{children}</ul>;
+      return <ul key={key}>{children}</ul>;
     case "orderedList":
-      return <ol key={key} className="mb-3 list-decimal pl-5">{children}</ol>;
+      return <ol key={key}>{children}</ol>;
     case "listItem":
       return <li key={key}>{children}</li>;
     case "blockquote":
-      return <blockquote key={key} className="mb-3 border-l-2 border-zinc-300 pl-3 text-zinc-700">{children}</blockquote>;
+      return <blockquote key={key}>{children}</blockquote>;
     case "horizontalRule":
-      return <hr key={key} className="my-4 border-zinc-200" />;
+      return <hr key={key} />;
     case "doc":
       return <div key={key}>{children}</div>;
     default:
@@ -246,13 +246,22 @@ function renderNode(node: TipTapNode, key: number): React.ReactNode {
   }
 }
 
-export function RichTextRenderer({ documentJson }: { documentJson: string }) {
+function parseDocument(documentJson: string): TipTapNode | null {
   try {
-    const doc = JSON.parse(documentJson) as TipTapNode;
-    return <div className="prose-zinc max-w-none">{renderNode(doc, 0)}</div>;
+    const parsed: unknown = JSON.parse(documentJson);
+    return typeof parsed === "object" && parsed !== null ? (parsed as TipTapNode) : null;
   } catch {
-    return <p className="text-sm text-zinc-500">Unable to render content.</p>;
+    return null;
   }
+}
+
+export function RichTextRenderer({ documentJson }: { documentJson: string }) {
+  const doc = parseDocument(documentJson);
+  return doc ? (
+    <div className="ui-prose">{renderNode(doc, 0)}</div>
+  ) : (
+    <p className="ui-note">Unable to render content.</p>
+  );
 }
 `,
     });
@@ -296,9 +305,7 @@ export function RichTextEditor({ value, onChange }: RichTextEditorProps) {
   });
 
   return (
-    <div className="rounded-md border border-zinc-300 bg-white">
-      <EditorContent editor={editor} className="min-h-[160px] px-3 py-2 text-sm text-zinc-900" />
-    </div>
+    <EditorContent editor={editor} className="ui-input ui-prose ui-editor" />
   );
 }
 `,
@@ -317,17 +324,22 @@ export function RichTextEditor({ value, onChange }: RichTextEditorProps) {
       writeMode: 'ifMissing',
       contents: `import { Component, Input } from "@angular/core";
 
+interface RichTextNode {
+  text?: string;
+  content?: RichTextNode[];
+}
+
 @Component({
   selector: "app-rich-text-renderer",
   standalone: true,
-  template: \`<pre class="whitespace-pre-wrap text-sm text-zinc-800">{{ plain }}</pre>\`,
+  template: \`<p class="ui-prose">{{ plain }}</p>\`,
 })
 export class RichTextRendererComponent {
   @Input() documentJson = "";
 
   get plain(): string {
     try {
-      const walk = (node: any, parts: string[]) => {
+      const walk = (node: RichTextNode | null, parts: string[]) => {
         if (!node) return;
         if (typeof node.text === "string") parts.push(node.text);
         for (const child of node.content ?? []) walk(child, parts);

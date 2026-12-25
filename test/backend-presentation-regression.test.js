@@ -8,22 +8,18 @@ import {
   BACKEND_PRESENTATIONS,
   assertBackendCompatibility,
   defaultBackendSelection,
-  describeBackend,
 } from '../src/models/backend.js';
 import { parseArguments, DEFAULT_OPTIONS } from '../src/cli/arguments.js';
 import { writeGenerationManifest } from '../src/generators/manifest.generator.js';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
-import {
-  planAuthBackend,
-  authBackendConflictPaths,
-} from '../src/module-generator/auth/auth-backend.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
+import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
 import { validateCompatibility } from '../src/cli/validate-options.js';
 import { normalizeBackendOptions } from '../src/cli/normalize-options.js';
+import { resolveOptions } from '../src/cli/prompts.js';
+import { planLocalizationModule } from '../src/module-generator/localization/localization.generator.js';
 
 function makeProductConfig(presentation, architecture) {
-  const isWeb = presentation === 'mvc' || presentation === 'razor-pages';
   return buildFeatureConfig({
     singularName: 'Product',
     fields: [
@@ -93,7 +89,6 @@ test('Backward compatibility: manifest without backend.presentation defaults to 
 test('Manifest generator: writes backend.presentation for Full Stack and Backend Only', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-pres-'));
 
-  // Full Stack
   await writeGenerationManifest({
     targetDirectory: tempDir,
     pascalName: 'FullApp',
@@ -105,7 +100,6 @@ test('Manifest generator: writes backend.presentation for Full Stack and Backend
   let manifest = JSON.parse(fs.readFileSync(path.join(tempDir, '.fullstack-app.json'), 'utf8'));
   assert.equal(manifest.backend.presentation, 'controllers');
 
-  // Backend Only with minimal-api
   await writeGenerationManifest({
     targetDirectory: tempDir,
     pascalName: 'ApiApp',
@@ -117,7 +111,6 @@ test('Manifest generator: writes backend.presentation for Full Stack and Backend
   manifest = JSON.parse(fs.readFileSync(path.join(tempDir, '.fullstack-app.json'), 'utf8'));
   assert.equal(manifest.backend.presentation, 'minimal-api');
 
-  // Backend Only with mvc
   await writeGenerationManifest({
     targetDirectory: tempDir,
     pascalName: 'MvcApp',
@@ -129,7 +122,6 @@ test('Manifest generator: writes backend.presentation for Full Stack and Backend
   manifest = JSON.parse(fs.readFileSync(path.join(tempDir, '.fullstack-app.json'), 'utf8'));
   assert.equal(manifest.backend.presentation, 'mvc');
 
-  // Backend Only with razor-pages
   await writeGenerationManifest({
     targetDirectory: tempDir,
     pascalName: 'RazorApp',
@@ -178,7 +170,6 @@ test('Minimal API: plans API/Endpoints, no Controllers, and clean endpoint exten
     assert.doesNotMatch(file.contents, /\[ApiController\]/);
   }
 
-  // Application Services Minimal API
   const configServices = makeProductConfig('minimal-api', 'services');
   const filesServices = planBackendFeature(configServices);
   const createEndpoint = filesServices.find((f) => f.relativePath.replace(/\\/g, '/').endsWith('CreateProductEndpoint.cs'));
@@ -232,7 +223,6 @@ test('Application Architecture independence across all 4 presentations', () => {
   const presentations = ['controllers', 'minimal-api', 'mvc', 'razor-pages'];
 
   for (const pres of presentations) {
-    // CQRS
     const cqrsConfig = makeProductConfig(pres, 'cqrs-mediatr');
     const cqrsFiles = planBackendFeature(cqrsConfig);
     const cqrsPaths = cqrsFiles.map((f) => f.relativePath.replace(/\\/g, '/'));
@@ -245,7 +235,6 @@ test('Application Architecture independence across all 4 presentations', () => {
       `Did not expect Application/Modules in ${pres} CQRS`,
     );
 
-    // Services
     const srvConfig = makeProductConfig(pres, 'services');
     const srvFiles = planBackendFeature(srvConfig);
     const srvPaths = srvFiles.map((f) => f.relativePath.replace(/\\/g, '/'));
@@ -264,7 +253,6 @@ test('Application Architecture independence across all 4 presentations', () => {
 });
 
 test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects JWT-only', () => {
-  // Dapper only + Identity JWT
   assert.throws(
     () =>
       assertBackendCompatibility({
@@ -275,7 +263,6 @@ test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects J
     /Identity requires EF Core/,
   );
 
-  // Dapper only + Identity Cookies
   assert.throws(
     () =>
       assertBackendCompatibility({
@@ -286,7 +273,6 @@ test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects J
     /Identity requires EF Core/,
   );
 
-  // MVC + Identity JWT
   assert.throws(
     () =>
       assertBackendCompatibility({
@@ -297,7 +283,6 @@ test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects J
     /MVC and Razor Pages support cookie authentication/,
   );
 
-  // Razor Pages + Identity JWT
   assert.throws(
     () =>
       assertBackendCompatibility({
@@ -308,7 +293,6 @@ test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects J
     /MVC and Razor Pages support cookie authentication/,
   );
 
-  // Valid combinations
   assert.doesNotThrow(() =>
     assertBackendCompatibility({
       orm: 'efcore',
@@ -347,17 +331,10 @@ test('Authentication compatibility: Dapper rejects Identity, MVC/Razor rejects J
 });
 
 test('Auth backend planning: Cookies mode emits no JWT services; Minimal API maps endpoints without AuthController', () => {
-  setModuleManifestContext({
-    paths: { backend: 'Backend' },
-    backend: { presentation: 'controllers', architecture: 'cqrs-mediatr' },
-  });
-
-  // Cookies Auth on Controllers
   const cookieFiles = planAuthBackend({
     projectName: 'CookieApp',
     authMode: 'identity-cookies',
-    presentation: 'controllers',
-    architecture: 'cqrs-mediatr',
+    manifest: { paths: { backend: 'Backend' }, backend: { presentation: 'controllers', architecture: 'cqrs-mediatr' } },
   });
   const cookiePaths = cookieFiles.map((f) => f.relativePath.replace(/\\/g, '/'));
 
@@ -368,7 +345,6 @@ test('Auth backend planning: Cookies mode emits no JWT services; Minimal API map
   assert.ok(!cookiePaths.some((p) => p.includes('RefreshTokenService.cs')));
   assert.ok(!cookiePaths.some((p) => p.includes('AuthTokens.cs')));
 
-  // Minimal API Auth
   const minimalFiles = planAuthBackend({
     projectName: 'MinimalApp',
     authMode: 'identity-jwt',
@@ -381,7 +357,6 @@ test('Auth backend planning: Cookies mode emits no JWT services; Minimal API map
   assert.ok(!minimalPaths.some((p) => p.includes('API/Controllers')));
   assert.ok(minimalPaths.some((p) => p.includes('Application/Modules/Authentication/Interfaces/IAuthService.cs')));
 
-  // MVC Auth
   const mvcFiles = planAuthBackend({
     projectName: 'MvcApp',
     authMode: 'identity-cookies',
@@ -394,7 +369,6 @@ test('Auth backend planning: Cookies mode emits no JWT services; Minimal API map
   assert.ok(mvcPaths.some((p) => p.includes('Web/Views/Account/Login.cshtml')));
   assert.ok(!mvcPaths.some((p) => p.includes('API/')));
 
-  // Razor Pages Auth
   const razorFiles = planAuthBackend({
     projectName: 'RazorApp',
     authMode: 'identity-cookies',
@@ -410,7 +384,6 @@ test('Auth backend planning: Cookies mode emits no JWT services; Minimal API map
 });
 
 test('Full Stack presentation validation rules: supports Controllers and Minimal API, rejects MVC and Razor Pages', () => {
-  // Full Stack + Controllers -> valid
   assert.doesNotThrow(() => {
     validateCompatibility({
       mode: 'fullstack',
@@ -419,7 +392,6 @@ test('Full Stack presentation validation rules: supports Controllers and Minimal
     });
   });
 
-  // Full Stack + Minimal API -> valid
   assert.doesNotThrow(() => {
     validateCompatibility({
       mode: 'fullstack',
@@ -428,7 +400,6 @@ test('Full Stack presentation validation rules: supports Controllers and Minimal
     });
   });
 
-  // Full Stack + MVC -> invalid
   assert.throws(
     () => {
       validateCompatibility({
@@ -440,7 +411,6 @@ test('Full Stack presentation validation rules: supports Controllers and Minimal
     /Full Stack mode only supports Web API \(Controllers or Minimal API\)/,
   );
 
-  // Full Stack + Razor Pages -> invalid
   assert.throws(
     () => {
       validateCompatibility({
@@ -452,7 +422,6 @@ test('Full Stack presentation validation rules: supports Controllers and Minimal
     /Full Stack mode only supports Web API \(Controllers or Minimal API\)/,
   );
 
-  // Backend Only + all four presentations -> valid
   assert.doesNotThrow(() => {
     validateCompatibility({
       mode: 'backend-only',
@@ -484,23 +453,18 @@ test('Full Stack presentation validation rules: supports Controllers and Minimal
 });
 
 test('Full Stack normalization: preserves minimal-api and controllers, defaults omitted to controllers', () => {
-  // Explicit minimal-api in Full Stack
   const normMinimal = normalizeBackendOptions({ backendType: 'minimal-api' }, 'fullstack');
   assert.equal(normMinimal.presentation, 'minimal-api');
 
-  // Explicit controllers in Full Stack
   const normControllers = normalizeBackendOptions({ backendType: 'controllers' }, 'fullstack');
   assert.equal(normControllers.presentation, 'controllers');
 
-  // Omitted presentation in Full Stack defaults to controllers
   const normDefault = normalizeBackendOptions({}, 'fullstack');
   assert.equal(normDefault.presentation, 'controllers');
 
-  // Explicit minimal-api in backend-only
   const normBackendMinimal = normalizeBackendOptions({ backendType: 'minimal-api' }, 'backend-only');
   assert.equal(normBackendMinimal.presentation, 'minimal-api');
 
-  // Explicit mvc in backend-only
   const normBackendMvc = normalizeBackendOptions({ backendType: 'mvc' }, 'backend-only');
   assert.equal(normBackendMvc.presentation, 'mvc');
 });
@@ -508,7 +472,6 @@ test('Full Stack normalization: preserves minimal-api and controllers, defaults 
 test('Full Stack + Minimal API: manifest output and feature planning for React and Angular', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-minimal-'));
 
-  // React + Minimal API manifest
   await writeGenerationManifest({
     targetDirectory: tempDir,
     pascalName: 'ReactMinimalApp',
@@ -521,7 +484,6 @@ test('Full Stack + Minimal API: manifest output and feature planning for React a
   assert.equal(manifest.backend.presentation, 'minimal-api');
   assert.equal(manifest.frontend.library, 'react');
 
-  // Angular + Minimal API manifest
   await writeGenerationManifest({
     targetDirectory: tempDir,
     pascalName: 'AngularMinimalApp',
@@ -536,7 +498,6 @@ test('Full Stack + Minimal API: manifest output and feature planning for React a
 
   fs.rmSync(tempDir, { recursive: true, force: true });
 
-  // Feature planning for Full Stack + Minimal API
   const reactConfig = buildFeatureConfig({
     singularName: 'Customer',
     fields: [{ name: 'Name', type: 'string' }],
@@ -553,4 +514,115 @@ test('Full Stack + Minimal API: manifest output and feature planning for React a
   const plannedPaths = plannedBackend.map((f) => f.relativePath.replace(/\\/g, '/'));
   assert.ok(plannedPaths.some((p) => p.includes('API/Endpoints/Customers/CustomerEndpoints.cs')));
   assert.ok(!plannedPaths.some((p) => p.includes('API/Controllers')));
+});
+
+test('resolveOptions preserves explicit minimal-api in Full Stack + --yes and enforces presentation rules', async () => {
+  const fsMinimal = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'minimal-api', '--yes']),
+  );
+  assert.equal(fsMinimal.mode, 'fullstack');
+  assert.equal(fsMinimal.backend.enabled, true);
+  assert.equal(fsMinimal.backend.presentation, 'minimal-api');
+
+  const fsMinimalAlias = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--presentation', 'minimal-api', '--yes']),
+  );
+  assert.equal(fsMinimalAlias.mode, 'fullstack');
+  assert.equal(fsMinimalAlias.backend.presentation, 'minimal-api');
+
+  const implicitFsMinimal = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--backend-type', 'minimal-api', '--yes']),
+  );
+  assert.equal(implicitFsMinimal.mode, 'fullstack');
+  assert.equal(implicitFsMinimal.backend.presentation, 'minimal-api');
+
+  const fsControllers = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'controllers', '--yes']),
+  );
+  assert.equal(fsControllers.mode, 'fullstack');
+  assert.equal(fsControllers.backend.presentation, 'controllers');
+
+  const fsDefault = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--yes']),
+  );
+  assert.equal(fsDefault.mode, 'fullstack');
+  assert.equal(fsDefault.backend.presentation, 'controllers');
+
+  const beMinimal = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'backend', '--backend-type', 'minimal-api', '--yes']),
+  );
+  assert.equal(beMinimal.mode, 'backend-only');
+  assert.equal(beMinimal.backend.presentation, 'minimal-api');
+  assert.equal(beMinimal.frontend.enabled, false);
+
+  const beDefault = await resolveOptions(
+    parseArguments(['node', 'flatron', 'MyApp', '--type', 'backend', '--yes']),
+  );
+  assert.equal(beDefault.mode, 'backend-only');
+  assert.equal(beDefault.backend.presentation, 'controllers');
+
+  const programmaticFsMinimal = await resolveOptions({
+    projectName: 'MyApp',
+    output: os.tmpdir(),
+    mode: 'fullstack',
+    backendType: 'minimal-api',
+    yes: true,
+  });
+  assert.equal(programmaticFsMinimal.mode, 'fullstack');
+  assert.equal(programmaticFsMinimal.backend.presentation, 'minimal-api');
+
+  await assert.rejects(
+    () =>
+      resolveOptions(
+        parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'mvc', '--yes']),
+      ),
+    /Full Stack mode only supports Web API \(Controllers or Minimal API\)/,
+  );
+
+  await assert.rejects(
+    () =>
+      resolveOptions(
+        parseArguments(['node', 'flatron', 'MyApp', '--type', 'fullstack', '--backend-type', 'razor-pages', '--yes']),
+      ),
+    /Full Stack mode only supports Web API \(Controllers or Minimal API\)/,
+  );
+});
+
+test('planLocalizationModule emits Minimal API endpoints when presentation is minimal-api', () => {
+  const minimalManifest = {
+    projectName: 'MinimalLocApp',
+    paths: { backend: 'Backend', frontend: 'Frontend' },
+    backend: { enabled: true, presentation: 'minimal-api', orm: 'efcore' },
+    frontend: { enabled: true, library: 'react', framework: 'next' },
+  };
+  const minimalPlan = planLocalizationModule({
+    projectName: 'MinimalLocApp',
+    manifest: minimalManifest,
+    frontendStrategy: { library: 'react', framework: 'next' },
+  });
+  const minimalPaths = minimalPlan.files.map((f) => f.relativePath.replace(/\\/g, '/'));
+  assert.ok(minimalPaths.some((p) => p.endsWith('API/Endpoints/Languages/LanguageEndpoints.cs')));
+  assert.ok(!minimalPaths.some((p) => p.includes('API/Controllers')));
+
+  const patchedProgram = minimalPlan.registryUpdates
+    .filter((u) => u.relativePath.replace(/\\/g, '/').endsWith('API/Program.cs'))
+    .reduce((source, u) => u.update(source), 'var app = builder.Build();\napp.Run();\n');
+  assert.match(patchedProgram, /await LanguageSeeder\.SeedAsync\(app\.Services\);/);
+  assert.match(patchedProgram, /using MinimalLocApp\.API\.Endpoints\.Languages;/);
+  assert.match(patchedProgram, /app\.MapLanguageEndpoints\(\);/);
+
+  const controllerManifest = {
+    projectName: 'CtrlLocApp',
+    paths: { backend: 'Backend', frontend: 'Frontend' },
+    backend: { enabled: true, presentation: 'controllers', orm: 'efcore' },
+    frontend: { enabled: true, library: 'react', framework: 'next' },
+  };
+  const controllerPlan = planLocalizationModule({
+    projectName: 'CtrlLocApp',
+    manifest: controllerManifest,
+    frontendStrategy: { library: 'react', framework: 'next' },
+  });
+  const controllerPaths = controllerPlan.files.map((f) => f.relativePath.replace(/\\/g, '/'));
+  assert.ok(controllerPaths.some((p) => p.endsWith('API/Controllers/LanguagesController.cs')));
+  assert.ok(!controllerPaths.some((p) => p.includes('API/Endpoints')));
 });

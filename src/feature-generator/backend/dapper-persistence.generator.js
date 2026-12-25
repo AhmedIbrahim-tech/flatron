@@ -1,6 +1,15 @@
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import { groupFields } from '../fields/field-mappers.js';
-import { canBeLookupTarget, lookupDisplayMember } from './lookup.generator.js';
+import {
+  canBeLookupTarget,
+  LOOKUP_DEFAULT_TAKE,
+  lookupDisplayMember,
+  lookupMaxTake,
+} from './lookup.generator.js';
+import { hasReferences } from './dapper-application.generator.js';
+import { planDapperSchemaFiles } from './dapper-schema.generator.js';
+import { fileFieldKey } from './file-policy.js';
+import { collectionStorage, FILES_TABLE, resolveTarget, toManyFilterName } from './schema-naming.js';
 import {
   dapperReadRepositoryClassName,
   dapperReadRepositoryName,
@@ -8,14 +17,12 @@ import {
   isServicesArchitecture,
 } from './architecture.js';
 import {
+  applicationFeatureNamespace,
+  applicationModuleNamespace,
   infrastructureDiPath,
   upsertInfrastructureRegistration as upsertInfraRegistrations,
 } from './clean-architecture.js';
 
-/**
- * Plan Dapper repository files for orm = "dapper".
- * @param {object} config
- */
 export function planDapperPersistenceFiles(config) {
   const interfaceName = dapperReadRepositoryName(config);
   const className = dapperReadRepositoryClassName(config);
@@ -41,12 +48,10 @@ export function planDapperPersistenceFiles(config) {
       ),
       contents: renderRepositoryImplementation(config),
     },
+    ...(isDapperOnly(config.orm) ? planDapperSchemaFiles(config) : []),
   ];
 }
 
-/**
- * @param {object} config
- */
 export function planDapperRepositoryRegistry(config) {
   const ns = config.projectName;
   const interfaceName = dapperReadRepositoryName(config);
@@ -64,20 +69,34 @@ export function planDapperRepositoryRegistry(config) {
   };
 }
 
-/**
- * @param {string} existing
- * @param {string} ns
- * @param {string} usingA
- * @param {string} usingB
- * @param {string} registration
- */
 export function upsertInfrastructureRegistration(existing, ns, usingA, usingB, registration) {
   return upsertInfraRegistrations(existing, ns, [usingA, usingB], registration);
 }
 
-/**
- * @param {object} config
- */
+export function dapperQueryUsings(config) {
+  const ns = config.projectName;
+  const ops = config.operations;
+  const isServices = isServicesArchitecture(config.architecture);
+  const usings = [];
+
+  if (ops.list) {
+    usings.push(
+      isServices
+        ? `using ${applicationModuleNamespace(config, 'DTOs')};`
+        : `using ${applicationFeatureNamespace(config, 'Queries', 'Search')};`,
+    );
+  }
+
+  if (canBeLookupTarget(config)) {
+    usings.push(`using ${ns}.Application.Common.Models;`);
+    if (!isServices) {
+      usings.push(`using ${applicationFeatureNamespace(config, 'Queries', 'Lookup')};`);
+    }
+  }
+
+  return usings;
+}
+
 function renderRepositoryInterface(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -88,7 +107,7 @@ function renderRepositoryInterface(config) {
   const searchQueryType = isServices ? `Search${pluralName}Dto` : `Search${pluralName}Query`;
   const methods = [];
 
-  if (ops.search) {
+  if (ops.list) {
     methods.push(
       `    Task<(IReadOnlyList<${singularName}> Items, int TotalCount)> SearchAsync(${searchQueryType} query, CancellationToken cancellationToken);`,
     );
@@ -104,44 +123,35 @@ function renderRepositoryInterface(config) {
       );
     }
   }
-  if (ops.getById || (!queriesOnly && (ops.update || ops.delete))) {
+  if (needsGetById(config)) {
     methods.push(
       `    Task<${singularName}?> GetByIdAsync(Guid id, CancellationToken cancellationToken);`,
     );
   }
-  if (!queriesOnly && ops.restore) {
-    methods.push(
-      `    Task<${singularName}?> GetDeletedByIdAsync(Guid id, CancellationToken cancellationToken);`,
-    );
+  if (!queriesOnly && (ops.create || ops.update) && hasReferences(config)) {
+    methods.push(`
+    Task<Error?> ValidateReferencesAsync(${singularName} entity, CancellationToken cancellationToken);
+`);
   }
   if (!queriesOnly && ops.create) {
     methods.push(`    Task InsertAsync(${singularName} entity, CancellationToken cancellationToken);`);
   }
   if (!queriesOnly && ops.update) {
-    methods.push(`    Task UpdateAsync(${singularName} entity, CancellationToken cancellationToken);`);
+    methods.push(`    Task<bool> UpdateAsync(${singularName} entity, byte[] expectedRowVersion, CancellationToken cancellationToken);`);
   }
   if (!queriesOnly && ops.delete) {
-    methods.push(`    Task SoftDeleteAsync(Guid id, CancellationToken cancellationToken);`);
+    methods.push(`    Task<bool> SoftDeleteAsync(Guid id, CancellationToken cancellationToken);`);
   }
   if (!queriesOnly && ops.restore) {
-    methods.push(`    Task RestoreAsync(Guid id, CancellationToken cancellationToken);`);
+    methods.push(`    Task<bool> RestoreAsync(Guid id, CancellationToken cancellationToken);`);
   }
 
   const usings = [
     `using ${ns}.Domain.Entities;`,
+    ...dapperQueryUsings(config),
   ];
-  if (ops.search) {
-    if (isServices) {
-      usings.push(`using ${ns}.Application.Modules.${pluralName}.DTOs;`);
-    } else {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Search;`);
-    }
-  }
-  if (canBeLookupTarget(config)) {
-    usings.push(`using ${ns}.Application.Common.Models;`);
-    if (!isServices) {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Lookup;`);
-    }
+  if (!queriesOnly && (ops.create || ops.update) && hasReferences(config)) {
+    usings.push(`using ${ns}.Application.Common.Results;`);
   }
 
   return `${[...new Set(usings)].join('\n')}
@@ -155,67 +165,77 @@ ${methods.join('\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
+function needsGetById(config) {
+  const ops = config.operations;
+  return Boolean(
+    ops.getById || (isDapperOnly(config.orm) && (ops.create || ops.update || ops.restore)),
+  );
+}
+
 function renderRepositoryImplementation(config) {
-  const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
   const ops = config.operations;
-  const queriesOnly = !isDapperOnly(config.orm);
   const interfaceName = dapperReadRepositoryName(config);
   const className = dapperReadRepositoryClassName(config);
-  const database = config.database ?? 'sqlserver';
   const groups = groupFields(config.fields);
-  const table = quoteIdent(database, pluralName);
+  const sql = sqlDialect(config.database ?? 'sqlserver');
+  const model = { config, groups, sql, table: sql.id(config.feature.pluralName) };
+  const collections = collectionFields(model);
   const display = lookupDisplayMember(config);
-  const isServices = isServicesArchitecture(config.architecture);
+
+  const writes = isDapperOnly(config.orm);
+  const saves = writes && (ops.create || ops.update);
+  const validates = saves && hasReferences(config);
+  const reads = ops.list || needsGetById(config);
 
   const usings = [
     'using System.Data;',
     'using Dapper;',
     `using ${ns}.Application.Abstractions.Persistence;`,
     `using ${ns}.Domain.Entities;`,
+    ...dapperQueryUsings(config),
   ];
-  if (ops.search) {
-    if (isServices) {
-      usings.push(`using ${ns}.Application.Modules.${pluralName}.DTOs;`);
-    } else {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Search;`);
-    }
-  }
-  if (canBeLookupTarget(config)) {
-    usings.push(`using ${ns}.Application.Common.Models;`);
-    if (!isServices) {
-      usings.push(`using ${ns}.Application.Features.${pluralName}.Lookup;`);
+  if (validates) {
+    usings.push(`using ${ns}.Application.Common.Results;`);
+    if (groups.media.length > 0) {
+      usings.push(`using ${ns}.Application.Abstractions.Storage;`);
     }
   }
 
   const methods = [];
-  if (ops.search) {
-    methods.push(renderSearchMethod(config, groups, table, database));
-  }
-  if (canBeLookupTarget(config) && display) {
-    methods.push(renderLookupMethod(config, table, database, display));
-  }
-  if (ops.getById || (!queriesOnly && (ops.update || ops.delete))) {
-    methods.push(renderGetByIdMethod(singularName, table, database, false));
-  }
-  if (!queriesOnly && ops.restore) {
-    methods.push(renderGetByIdMethod(singularName, table, database, true));
-  }
-  if (!queriesOnly && ops.create) {
-    methods.push(renderInsertMethod(config, groups, table, database));
-  }
-  if (!queriesOnly && ops.update) {
-    methods.push(renderUpdateMethod(config, groups, table, database));
-  }
-  if (!queriesOnly && ops.delete) {
-    methods.push(renderSoftDeleteMethod(table, database));
-  }
-  if (!queriesOnly && ops.restore) {
-    methods.push(renderRestoreMethod(table, database));
-  }
+  if (ops.list) methods.push(renderSearchMethod(model));
+  if (canBeLookupTarget(config) && display) methods.push(renderLookupMethod(model, display));
+  if (needsGetById(config)) methods.push(renderGetByIdMethod(model));
+  if (validates) methods.push(renderValidateReferences(model));
+  if (writes && ops.create) methods.push(renderInsertMethod(model, collections));
+  if (writes && ops.update) methods.push(renderUpdateMethod(model, collections));
+  if (writes && ops.delete) methods.push(renderSoftDeleteMethod(model));
+  if (writes && ops.restore) methods.push(renderRestoreMethod(model));
+  if (reads) methods.push(renderQueryHelper(model));
+  if (reads && collections.length > 0) methods.push(renderLoadCollections(model, collections));
+  if (saves && collections.length > 0) methods.push(renderSaveCollections(model, collections));
+
+  const constants = reads
+    ? `    private const string SelectColumns =
+        "${selectColumns(model).join(', ')}";
+
+    private const string FromTable =
+        "${fromClause(model)}";
+
+`
+    : '';
+  const linkRow = reads && collections.length > 0
+    ? `
+
+    private sealed class LinkedItem
+    {
+        public Guid OwnerId { get; init; }
+
+        public Guid Id { get; init; }
+
+        public string? DisplayName { get; init; }
+    }`
+    : '';
 
   return `${[...new Set(usings)].join('\n')}
 
@@ -223,264 +243,521 @@ namespace ${ns}.Infrastructure.Persistence.Repositories;
 
 public sealed class ${className} : ${interfaceName}
 {
-    private readonly IDbConnectionFactory _connections;
+${constants}    private readonly IDbConnectionFactory _connections;
 
     public ${className}(IDbConnectionFactory connections)
     {
         _connections = connections;
     }
 
-${methods.join('\n\n')}
+${methods.join('\n\n')}${linkRow}
 }
 `;
 }
 
-function quoteIdent(database, name) {
-  return database === 'sqlserver' ? `[${name}]` : `"${name}"`;
+function sqlDialect(database) {
+  const isPostgres = database === 'postgresql';
+  const isSqlServer = database === 'sqlserver';
+  return {
+    database,
+    id: (name) => (isSqlServer ? `[${name}]` : `\\"${name}\\"`),
+    false: isPostgres ? 'FALSE' : '0',
+    true: isPostgres ? 'TRUE' : '1',
+    like: isPostgres ? 'ILIKE' : 'LIKE',
+    paging: isSqlServer
+      ? 'OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY'
+      : 'LIMIT @PageSize OFFSET @Offset',
+    top: isSqlServer ? 'OFFSET 0 ROWS FETCH NEXT @Take ROWS ONLY' : 'LIMIT @Take',
+    in: (parameter) => (isPostgres ? `= ANY(${parameter})` : `IN ${parameter}`),
+  };
 }
 
-function sqlFalse(database) {
-  return database === 'postgresql' ? 'FALSE' : '0';
+function fieldColumns(groups) {
+  return [
+    ...groups.scalar.map((field) => field.name),
+    ...groups.enums.map((field) => field.name),
+    ...groups.toOne.map((field) => field.foreignKeyName),
+    ...groups.mediaSingle.map((field) => field.foreignKeyName),
+  ];
 }
 
-function sqlTrue(database) {
-  return database === 'postgresql' ? 'TRUE' : '1';
+function collectionFields({ config, groups }) {
+  return [
+    ...groups.toMany.map((field) => ({ field, type: field.target, display: field.display })),
+    ...groups.mediaMultiple.map((field) => ({ field, type: 'StoredFile', display: null })),
+  ].map((entry) => ({
+    ...entry,
+    name: entry.field.collectionName,
+    storage: collectionStorage(config, entry.field),
+  }));
 }
 
-function sqlLike(database) {
-  return database === 'postgresql' ? 'ILIKE' : 'LIKE';
-}
+const joinAlias = (index) => `r${index}`;
 
-function sqlPaging(database) {
-  return database === 'sqlserver'
-    ? 'OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY'
-    : 'LIMIT @PageSize OFFSET @Offset';
-}
-
-function columnList(database, groups) {
-  const names = [
+function selectColumns({ groups, sql }) {
+  const own = [
     'Id',
     'CreatedAtUtc',
     'UpdatedAtUtc',
     'IsDeleted',
     'DeletedAtUtc',
-    ...groups.scalar.map((field) => field.name),
-    ...groups.enums.map((field) => field.name),
-    ...groups.toOne.map((field) => field.foreignKeyName),
-    ...groups.mediaSingle.map((field) => field.foreignKeyName),
-  ];
-  return names.map((name) => quoteIdent(database, name)).join(', ');
+    'RowVersion',
+    ...fieldColumns(groups),
+  ].map((name) => `t.${sql.id(name)}`);
+  const related = groups.toOne.flatMap((field, index) => [
+    `${joinAlias(index)}.${sql.id('Id')}`,
+    `${joinAlias(index)}.${sql.id(field.display)}`,
+  ]);
+  return [...own, ...related];
 }
 
-function renderSearchMethod(config, groups, table, database) {
-  const { singularName } = config.feature;
-  const like = sqlLike(database);
-  const searchFields = groups.scalar.filter((field) => field.type === 'string' && field.searchable);
+function fromClause({ config, groups, sql, table }) {
+  const joins = groups.toOne.map((field, index) => {
+    const alias = joinAlias(index);
+    return ` LEFT JOIN ${sql.id(resolveTarget(config, field).plural)} ${alias} ON ${alias}.${sql.id('Id')} = t.${sql.id(field.foreignKeyName)}`;
+  });
+  return `${table} t${joins.join('')}`;
+}
 
-  const filterLines = [];
-  for (const field of groups.toOne) {
-    filterLines.push(`        if (query.${field.foreignKeyName}.HasValue)
+function searchFilter(property, condition) {
+  return `        if (query.${property}.HasValue)
         {
-            filters.Add("${quoteIdent(database, field.foreignKeyName)} = @${field.foreignKeyName}");
-            parameters.Add("${field.foreignKeyName}", query.${field.foreignKeyName});
-        }`);
-  }
-  for (const field of groups.enums) {
-    filterLines.push(`        if (query.${field.name}.HasValue)
-        {
-            filters.Add("${quoteIdent(database, field.name)} = @${field.name}");
-            parameters.Add("${field.name}", query.${field.name});
-        }`);
-  }
+            filters.Add("${condition}");
+            parameters.Add("${property}", query.${property});
+        }`;
+}
 
-  const searchPredicates = searchFields
-    .map((field) => `${quoteIdent(database, field.name)} ${like} @SearchTerm`)
+function linkFilter({ config, groups, sql }, field) {
+  const { kind, table, ownerColumn, itemColumn } = collectionStorage(config, field);
+  const property = toManyFilterName(groups, field);
+  const owner = `l.${sql.id(ownerColumn)} = t.${sql.id('Id')}`;
+  const item = `l.${sql.id(kind === 'join' ? itemColumn : 'Id')} = @${property}`;
+  return searchFilter(
+    property,
+    `EXISTS (SELECT 1 FROM ${sql.id(table)} l WHERE ${owner} AND ${item})`,
+  );
+}
+
+function renderSearchMethod(model) {
+  const { config, groups, sql, table } = model;
+  const { singularName, pluralName } = config.feature;
+  const column = (name) => `t.${sql.id(name)}`;
+
+  const filterLines = [
+    ...groups.toOne.map((field) =>
+      searchFilter(field.foreignKeyName, `${column(field.foreignKeyName)} = @${field.foreignKeyName}`)),
+    ...groups.enums.map((field) =>
+      searchFilter(field.name, `${column(field.name)} = @${field.name}`)),
+    ...groups.toMany.map((field) => linkFilter(model, field)),
+  ];
+
+  const searchPredicates = groups.scalar
+    .filter((field) => field.type === 'string' && field.searchable)
+    .map((field) => `${column(field.name)} ${sql.like} @SearchTerm`)
     .join(' OR ');
-
-  const searchBlock = searchPredicates
-    ? `
-        if (!string.IsNullOrWhiteSpace(query.SearchTerm))
+  if (searchPredicates) {
+    filterLines.push(`        if (!string.IsNullOrWhiteSpace(query.SearchTerm))
         {
             filters.Add("(${searchPredicates})");
             parameters.Add("SearchTerm", $"%{query.SearchTerm.Trim()}%");
-        }`
-    : '';
+        }`);
+  }
 
+  const sortExpression = (field) => {
+    if (sql.database === 'sqlite' && field.type === 'decimal') {
+      return `CAST(${column(field.name)} AS REAL)`;
+    }
+    if (sql.database === 'sqlite' && field.type === 'DateTimeOffset') {
+      return `julianday(${column(field.name)})`;
+    }
+    return column(field.name);
+  };
   const sortCases = [...groups.scalar, ...groups.enums]
-    .map((field) => `            "${String(field.name).toLowerCase()}" => "${quoteIdent(database, field.name)}",`)
+    .map((field) => `            "${String(field.name).toLowerCase()}" => "${sortExpression(field)}",`)
     .join('\n');
 
-  const isServices = isServicesArchitecture(config.architecture);
-  const queryType = isServices
-    ? `Search${config.feature.pluralName}Dto`
-    : `Search${config.feature.pluralName}Query`;
+  const queryType = isServicesArchitecture(config.architecture)
+    ? `Search${pluralName}Dto`
+    : `Search${pluralName}Query`;
 
   return `    public async Task<(IReadOnlyList<${singularName}> Items, int TotalCount)> SearchAsync(${queryType} query, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var connection = _connections.CreateConnection();
-        var filters = new List<string> { "${quoteIdent(database, 'IsDeleted')} = ${sqlFalse(database)}" };
+        var filters = new List<string> { "${column('IsDeleted')} = ${sql.false}" };
         var parameters = new DynamicParameters();
-${filterLines.join('\n')}${searchBlock}
-
+${filterLines.join('\n\n')}${filterLines.length > 0 ? '\n' : ''}
         var where = string.Join(" AND ", filters);
         var sortColumn = query.SortBy?.Trim().ToLowerInvariant() switch
         {
 ${sortCases}
-            "createdatutc" => "${quoteIdent(database, 'CreatedAtUtc')}",
-            "updatedatutc" => "${quoteIdent(database, 'UpdatedAtUtc')}",
-            _ => "${quoteIdent(database, 'CreatedAtUtc')}",
+            "createdatutc" => "${column('CreatedAtUtc')}",
+            "updatedatutc" => "${column('UpdatedAtUtc')}",
+            _ => null,
         };
-        var direction = string.Equals(query.SortDirection, "desc", StringComparison.OrdinalIgnoreCase) ? "DESC" : "ASC";
+        var direction = sortColumn is null
+            || string.Equals(query.SortDirection, "desc", StringComparison.OrdinalIgnoreCase)
+            ? "DESC"
+            : "ASC";
+        sortColumn ??= "${column('CreatedAtUtc')}";
         parameters.Add("Offset", Math.Max((query.Page - 1) * query.PageSize, 0));
         parameters.Add("PageSize", query.PageSize);
 
-        var totalCount = await connection.ExecuteScalarAsync<int>(
-            $"SELECT COUNT(1) FROM ${table} WHERE {where}",
-            parameters);
-        var items = (await connection.QueryAsync<${singularName}>(
-            $"SELECT ${columnList(database, groups)} FROM ${table} WHERE {where} ORDER BY {sortColumn} {direction} ${sqlPaging(database)}",
-            parameters)).AsList();
+        using var connection = _connections.CreateConnection();
+        var totalCount = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+            $"SELECT COUNT(1) FROM ${table} t WHERE {where}",
+            parameters,
+            cancellationToken: cancellationToken));
+        var items = await QueryAsync(
+            connection,
+            $"SELECT {SelectColumns} FROM {FromTable} WHERE {where} ORDER BY {sortColumn} {direction}, t.${sql.id('Id')} ${sql.paging}",
+            parameters,
+            cancellationToken);
 
         return (items, totalCount);
     }`;
 }
 
-function renderLookupMethod(config, table, database, display) {
+function renderLookupMethod({ config, sql, table }, display) {
   const isServices = isServicesArchitecture(config.architecture);
-  const like = sqlLike(database);
-  const paging = database === 'sqlserver'
-    ? 'OFFSET 0 ROWS FETCH NEXT @Take ROWS ONLY'
-    : 'LIMIT @Take';
+  const signature = isServices
+    ? 'string? search, int take, CancellationToken cancellationToken'
+    : `Lookup${config.feature.pluralName}Query query, CancellationToken cancellationToken`;
+  const take = isServices ? 'take' : 'query.Take';
+  const search = isServices ? 'search' : 'query.Search';
 
-  if (isServices) {
-    return `    public async Task<IReadOnlyList<LookupItemDto>> LookupAsync(string? search, int take, CancellationToken cancellationToken)
+  return `    public async Task<IReadOnlyList<LookupItemDto>> LookupAsync(${signature})
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var connection = _connections.CreateConnection();
-        var limit = take <= 0 ? 50 : Math.Min(take, 100);
         var parameters = new DynamicParameters();
-        parameters.Add("Take", limit);
-        var where = "${quoteIdent(database, 'IsDeleted')} = ${sqlFalse(database)}";
-        if (!string.IsNullOrWhiteSpace(search))
+        parameters.Add("Take", ${take} <= 0 ? ${LOOKUP_DEFAULT_TAKE} : Math.Min(${take}, ${lookupMaxTake(config)}));
+        var where = "${sql.id('IsDeleted')} = ${sql.false}";
+        if (!string.IsNullOrWhiteSpace(${search}))
         {
-            where += " AND ${quoteIdent(database, display)} ${like} @Search";
-            parameters.Add("Search", $"%{search.Trim()}%");
+            where += " AND ${sql.id(display)} ${sql.like} @Search";
+            parameters.Add("Search", $"%{${search}.Trim()}%");
         }
 
-        var items = await connection.QueryAsync<LookupItemDto>(
-            $"SELECT ${quoteIdent(database, 'Id')} AS Id, ${quoteIdent(database, display)} AS DisplayName FROM ${table} WHERE {where} ORDER BY ${quoteIdent(database, display)} ${paging}",
-            parameters);
+        using var connection = _connections.CreateConnection();
+        var items = await connection.QueryAsync<LookupItemDto>(new CommandDefinition(
+            $"SELECT ${sql.id('Id')} AS ${sql.id('Id')}, COALESCE(${sql.id(display)}, '') AS ${sql.id('DisplayName')} FROM ${table} WHERE {where} ORDER BY ${sql.id(display)} ${sql.top}",
+            parameters,
+            cancellationToken: cancellationToken));
         return items.AsList();
+    }`;
+}
+
+function renderGetByIdMethod({ config, sql }) {
+  return `    public async Task<${config.feature.singularName}?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var connection = _connections.CreateConnection();
+        var items = await QueryAsync(
+            connection,
+            $"SELECT {SelectColumns} FROM {FromTable} WHERE t.${sql.id('Id')} = @Id AND t.${sql.id('IsDeleted')} = ${sql.false}",
+            new { Id = id },
+            cancellationToken);
+        return items.SingleOrDefault();
+    }`;
+}
+
+function renderQueryHelper({ config, groups }) {
+  const { singularName } = config.feature;
+  const hasCollections = groups.toMany.length + groups.mediaMultiple.length > 0;
+  const load = hasCollections
+    ? `
+        await LoadCollectionsAsync(connection, items, cancellationToken);`
+    : '';
+
+  if (groups.toOne.length === 0) {
+    return `    private static async Task<List<${singularName}>> QueryAsync(
+        IDbConnection connection,
+        string sql,
+        object parameters,
+        CancellationToken cancellationToken)
+    {
+        var items = (await connection.QueryAsync<${singularName}>(new CommandDefinition(
+            sql,
+            parameters,
+            cancellationToken: cancellationToken))).AsList();${load}
+        return items;
     }`;
   }
 
-  return `    public async Task<IReadOnlyList<LookupItemDto>> LookupAsync(Lookup${config.feature.pluralName}Query query, CancellationToken cancellationToken)
+  const types = [singularName, ...groups.toOne.map((field) => field.target)];
+  const assignments = groups.toOne
+    .map((field, index) => `                entity.${field.name} = (${field.target}?)row[${index + 1}];`)
+    .join('\n');
+  return `    private static async Task<List<${singularName}>> QueryAsync(
+        IDbConnection connection,
+        string sql,
+        object parameters,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var connection = _connections.CreateConnection();
-        var take = query.Take <= 0 ? 50 : Math.Min(query.Take, 100);
-        var parameters = new DynamicParameters();
-        parameters.Add("Take", take);
-        var where = "${quoteIdent(database, 'IsDeleted')} = ${sqlFalse(database)}";
-        if (!string.IsNullOrWhiteSpace(query.Search))
+        var items = (await connection.QueryAsync(
+            sql,
+            new[] { ${types.map((type) => `typeof(${type})`).join(', ')} },
+            row =>
+            {
+                var entity = (${singularName})row[0];
+${assignments}
+                return entity;
+            },
+            parameters,
+            splitOn: "${groups.toOne.map(() => 'Id').join(',')}")).AsList();${load}
+        return items;
+    }`;
+}
+
+function renderLoadCollections({ config, sql }, collections) {
+  const { singularName } = config.feature;
+  const blocks = collections.map(({ name, type, display, storage }) => {
+    const link = storage.kind === 'join' ? 'l' : 'i';
+    const owner = `${link}.${sql.id(storage.ownerColumn)}`;
+    const displayColumn = display ? `, i.${sql.id(display)} AS ${sql.id('DisplayName')}` : '';
+    const from = storage.kind === 'join'
+      ? `${sql.id(storage.table)} l INNER JOIN ${sql.id(storage.itemTable)} i ON i.${sql.id('Id')} = l.${sql.id(storage.itemColumn)}`
+      : `${sql.id(storage.table)} i`;
+    const order = display ? `i.${sql.id(display)}` : `i.${sql.id('CreatedAtUtc')}`;
+    const initializer = display
+      ? `Id = link.Id, ${display} = link.DisplayName ?? string.Empty`
+      : 'Id = link.Id';
+    return `        foreach (var link in await connection.QueryAsync<LinkedItem>(new CommandDefinition(
+            "SELECT ${owner} AS ${sql.id('OwnerId')}, i.${sql.id('Id')} AS ${sql.id('Id')}${displayColumn} FROM ${from} WHERE ${owner} ${sql.in('@OwnerIds')} AND i.${sql.id('IsDeleted')} = ${sql.false} ORDER BY ${order}",
+            new { OwnerIds = ownerIds },
+            cancellationToken: cancellationToken)))
         {
-            where += " AND ${quoteIdent(database, display)} ${like} @Search";
-            parameters.Add("Search", $"%{query.Search.Trim()}%");
+            owners[link.OwnerId].${name}.Add(new ${type} { ${initializer} });
+        }`;
+  });
+
+  return `    private static async Task LoadCollectionsAsync(
+        IDbConnection connection,
+        IReadOnlyCollection<${singularName}> items,
+        CancellationToken cancellationToken)
+    {
+        if (items.Count == 0)
+        {
+            return;
         }
 
-        var items = await connection.QueryAsync<LookupItemDto>(
-            $"SELECT ${quoteIdent(database, 'Id')} AS Id, ${quoteIdent(database, display)} AS DisplayName FROM ${table} WHERE {where} ORDER BY ${quoteIdent(database, display)} ${paging}",
-            parameters);
-        return items.AsList();
+        var owners = items.ToDictionary(item => item.Id);
+        var ownerIds = owners.Keys.ToArray();
+
+${blocks.join('\n\n')}
     }`;
 }
 
-function renderGetByIdMethod(singularName, table, database, deleted) {
-  const name = deleted ? 'GetDeletedByIdAsync' : 'GetByIdAsync';
-  const predicate = deleted
-    ? `${quoteIdent(database, 'Id')} = @Id AND ${quoteIdent(database, 'IsDeleted')} = ${sqlTrue(database)}`
-    : `${quoteIdent(database, 'Id')} = @Id AND ${quoteIdent(database, 'IsDeleted')} = ${sqlFalse(database)}`;
-  return `    public async Task<${singularName}?> ${name}(Guid id, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var connection = _connections.CreateConnection();
-        return await connection.QuerySingleOrDefaultAsync<${singularName}>(
-            $"SELECT * FROM ${table} WHERE ${predicate}",
-            new { Id = id });
-    }`;
-}
-
-function insertColumns(groups) {
-  return [
-    'Id',
-    'CreatedAtUtc',
-    'IsDeleted',
-    ...groups.scalar.map((field) => field.name),
-    ...groups.enums.map((field) => field.name),
-    ...groups.toOne.map((field) => field.foreignKeyName),
-    ...groups.mediaSingle.map((field) => field.foreignKeyName),
-  ];
-}
-
-function renderInsertMethod(config, groups, table, database) {
+function renderValidateReferences({ config, groups, sql }) {
   const { singularName } = config.feature;
-  const columns = insertColumns(groups);
-  const quoted = columns.map((name) => quoteIdent(database, name)).join(', ');
-  const params = columns.map((name) => `@${name}`).join(', ');
+  const blocks = [];
+
+  const count = (table, ids) => `await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT COUNT(1) FROM ${sql.id(table)} WHERE ${sql.id('Id')} ${sql.in('@Ids')} AND ${sql.id('IsDeleted')} = ${sql.false}",
+            new { Ids = ${ids} },
+            cancellationToken: cancellationToken))`;
+
+  for (const field of groups.toOne) {
+    const id = `entity.${field.foreignKeyName}`;
+    const ids = `${field.foreignKeyName[0].toLowerCase()}${field.foreignKeyName.slice(1)}s`;
+    blocks.push(`        Guid[] ${ids} = ${field.nullable ? `${id}.HasValue ? [${id}.Value] : []` : `[${id}]`};
+        if (${ids}.Length > 0 && ${count(resolveTarget(config, field).plural, ids)} == 0)
+        {
+            return Error.NotFound(
+                "${field.target}.NotFound",
+                $"${field.target} '{${id}}' was not found.");
+        }`);
+  }
+
+  for (const field of groups.toMany) {
+    const ids = `${field.collectionName[0].toLowerCase()}${field.collectionName.slice(1)}Ids`;
+    blocks.push(`        var ${ids} = entity.${field.collectionName}.Select(item => item.Id).Distinct().ToArray();
+        if (${ids}.Length > 0 && ${count(resolveTarget(config, field).plural, ids)} != ${ids}.Length)
+        {
+            return Error.NotFound(
+                "${field.target}.NotFound",
+                "One or more ${field.collectionName} were not found.");
+        }`);
+  }
+
+  if (groups.media.length > 0) {
+    const single = groups.mediaSingle.map((field) => {
+      const required = field.required && !field.nullable;
+      const add = `fileUses.Add(("${fileFieldKey(config, field)}", entity.${field.foreignKeyName}${required ? '' : '.Value'}));`;
+      return required
+        ? `        ${add}`
+        : `        if (entity.${field.foreignKeyName}.HasValue)
+        {
+            ${add}
+        }
+`;
+    });
+    const multiple = groups.mediaMultiple.map(
+      (field) =>
+        `        fileUses.AddRange(entity.${field.collectionName}.Select(file => ("${fileFieldKey(config, field)}", file.Id)));`,
+    );
+    blocks.push(`        var fileUses = new List<(string Field, Guid FileId)>();
+${[...single, ...multiple].join('\n')}
+        if (fileUses.Count > 0)
+        {
+            var files = (await connection.QueryAsync<StoredFile>(new CommandDefinition(
+                "SELECT ${['Id', 'FileName', 'ContentType', 'Size'].map(sql.id).join(', ')} FROM ${sql.id(FILES_TABLE)} WHERE ${sql.id('Id')} ${sql.in('@Ids')} AND ${sql.id('IsDeleted')} = ${sql.false}",
+                new { Ids = fileUses.Select(use => use.FileId).Distinct().ToArray() },
+                cancellationToken: cancellationToken))).ToDictionary(file => file.Id);
+            foreach (var (field, fileId) in fileUses)
+            {
+                if (!files.TryGetValue(fileId, out var file))
+                {
+                    return Error.NotFound("File.NotFound", $"File '{fileId}' was not found.");
+                }
+
+                var fileError = FileFieldRules.Validate(field, file);
+                if (fileError is not null)
+                {
+                    return fileError;
+                }
+            }
+        }`);
+  }
+
+  return `    public async Task<Error?> ValidateReferencesAsync(${singularName} entity, CancellationToken cancellationToken)
+    {
+        using var connection = _connections.CreateConnection();
+
+${blocks.join('\n\n')}
+
+        return null;
+    }`;
+}
+
+function renderInsertMethod({ config, groups, sql, table }, collections) {
+  const { singularName } = config.feature;
+  const columns = ['Id', 'CreatedAtUtc', 'IsDeleted', 'RowVersion', ...fieldColumns(groups)];
+  const statement = `INSERT INTO ${table} (${columns.map(sql.id).join(', ')}) VALUES (${columns.map((name) => `@${name}`).join(', ')})`;
+  const stamp = `        entity.CreatedAtUtc = DateTime.UtcNow;
+        entity.IsDeleted = false;
+        entity.RowVersion = Guid.NewGuid().ToByteArray();
+        using var connection = _connections.CreateConnection();`;
+
+  if (collections.length === 0) {
+    return `    public async Task InsertAsync(${singularName} entity, CancellationToken cancellationToken)
+    {
+${stamp}
+        await connection.ExecuteAsync(new CommandDefinition(
+            "${statement}",
+            entity,
+            cancellationToken: cancellationToken));
+    }`;
+  }
+
   return `    public async Task InsertAsync(${singularName} entity, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        entity.CreatedAtUtc = DateTime.UtcNow;
-        entity.IsDeleted = false;
-        using var connection = _connections.CreateConnection();
-        await connection.ExecuteAsync(
-            $"INSERT INTO ${table} (${quoted}) VALUES (${params})",
-            entity);
+${stamp}
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        await connection.ExecuteAsync(new CommandDefinition(
+            "${statement}",
+            entity,
+            transaction,
+            cancellationToken: cancellationToken));
+        await SaveCollectionsAsync(connection, transaction, entity, cancellationToken);
+        transaction.Commit();
     }`;
 }
 
-function renderUpdateMethod(config, groups, table, database) {
+function renderUpdateMethod({ config, groups, sql, table }, collections) {
   const { singularName } = config.feature;
-  const columns = [
-    'UpdatedAtUtc',
-    ...groups.scalar.map((field) => field.name),
-    ...groups.enums.map((field) => field.name),
-    ...groups.toOne.map((field) => field.foreignKeyName),
-    ...groups.mediaSingle.map((field) => field.foreignKeyName),
-  ];
-  const assignments = columns
-    .map((name) => `${quoteIdent(database, name)} = @${name}`)
+  const assignments = ['UpdatedAtUtc', 'RowVersion', ...fieldColumns(groups)]
+    .map((name) => `${sql.id(name)} = @${name}`)
     .join(', ');
-  return `    public async Task UpdateAsync(${singularName} entity, CancellationToken cancellationToken)
+  const hasCollections = collections.length > 0;
+
+  return `    public async Task<bool> UpdateAsync(${singularName} entity, byte[] expectedRowVersion, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         entity.UpdatedAtUtc = DateTime.UtcNow;
-        using var connection = _connections.CreateConnection();
-        await connection.ExecuteAsync(
-            $"UPDATE ${table} SET ${assignments} WHERE ${quoteIdent(database, 'Id')} = @Id AND ${quoteIdent(database, 'IsDeleted')} = ${sqlFalse(database)}",
-            entity);
+        entity.RowVersion = Guid.NewGuid().ToByteArray();
+        var parameters = new DynamicParameters(entity);
+        parameters.Add("ExpectedRowVersion", expectedRowVersion, DbType.Binary);
+
+        using var connection = _connections.CreateConnection();${hasCollections ? `
+        connection.Open();
+        using var transaction = connection.BeginTransaction();` : ''}
+        var affected = await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE ${table} SET ${assignments} WHERE ${sql.id('Id')} = @Id AND ${sql.id('IsDeleted')} = ${sql.false} AND ${sql.id('RowVersion')} = @ExpectedRowVersion",
+            parameters,${hasCollections ? `
+            transaction,` : ''}
+            cancellationToken: cancellationToken));
+${hasCollections ? `        if (affected == 0)
+        {
+            return false;
+        }
+
+        await SaveCollectionsAsync(connection, transaction, entity, cancellationToken);
+        transaction.Commit();
+        return true;` : '        return affected > 0;'}
     }`;
 }
 
-function renderSoftDeleteMethod(table, database) {
-  return `    public async Task SoftDeleteAsync(Guid id, CancellationToken cancellationToken)
+function renderSaveCollections({ config, sql }, collections) {
+  const { singularName } = config.feature;
+  const blocks = collections.map(({ name, storage }) => {
+    const table = sql.id(storage.table);
+    const owner = sql.id(storage.ownerColumn);
+    const item = sql.id(storage.itemColumn);
+    const rows = `${name[0].toLowerCase()}${name.slice(1)}Links`;
+    const release = storage.uniqueItem
+      ? `
+            await connection.ExecuteAsync(new CommandDefinition(
+                "DELETE FROM ${table} WHERE ${item} = @ItemId",
+                ${rows},
+                transaction,
+                cancellationToken: cancellationToken));`
+      : '';
+    return `        await connection.ExecuteAsync(new CommandDefinition(
+            "DELETE FROM ${table} WHERE ${owner} = @OwnerId AND ${item} IN (SELECT ${sql.id('Id')} FROM ${sql.id(storage.itemTable)} WHERE ${sql.id('IsDeleted')} = ${sql.false})",
+            new { OwnerId = entity.Id },
+            transaction,
+            cancellationToken: cancellationToken));
+        var ${rows} = entity.${name}
+            .Select(item => item.Id)
+            .Distinct()
+            .Select(itemId => new { OwnerId = entity.Id, ItemId = itemId })
+            .ToList();
+        if (${rows}.Count > 0)
+        {${release}
+            await connection.ExecuteAsync(new CommandDefinition(
+                "INSERT INTO ${table} (${owner}, ${item}) VALUES (@OwnerId, @ItemId)",
+                ${rows},
+                transaction,
+                cancellationToken: cancellationToken));
+        }`;
+  });
+
+  return `    private static async Task SaveCollectionsAsync(
+        IDbConnection connection,
+        IDbTransaction transaction,
+        ${singularName} entity,
+        CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var connection = _connections.CreateConnection();
-        await connection.ExecuteAsync(
-            $"UPDATE ${table} SET ${quoteIdent(database, 'IsDeleted')} = ${sqlTrue(database)}, ${quoteIdent(database, 'DeletedAtUtc')} = @DeletedAtUtc WHERE ${quoteIdent(database, 'Id')} = @Id",
-            new { Id = id, DeletedAtUtc = DateTime.UtcNow });
+${blocks.join('\n\n')}
     }`;
 }
 
-function renderRestoreMethod(table, database) {
-  return `    public async Task RestoreAsync(Guid id, CancellationToken cancellationToken)
+function renderSoftDeleteMethod({ sql, table }) {
+  return `    public async Task<bool> SoftDeleteAsync(Guid id, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         using var connection = _connections.CreateConnection();
-        await connection.ExecuteAsync(
-            $"UPDATE ${table} SET ${quoteIdent(database, 'IsDeleted')} = ${sqlFalse(database)}, ${quoteIdent(database, 'DeletedAtUtc')} = NULL WHERE ${quoteIdent(database, 'Id')} = @Id",
-            new { Id = id });
+        return await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE ${table} SET ${sql.id('IsDeleted')} = ${sql.true}, ${sql.id('DeletedAtUtc')} = @DeletedAtUtc, ${sql.id('RowVersion')} = @RowVersion WHERE ${sql.id('Id')} = @Id AND ${sql.id('IsDeleted')} = ${sql.false}",
+            new { Id = id, DeletedAtUtc = DateTime.UtcNow, RowVersion = Guid.NewGuid().ToByteArray() },
+            cancellationToken: cancellationToken)) > 0;
+    }`;
+}
+
+function renderRestoreMethod({ sql, table }) {
+  return `    public async Task<bool> RestoreAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var connection = _connections.CreateConnection();
+        return await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE ${table} SET ${sql.id('IsDeleted')} = ${sql.false}, ${sql.id('DeletedAtUtc')} = NULL, ${sql.id('RowVersion')} = @RowVersion WHERE ${sql.id('Id')} = @Id AND ${sql.id('IsDeleted')} = ${sql.true}",
+            new { Id = id, RowVersion = Guid.NewGuid().ToByteArray() },
+            cancellationToken: cancellationToken)) > 0;
     }`;
 }

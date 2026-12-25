@@ -1,23 +1,23 @@
-export type Category = {
+export interface Category {
   id: string;
   name: string;
   description: string;
   createdAtUtc: string;
-};
+}
 
-export type CategoryQuery = {
+export interface CategoryQuery {
   page: number;
   pageSize: number;
   search?: string;
-};
+}
 
-export type CreateCategoryInput = {
+export interface CreateCategoryInput {
   name: string;
   description: string;
-};
+}
 
-export type UpdateCategoryInput = {
+export interface UpdateCategoryInput {
   id: string;
   name: string;
   description: string;
-};
+}

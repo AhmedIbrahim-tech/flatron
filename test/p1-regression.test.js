@@ -9,7 +9,6 @@ import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import { renderInfrastructureDi } from '../src/generators/backend.generator.js';
 import { planAuthBackend } from '../src/module-generator/auth/auth-backend.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 
 function featureConfig(overrides = {}) {
   const architecture = overrides.architecture ?? 'cqrs-mediatr';
@@ -45,31 +44,30 @@ test('EF Core + Identity + JWT remains a supported combination', () => {
     frontend: { enabled: false },
     paths: { backend: 'Backend', frontend: null },
   };
-  setModuleManifestContext(manifest);
-  try {
-    const files = planAuthBackend({
-      projectName: 'TestApp',
-      manifest,
-    });
-    assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('RoleSeeder.cs')));
-    assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('DatabaseSeeder.cs')));
-    assert.ok(files.some((file) => /AddEntityFrameworkStores/.test(file.contents)));
-    assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').includes('Infrastructure/Identity/Entities/ApplicationUser.cs')));
-    assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').includes('Infrastructure/Authentication/Services/JwtTokenService.cs')));
-    assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('AuthenticationServiceExtensions.cs')));
-    assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('API/Controllers/AuthController.cs')));
-    assert.ok(files.every((file) => !file.relativePath.includes('Endpoints')));
-    const authController = files.find((file) =>
-      file.relativePath.replaceAll('\\', '/').endsWith('API/Controllers/AuthController.cs'),
-    );
-    assert.match(authController.contents, /\[ApiController\]/);
-    assert.match(authController.contents, /sealed class AuthController : ApiControllerBase/);
-    assert.match(authController.contents, /\[HttpPost\(Router\.Authentication\.Login\)\]/);
-    assert.doesNotMatch(authController.contents, /MapGet\(|MapPost\(|MapGroup\(/);
-    assert.ok(files.every((file) => !file.relativePath.includes('.g.cs')));
-  } finally {
-    setModuleManifestContext(null);
-  }
+  const files = planAuthBackend({
+    projectName: 'TestApp',
+    manifest,
+  });
+  assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('RoleSeeder.cs')));
+  assert.ok(!files.some((file) => file.relativePath.endsWith('DatabaseSeeder.cs')));
+  assert.match(
+    files.find((file) => file.relativePath.endsWith('AuthApplicationBuilderExtensions.cs')).contents,
+    /<RoleSeeder>[\s\S]*<PermissionSeeder>[\s\S]*<AdminUserSeeder>[\s\S]*<DatabaseSeeder>/,
+  );
+  assert.ok(files.some((file) => /AddEntityFrameworkStores/.test(file.contents)));
+  assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').includes('Infrastructure/Identity/Entities/ApplicationUser.cs')));
+  assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').includes('Infrastructure/Authentication/Services/JwtTokenService.cs')));
+  assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('AuthenticationServiceExtensions.cs')));
+  assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('API/Controllers/AuthController.cs')));
+  assert.ok(files.every((file) => !file.relativePath.includes('Endpoints')));
+  const authController = files.find((file) =>
+    file.relativePath.replaceAll('\\', '/').endsWith('API/Controllers/AuthController.cs'),
+  );
+  assert.match(authController.contents, /\[ApiController\]/);
+  assert.match(authController.contents, /sealed class AuthController : ApiControllerBase/);
+  assert.match(authController.contents, /\[HttpPost\(Router\.Authentication\.Login\)\]/);
+  assert.doesNotMatch(authController.contents, /MapGet\(|MapPost\(|MapGroup\(/);
+  assert.ok(files.every((file) => !file.relativePath.includes('.g.cs')));
 
   const planned = planBackendFeature(featureConfig({ orm: 'efcore', architecture: 'cqrs-mediatr' }));
   assert.ok(planned.some((file) => file.contents.includes('IApplicationDbContext')));
@@ -136,15 +134,22 @@ test('Dapper-only + Identity is rejected with a clear CLI message', () => {
     frontend: { enabled: false },
     paths: { backend: 'Backend', frontend: null },
   };
-  setModuleManifestContext(manifest);
-  try {
-    assert.throws(
-      () => planAuthBackend({ projectName: 'TestApp', manifest, orm: 'dapper' }),
-      /Identity requires EF Core|Dapper-only/,
-    );
-  } finally {
-    setModuleManifestContext(null);
-  }
+  assert.throws(
+    () => planAuthBackend({ projectName: 'TestApp', manifest, orm: 'dapper' }),
+    /Identity requires EF Core|Dapper-only/,
+  );
+});
+
+test('sign-in limits count each client, and refresh has its own limit', () => {
+  const files = planAuthBackend({
+    projectName: 'TestApp',
+    manifest: { backend: { enabled: true, orm: 'efcore', authentication: 'identity-jwt', presentation: 'controllers' }, frontend: { enabled: false } },
+  });
+  const source = files.map((file) => file.contents).join('\n');
+  assert.doesNotMatch(source, /AddFixedWindowLimiter/);
+  assert.equal(source.match(/RemoteIpAddress\?\.ToString\(\)/g).length >= 2, true);
+  assert.match(source, /EnableRateLimiting\("session"\)\]\n\s+\[HttpPost\(Router\.Authentication\.Refresh\)/);
+  assert.match(source, /EnableRateLimiting\("auth"\)\]\n\s+\[HttpPost\(Router\.Authentication\.Login\)/);
 });
 
 test('Hangfire storage is valid for Dapper-only SQL Server, PostgreSQL, and SQLite', () => {
@@ -164,7 +169,7 @@ test('Hangfire storage is valid for Dapper-only SQL Server, PostgreSQL, and SQLi
     backgroundJobs: 'hangfire',
   });
   assert.match(postgres, /var connectionString = configuration\.GetConnectionString/);
-  assert.match(postgres, /UsePostgreSqlStorage\(connectionString\)/);
+  assert.match(postgres, /UsePostgreSqlStorage\(storage => storage\.UseNpgsqlConnection\(connectionString\)\)/);
 
   const sqlite = renderInfrastructureDi('TestApp', {
     orm: 'dapper',
@@ -173,7 +178,7 @@ test('Hangfire storage is valid for Dapper-only SQL Server, PostgreSQL, and SQLi
   });
   assert.match(sqlite, /UseMemoryStorage\(\)/);
   assert.doesNotMatch(sqlite, /UseSqlServerStorage\(connectionString\)/);
-  assert.doesNotMatch(sqlite, /UsePostgreSqlStorage\(connectionString\)/);
+  assert.doesNotMatch(sqlite, /UsePostgreSqlStorage\(storage => storage\.UseNpgsqlConnection\(connectionString\)\)/);
 });
 
 test('Identity seeders are not planned when authentication is none', () => {

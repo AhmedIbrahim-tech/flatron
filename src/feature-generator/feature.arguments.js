@@ -2,20 +2,14 @@ import { FIELD_TYPES } from './fields/field-types.js';
 import { parseFieldFlag } from './fields/field-parser.js';
 import { deriveFeatureNames } from './utils/feature-naming.js';
 import { readPackageMeta } from '../cli/arguments.js';
+import { logger } from '../utils/logger.js';
+import { requireValue } from '../utils/flag-value.js';
 
-/**
- * Feature generator schema version. Bumped to 4.0.0 for V4 module integration
- * (permissions, domain localization, richText fields).
- */
 export const FEATURE_GENERATOR_VERSION = '4.0.0';
 
-/**
- * @param {string[]} argv
- */
 export function parseFeatureArguments(argv) {
   const args = argv.slice(2);
 
-  /** @type {Record<string, unknown>} */
   const options = {
     featureName: undefined,
     plural: undefined,
@@ -40,7 +34,6 @@ export function parseFeatureArguments(argv) {
     version: false,
     yes: false,
     generatePermissions: undefined,
-    localizeContent: false,
   };
 
   for (let index = 0; index < args.length; index += 1) {
@@ -92,7 +85,9 @@ export function parseFeatureArguments(argv) {
     }
 
     if (arg === '--localize') {
-      options.localizeContent = true;
+      logger.warn(
+        '--localize has no effect: Flatron does not generate translation tables for feature content.',
+      );
       continue;
     }
 
@@ -219,13 +214,6 @@ export function parseFeatureArguments(argv) {
   return options;
 }
 
-/**
- * Ensure a --add-relationship value carries the `relationship` discriminator so
- * users can write either the full syntax or a shorthand without it.
- *   "Category:target=Category:type=many-to-one"  ->
- *   "Category:relationship:target=Category:type=many-to-one"
- * @param {string} value
- */
 function ensureRelationshipDefinition(value) {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error('Relationship definition cannot be empty.');
@@ -238,19 +226,6 @@ function ensureRelationshipDefinition(value) {
 
   const [name, ...rest] = parts;
   return [name, 'relationship', ...rest].join(':');
-}
-
-/**
- * @param {string[]} args
- * @param {number} index
- * @param {string} flag
- */
-function requireValue(args, index, flag) {
-  const value = args[index + 1];
-  if (!value || value.startsWith('-')) {
-    throw new Error(`Missing value for ${flag}.`);
-  }
-  return value;
 }
 
 export function printFeatureHelp() {
@@ -276,12 +251,12 @@ Options:
   --fullstack                Generate backend + frontend (default)
   --backend-only             Generate backend only
   --frontend-only            Generate frontend only
-  --surface <surface>        dashboard | public | both
+  --surface <surface>        dashboard | public | both. With public or both, visitors
+                             can read the data without signing in
   --type <type>              crud | readonly
   --field <definition>       Add a field (can be repeated)
   --add-relationship <def>   Add a relationship field (shorthand)
   --permissions              Register feature permissions when permissions module is enabled
-  --localize                 Generate domain translation scaffolding when localization module is enabled
 
 Field syntax:
   Scalar:
@@ -323,10 +298,6 @@ export function printFeatureVersion() {
   process.stdout.write(`${FEATURE_GENERATOR_VERSION}\n`);
 }
 
-/**
- * @param {string} singular
- * @param {string} [plural]
- */
 export function suggestPlural(singular, plural) {
   return deriveFeatureNames(singular, plural).pluralName;
 }

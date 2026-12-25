@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import type { ReactElement } from "react";
+import { useState, type FormEvent, type ReactElement } from "react";
 import type { AppLinkProps } from "@/shared/navigation/app-link";
 
 type AuthSignInFormProps = {
@@ -26,7 +25,7 @@ export function AuthSignInForm({ Link }: AuthSignInFormProps) {
     setLoading(true);
     await new Promise((resolve) => setTimeout(resolve, 400));
     setLoading(false);
-    setNotice("Enable the auth module to connect this form to Identity.");
+    setNotice("Sign-in is not connected yet. Add the auth module to enable it.");
   }
 
   return (
@@ -51,15 +50,16 @@ export function AuthSignInForm({ Link }: AuthSignInFormProps) {
           onChange={(event) => setPassword(event.target.value)}
         />
       </label>
-      {error ? <p className="ui-error-text">{error}</p> : null}
-      {notice ? <p className="ui-note">{notice}</p> : null}
+      {error ? <p className="ui-alert" role="alert">{error}</p> : null}
+      {notice ? <p className="ui-note" role="status">{notice}</p> : null}
       <button className="ui-btn ui-btn-primary" type="submit" disabled={loading}>
         {loading ? "Signing in…" : "Sign in"}
       </button>
       <p className="ui-form-foot">
-        Need an account? <Link href="/register">Create one</Link>
-        <br />
-        <Link href="/forgot-password">Forgot password</Link>
+        <Link href="/forgot-password">Forgot password?</Link>
+      </p>
+      <p className="ui-form-foot">
+        No account yet? <Link href="/register">Create one</Link>
       </p>
     </form>
   );

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="hero.png" alt="Flatron" width="180" />
+  <img src="https://raw.githubusercontent.com/AhmedIbrahim-tech/flatron/main/hero.png" alt="Flatron" width="180" />
 </p>
 
 <h1 align="center">Flatron</h1>
@@ -84,6 +84,19 @@ flatron create module
 flatron create module auth
 ```
 
+A dashboard feature is for signed-in people. Add `--surface public` or `--surface both` to give visitors a list page and a details page they can read without signing in. Creating, editing and deleting always require sign-in when the project has authentication.
+
+Both commands accept:
+
+| Flag | Effect |
+| :--- | :--- |
+| `--dry-run` | Print the files that would change, without writing them |
+| `--migration` | Create an EF Core migration as part of the command (requires `dotnet-ef`). The database is never updated for you |
+| `--force` | Replace files you have edited (modules keep a copy in `.flatron/backup`) |
+| `--yes` | Skip the prompts |
+
+Flatron checks that a combination is supported before it writes anything. If a command fails halfway, your source files go back to how they were. `.flatron/generated-files.json` records the files Flatron wrote, so a later command can tell them apart from your edits. Commit it with your project.
+
 *(Legacy `create-fullstack-feature` and `create-fullstack-module` remain supported for backward compatibility.)*
 
 To see all available flags and options:
@@ -94,10 +107,41 @@ npx flatron --help
 
 ---
 
+## Adding Modules to Older Projects
+
+Projects created with 1.1.0 can run `flatron create module auth --yes --migration` without `--force`.
+
+- Flatron repairs known 1.1.0 defects in the generated files and prints every file it repairs.
+- Sign-in is merged into the pages, layouts, and permission list you already have. Your edits, features, and data stay.
+- If a page no longer looks like the generated one, nothing is written. The message lists the change to make by hand; make it and run the command again.
+- Add `--dry-run` to see the repairs and conflicts first.
+- Dapper-only projects cannot use authentication because Identity requires EF Core.
+
+## Secrets in Generated Projects
+
+Generated settings contain no passwords or signing keys.
+
+- **PostgreSQL password**: use `dotnet user-secrets` locally and the `ConnectionStrings__DefaultConnection` environment variable in production.
+- **JWT signing key**: set `Jwt__SigningKey` (at least 32 bytes) in production. The API does not start without it. In Development a random key is created on each run, so sign-ins end when the API restarts.
+- **First administrator**: set `Auth__SeedAdmin__Enabled`, `Auth__SeedAdmin__Email` and `Auth__SeedAdmin__Password` for the first run.
+
+---
+
 ## Requirements
 
 - **Node.js** ≥ 20
 - **.NET SDK** ≥ 10.0 *(for .NET backend projects)*
+
+---
+
+## Development
+
+```bash
+npm run lint
+npm test
+npm run test:e2e -- --list          # generates real projects and builds them
+npm run test:e2e -- --group backend
+```
 
 ---
 

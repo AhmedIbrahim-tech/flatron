@@ -1,49 +1,34 @@
-/**
- * V4 Permissions module generator.
- *
- * Produces a permission-based authorization stack:
- *   - RolePermission entity (RoleId, Permission) + EF configuration
- *   - A generator-owned permission constant registry
- *     (Application/Common/Authorization/AppPermissions.cs)
- *   - A dynamic PermissionPolicyProvider + requirement + handler in API/Authorization
- *   - A seeding helper in Infrastructure/Seeders/Identity/ that grants permissions to roles idempotently
- *
- * Also exports `registerFeaturePermissions(config, featureName, actions)` — a
- * registry-update factory the feature generator uses to append its own
- * permission constants to the shared registry file.
- */
-
 import {
-  paths,
+  modulePaths,
+  isWebPresentation,
   dbSetUpdates,
   currentUserAbstraction,
   moduleRegistrationFile,
   finalizePlan,
 } from '../modules-orchestrator-helpers.js';
+import {
+  renderHasPermissionAttribute,
+  renderPermissionPolicyProvider,
+  renderPermissionRequirement,
+} from '../auth/auth-presentation.generator.js';
 
-function permissionsRegistryPath() {
+function permissionsRegistryPath(config) {
+  const paths = modulePaths(config.manifest);
   return paths.application('Common', 'Authorization', 'AppPermissions.cs');
 }
 
-/**
- * @param {object} config
- * @returns {ReturnType<typeof finalizePlan>}
- */
 export function planPermissionsModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
-  const registryUpdates = [...dbSetUpdates(ns, 'RolePermission', 'RolePermissions')];
+  const registryUpdates = [...dbSetUpdates(config, 'RolePermission', 'RolePermissions')];
 
-  // Domain entity ---------------------------------------------------
   files.push({
     relativePath: paths.domain('Entities', 'RolePermission.cs'),
     contents: renderRolePermissionEntity(ns),
   });
 
-  // Persistence -----------------------------------------------------
   files.push({
     relativePath: paths.infrastructure(
       'Persistence',
@@ -53,10 +38,9 @@ export function planPermissionsModule(config) {
     contents: renderRolePermissionConfiguration(ns),
   });
 
-  // Permission registry (generator-owned, appended by features) ------
   files.push({
     writeMode: 'ifMissing',
-    relativePath: permissionsRegistryPath(),
+    relativePath: permissionsRegistryPath(config),
     contents: renderRegistry(ns, [
       { feature: 'Users', actions: ['View', 'Manage'] },
       { feature: 'Audit', actions: ['View'] },
@@ -64,8 +48,11 @@ export function planPermissionsModule(config) {
     ]),
   });
 
-  // Authorization plumbing (ifMissing: auth may already own these) ---
-  files.push(...currentUserAbstraction(ns));
+  const isWeb = isWebPresentation(config);
+  const presentationPath = isWeb ? paths.web : paths.api;
+  const presentationNs = isWeb ? 'Web' : 'API';
+
+  files.push(...currentUserAbstraction(config));
   files.push(
     {
       writeMode: 'ifMissing',
@@ -78,39 +65,37 @@ export function planPermissionsModule(config) {
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Authorization',
         'PermissionRequirement.cs',
       ),
-      contents: renderPermissionRequirement(ns),
+      contents: renderPermissionRequirement(ns, presentationNs),
     },
     {
-      writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Authorization',
         'PermissionAuthorizationHandler.cs',
       ),
-      contents: renderPermissionHandler(ns),
+      contents: renderPermissionHandler(ns, presentationNs),
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Authorization',
         'PermissionPolicyProvider.cs',
       ),
-      contents: renderPolicyProvider(ns),
+      contents: renderPermissionPolicyProvider(ns, presentationNs),
     },
     {
       writeMode: 'ifMissing',
-      relativePath: paths.api(
+      relativePath: presentationPath(
         'Attributes',
         'HasPermissionAttribute.cs',
       ),
-      contents: renderHasPermissionAttribute(ns),
+      contents: renderHasPermissionAttribute(ns, presentationNs),
     },
   );
 
-  // Permission service implementation + seeding ---------------------
   files.push(
     {
       relativePath: paths.infrastructure('Authorization', 'Services', 'PermissionService.cs'),
@@ -120,19 +105,18 @@ export function planPermissionsModule(config) {
       relativePath: paths.infrastructure(
         'Seeders',
         'Identity',
-        'PermissionSeeder.cs',
+        'RolePermissionSeeder.cs',
       ),
-      contents: renderPermissionSeeder(ns),
+      contents: renderRolePermissionSeeder(ns),
     },
   );
 
-  // DI registration -------------------------------------------------
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Permissions',
     usings: [
       `using ${ns}.Application.Abstractions.Authorization;`,
-      `using ${ns}.Infrastructure.Permissions;`,
+      `using ${ns}.Infrastructure.Authorization.Services;`,
     ],
     body: [
       '        services.AddScoped<IPermissionService, PermissionService>();',
@@ -147,28 +131,18 @@ export function planPermissionsModule(config) {
     registryUpdates,
     registrations: [registration],
     notes: [
-      'RolePermission is DB-driven; PermissionAuthorizationHandler resolves a user\'s permissions from their role claims.',
-      'Call PermissionSeeder.SeedRoleAsync during startup to grant PermissionConstants.All to the Admin role.',
+      'The Admin role receives every permission at startup. Grant permissions to other roles through the RolePermissions table (see RolePermissionSeeder.SeedRoleAsync).',
       'Feature generators append their permissions via registerFeaturePermissions().',
     ],
   });
 }
 
-/**
- * Registry-update factory used by the feature generator (and the other V4
- * modules) to append a feature's permission constants to the shared registry.
- *
- * @param {object} config       module/feature config ({ projectName })
- * @param {string} featureName  PascalCase feature name, e.g. "Products"
- * @param {string[]} actions    permission actions, e.g. ["View", "Manage"]
- * @returns {{ relativePath: string, update: (existing: string) => string }}
- */
 export function registerFeaturePermissions(config, featureName, actions) {
   const ns = config.projectName;
   const cleanActions = (actions ?? []).filter(Boolean);
 
   return {
-    relativePath: permissionsRegistryPath(),
+    relativePath: permissionsRegistryPath(config),
     update: (existing) => {
       let content =
         existing && existing.trim().length > 0
@@ -181,18 +155,8 @@ export function registerFeaturePermissions(config, featureName, actions) {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Registry rendering + idempotent append                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {string} ns
- * @param {{ feature: string, actions: string[] }[]} groups
- */
 function renderRegistry(ns, groups) {
-  /** @type {string[]} */
   const constLines = [];
-  /** @type {string[]} */
   const allEntries = [];
 
   for (const group of groups) {
@@ -248,51 +212,38 @@ ${allBlock}    };
 `;
 }
 
-/**
- * Idempotently insert a feature's permission constants and All entries.
- * @param {string} content
- * @param {string} featureName
- * @param {string[]} actions
- */
 function appendPermissionGroup(content, featureName, actions) {
-  let result = content;
+  const marker = 'public static class PermissionConstants';
+  const classIndex = content.indexOf(marker);
+  const prefix = classIndex >= 0 ? content.slice(0, classIndex) : '';
+  let section = classIndex >= 0 ? content.slice(classIndex) : content;
 
   for (const action of actions) {
     const name = `${featureName}${action}`;
     const constLine = `    public const string ${name} = "${featureName}.${action}";`;
     const allEntry = `        ${name},`;
 
-    if (!result.includes(`public const string ${name} `)) {
-      result = result.replace(
-        /(\n)(    public static readonly IReadOnlyList<string> All)/,
+    if (!section.includes(`public const string ${name} `)) {
+      section = section.replace(
+        /(\n)( {4}public static readonly IReadOnlyList<string> All)/,
         `\n${constLine}$1$2`,
       );
     }
 
-    if (!new RegExp(`\\n        ${name},\\n`).test(result)) {
-      result = result.replace(
-        /(\n)(    \};\n)/,
+    if (!new RegExp(`\\n        ${name},\\n`).test(section)) {
+      section = section.replace(
+        /(\n)( {4}\};\n)/,
         `\n${allEntry}$1$2`,
       );
     }
   }
 
-  return result;
+  return `${prefix}${section}`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Backend C# renderers                                               */
-/* ------------------------------------------------------------------ */
-
-/**
- * @param {string} ns
- */
 function renderRolePermissionEntity(ns) {
   return `namespace ${ns}.Domain.Entities;
 
-/// <summary>
-/// Maps a role to a single granted permission. Role/permission pairs are unique.
-/// </summary>
 public sealed class RolePermission
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -306,9 +257,6 @@ public sealed class RolePermission
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderRolePermissionConfiguration(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -334,61 +282,30 @@ public sealed class RolePermissionConfiguration : IEntityTypeConfiguration<RoleP
 `;
 }
 
-/**
- * @param {string} ns
- */
 function renderPermissionServiceAbstraction(ns) {
   return `namespace ${ns}.Application.Abstractions.Authorization;
 
 public interface IPermissionService
 {
     Task<IReadOnlyCollection<string>> GetPermissionsForRolesAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         CancellationToken cancellationToken = default);
 
     Task<bool> HasPermissionAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         string permission,
         CancellationToken cancellationToken = default);
 }
 `;
 }
 
-/**
- * @param {string} ns
- */
-function renderPermissionRequirement(ns) {
-  return `using Microsoft.AspNetCore.Authorization;
-
-namespace ${ns}.API.Authorization;
-
-public sealed class PermissionRequirement : IAuthorizationRequirement
-{
-    public PermissionRequirement(string permission)
-    {
-        Permission = permission;
-    }
-
-    public string Permission { get; }
-}
-`;
-}
-
-/**
- * @param {string} ns
- */
-function renderPermissionHandler(ns) {
+function renderPermissionHandler(ns, presentationNs = 'API') {
   return `using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using ${ns}.Application.Abstractions.Authorization;
 
-namespace ${ns}.API.Authorization;
+namespace ${ns}.${presentationNs}.Authorization;
 
-/// <summary>
-/// Resolves the acting user's granted permissions from their role claims and
-/// the RolePermission table, then evaluates the required permission.
-/// A "permission" claim baked into the token short-circuits the DB lookup.
-/// </summary>
 public sealed class PermissionAuthorizationHandler
     : AuthorizationHandler<PermissionRequirement>
 {
@@ -416,20 +333,18 @@ public sealed class PermissionAuthorizationHandler
             return;
         }
 
-        var roleIds = context.User.Claims
-            .Where(claim => claim.Type == "role_id")
-            .Select(claim => Guid.TryParse(claim.Value, out var id) ? id : (Guid?)null)
-            .Where(id => id.HasValue)
-            .Select(id => id!.Value)
+        var roleNames = context.User.Claims
+            .Where(claim => claim.Type == ClaimTypes.Role)
+            .Select(claim => claim.Value)
             .ToArray();
 
-        if (roleIds.Length == 0)
+        if (roleNames.Length == 0)
         {
             return;
         }
 
         var granted = await _permissionService.HasPermissionAsync(
-            roleIds,
+            roleNames,
             requirement.Permission);
 
         if (granted)
@@ -441,142 +356,61 @@ public sealed class PermissionAuthorizationHandler
 `;
 }
 
-/**
- * @param {string} ns
- */
-function renderPolicyProvider(ns) {
-  return `using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Options;
-
-namespace ${ns}.API.Authorization;
-
-/// <summary>
-/// Dynamically materializes an authorization policy for any permission name so
-/// controllers can use [HasPermission(PermissionConstants.X)] without manual
-/// policy registration.
-/// </summary>
-public sealed class PermissionPolicyProvider : DefaultAuthorizationPolicyProvider
-{
-    public const string PolicyPrefix = "perm:";
-
-    public PermissionPolicyProvider(IOptions<AuthorizationOptions> options)
-        : base(options)
-    {
-    }
-
-    public override async Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
-    {
-        var existing = await base.GetPolicyAsync(policyName);
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        var permission = policyName.StartsWith(PolicyPrefix, StringComparison.OrdinalIgnoreCase)
-            ? policyName[PolicyPrefix.Length..]
-            : policyName;
-
-        return new AuthorizationPolicyBuilder()
-            .RequireAuthenticatedUser()
-            .AddRequirements(new PermissionRequirement(permission))
-            .Build();
-    }
-}
-`;
-}
-
-/**
- * @param {string} ns
- */
-function renderHasPermissionAttribute(ns) {
-  return `using Microsoft.AspNetCore.Authorization;
-using ${ns}.API.Authorization;
-
-namespace ${ns}.API.Attributes;
-
-public sealed class HasPermissionAttribute : AuthorizeAttribute
-{
-    public HasPermissionAttribute(string permission)
-        : base(PermissionPolicyProvider.PolicyPrefix + permission)
-    {
-    }
-}
-`;
-}
-
-/**
- * @param {string} ns
- */
 function renderPermissionServiceImplementation(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Authorization;
-using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Infrastructure.Persistence;
 
 namespace ${ns}.Infrastructure.Authorization.Services;
 
 public sealed class PermissionService : IPermissionService
 {
-    private readonly IApplicationDbContext _dbContext;
+    private readonly ApplicationDbContext _dbContext;
 
-    public PermissionService(IApplicationDbContext dbContext)
+    public PermissionService(ApplicationDbContext dbContext)
     {
         _dbContext = dbContext;
     }
 
     public async Task<IReadOnlyCollection<string>> GetPermissionsForRolesAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         CancellationToken cancellationToken = default)
     {
-        var ids = roleIds.Distinct().ToArray();
-        if (ids.Length == 0)
-        {
-            return Array.Empty<string>();
-        }
-
-        return await _dbContext.RolePermissions
-            .AsNoTracking()
-            .Where(item => ids.Contains(item.RoleId))
-            .Select(item => item.Permission)
+        return await GrantedPermissions(roleNames)
             .Distinct()
             .ToArrayAsync(cancellationToken);
     }
 
     public async Task<bool> HasPermissionAsync(
-        IEnumerable<Guid> roleIds,
+        IEnumerable<string> roleNames,
         string permission,
         CancellationToken cancellationToken = default)
     {
-        var ids = roleIds.Distinct().ToArray();
-        if (ids.Length == 0)
-        {
-            return false;
-        }
+        return await GrantedPermissions(roleNames)
+            .AnyAsync(granted => granted == permission, cancellationToken);
+    }
 
-        return await _dbContext.RolePermissions
-            .AsNoTracking()
-            .AnyAsync(
-                item => ids.Contains(item.RoleId) && item.Permission == permission,
-                cancellationToken);
+    private IQueryable<string> GrantedPermissions(IEnumerable<string> roleNames)
+    {
+        var names = roleNames.Distinct().ToList();
+        return
+            from granted in _dbContext.RolePermissions.AsNoTracking()
+            join role in _dbContext.Roles on granted.RoleId equals role.Id
+            where role.Name != null && names.Contains(role.Name)
+            select granted.Permission;
     }
 }
 `;
 }
 
-/**
- * @param {string} ns
- */
-function renderPermissionSeeder(ns) {
+function renderRolePermissionSeeder(ns) {
   return `using Microsoft.EntityFrameworkCore;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Domain.Entities;
 
 namespace ${ns}.Infrastructure.Seeders.Identity;
 
-/// <summary>
-/// Idempotently grants a set of permissions to a role. Safe to run on every
-/// startup: only missing (RoleId, Permission) pairs are inserted.
-/// </summary>
-public static class PermissionSeeder
+public static class RolePermissionSeeder
 {
     public static async Task SeedRoleAsync(
         IApplicationDbContext dbContext,

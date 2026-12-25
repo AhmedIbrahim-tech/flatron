@@ -1,15 +1,4 @@
-/**
- * V3 field model.
- *
- * A field has a `kind` that determines how it is generated:
- *   - scalar:       primitive property backed by a C# scalar type
- *   - enum:         C# enum stored as int
- *   - relationship: association to another entity (FK or join table)
- *   - file / image: media stored through the file storage infrastructure
- *
- * Scalar fields keep the exact same shape they had in V2 so existing
- * behaviour continues to work unchanged.
- */
+import { normalizeRelationshipType, validateDeleteBehavior } from './relationship.js';
 
 export const SCALAR_TYPES = Object.freeze([
   'string',
@@ -23,8 +12,6 @@ export const SCALAR_TYPES = Object.freeze([
   'DateTimeOffset',
 ]);
 
-// Backwards-compatible alias. Historically the generator only supported
-// scalar types and exposed them as FIELD_TYPES.
 export const FIELD_TYPES = SCALAR_TYPES;
 
 export const FIELD_KINDS = Object.freeze([
@@ -35,42 +22,20 @@ export const FIELD_KINDS = Object.freeze([
   'image',
 ]);
 
-export const RELATIONSHIP_TYPES = Object.freeze([
-  'many-to-one',
-  'one-to-many',
-  'many-to-many',
-  'one-to-one',
-]);
-
 export const MEDIA_KINDS = Object.freeze(['file', 'image']);
+
+export const MAX_ALLOWED_UPLOAD_BYTES = 52428800;
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9]*$/;
 
-/**
- * @param {string} type
- */
 export function isScalarType(type) {
   return SCALAR_TYPES.includes(type);
 }
 
-/**
- * Backwards-compatible name kept for existing callers.
- * @param {string} type
- */
-export function isSupportedFieldType(type) {
-  return isScalarType(type);
-}
-
-/**
- * @param {string} kind
- */
 export function isMediaKind(kind) {
   return MEDIA_KINDS.includes(kind);
 }
 
-/**
- * @param {object} field
- */
 export function isRelationshipToMany(field) {
   return (
     field.kind === 'relationship' &&
@@ -79,9 +44,6 @@ export function isRelationshipToMany(field) {
   );
 }
 
-/**
- * @param {object} field
- */
 export function isRelationshipToOne(field) {
   return (
     field.kind === 'relationship' &&
@@ -90,24 +52,14 @@ export function isRelationshipToOne(field) {
   );
 }
 
-/**
- * @param {object} field
- */
 export function isMediaSingle(field) {
   return isMediaKind(field.kind) && field.cardinality === 'single';
 }
 
-/**
- * @param {object} field
- */
 export function isMediaMultiple(field) {
   return isMediaKind(field.kind) && field.cardinality === 'multiple';
 }
 
-/**
- * Resolve the field kind from an input object.
- * @param {object} input
- */
 function resolveKind(input) {
   if (input.kind) {
     if (!FIELD_KINDS.includes(input.kind)) {
@@ -123,10 +75,6 @@ function resolveKind(input) {
   throw new Error(`Unsupported field type: ${input.type}`);
 }
 
-/**
- * Normalize any field input into a canonical field descriptor.
- * @param {object} input
- */
 export function normalizeField(input) {
   const kind = resolveKind(input);
 
@@ -145,9 +93,6 @@ export function normalizeField(input) {
   }
 }
 
-/**
- * @param {object} input
- */
 function normalizeScalar(input) {
   const type = input.type;
   if (!isScalarType(type)) {
@@ -158,7 +103,6 @@ function normalizeScalar(input) {
   const nullable =
     input.nullable === true || (!required && input.nullable !== false);
 
-  /** @type {Record<string, unknown>} */
   const field = {
     name: input.name,
     kind: 'scalar',
@@ -192,9 +136,6 @@ function normalizeScalar(input) {
   return field;
 }
 
-/**
- * @param {object} input
- */
 function normalizeEnum(input) {
   const enumName = input.enumName ?? input.name;
   if (!IDENTIFIER.test(String(enumName))) {
@@ -237,11 +178,8 @@ function normalizeEnum(input) {
   };
 }
 
-/**
- * @param {object} input
- */
 function normalizeRelationship(input) {
-  const relationshipType = normalizeRelationshipTypeValue(input.relationshipType);
+  const relationshipType = normalizeRelationshipType(input.relationshipType);
   const target = String(input.target ?? '').trim();
   if (!IDENTIFIER.test(target)) {
     throw new Error(`Invalid relationship target: ${input.target}`);
@@ -258,12 +196,12 @@ function normalizeRelationship(input) {
   const required = toMany ? false : input.required !== false;
   const nullable = toMany ? false : !required;
 
-  const deleteBehavior = normalizeDeleteBehaviorValue(
-    input.deleteBehavior,
-    relationshipType,
-  );
+  const deleteBehavior = input.deleteBehavior
+    ? validateDeleteBehavior(input.deleteBehavior)
+    : relationshipType === 'one-to-many'
+      ? 'Cascade'
+      : 'Restrict';
 
-  /** @type {Record<string, unknown>} */
   const field = {
     name: input.name,
     kind: 'relationship',
@@ -279,7 +217,6 @@ function normalizeRelationship(input) {
 
   if (toMany) {
     field.collectionName = input.name;
-    // Id list is named after the target singular (e.g. Tags -> TagIds).
     field.commandIdsName = `${target}Ids`;
   } else {
     field.foreignKeyName = `${input.name}Id`;
@@ -290,10 +227,6 @@ function normalizeRelationship(input) {
   return field;
 }
 
-/**
- * @param {object} input
- * @param {string} kind
- */
 function normalizeMedia(input, kind) {
   const cardinality =
     input.cardinality === 'multiple' ? 'multiple' : 'single';
@@ -301,7 +234,6 @@ function normalizeMedia(input, kind) {
   const required = cardinality === 'multiple' ? false : input.required === true;
   const nullable = cardinality === 'multiple' ? false : !required;
 
-  /** @type {Record<string, unknown>} */
   const field = {
     name: input.name,
     kind,
@@ -315,6 +247,11 @@ function normalizeMedia(input, kind) {
 
   if (input.maxSize != null) {
     field.maxSize = Number(input.maxSize);
+    if (!Number.isInteger(field.maxSize) || field.maxSize <= 0 || field.maxSize > MAX_ALLOWED_UPLOAD_BYTES) {
+      throw new Error(
+        `Invalid max-size "${input.maxSize}" for "${input.name}". Use a number of bytes between 1 and ${MAX_ALLOWED_UPLOAD_BYTES} (50 MB).`,
+      );
+    }
   }
 
   if (cardinality === 'single') {
@@ -326,63 +263,17 @@ function normalizeMedia(input, kind) {
     field.joinName = `${input.name}Files`;
     if (input.maxFiles != null) {
       field.maxFiles = Number(input.maxFiles);
+      if (!Number.isInteger(field.maxFiles) || field.maxFiles <= 0) {
+        throw new Error(
+          `Invalid max-files "${input.maxFiles}" for "${input.name}". Use a positive whole number.`,
+        );
+      }
     }
   }
 
   return field;
 }
 
-/**
- * @param {unknown} value
- */
-function normalizeRelationshipTypeValue(value) {
-  const normalized = String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_]+/g, '-');
-
-  if (!RELATIONSHIP_TYPES.includes(normalized)) {
-    throw new Error(
-      `Invalid relationship type "${value}". Expected one of ${RELATIONSHIP_TYPES.join(', ')}.`,
-    );
-  }
-
-  return normalized;
-}
-
-/**
- * @param {unknown} value
- * @param {string} relationshipType
- */
-function normalizeDeleteBehaviorValue(value, relationshipType) {
-  const map = {
-    restrict: 'Restrict',
-    cascade: 'Cascade',
-    setnull: 'SetNull',
-    'set-null': 'SetNull',
-    noaction: 'NoAction',
-    'no-action': 'NoAction',
-  };
-
-  if (value == null || value === '') {
-    return relationshipType === 'one-to-many' ? 'Cascade' : 'Restrict';
-  }
-
-  const key = String(value).trim().toLowerCase();
-  const resolved = map[key];
-  if (!resolved) {
-    throw new Error(
-      `Invalid delete behavior "${value}". Expected restrict, cascade, set-null, or no-action.`,
-    );
-  }
-
-  return resolved;
-}
-
-/**
- * Group fields by kind for downstream generators.
- * @param {object[]} fields
- */
 export function groupFields(fields) {
   const list = fields ?? [];
   return {
@@ -398,17 +289,10 @@ export function groupFields(fields) {
   };
 }
 
-/**
- * @param {object[]} fields
- */
 export function hasMediaField(fields) {
   return (fields ?? []).some((field) => isMediaKind(field.kind));
 }
 
-/**
- * Map field type to C# property type.
- * @param {object} field
- */
 export function toCSharpType(field) {
   if (field.kind === 'enum') {
     return field.nullable ? `${field.enumName}?` : field.enumName;
@@ -452,9 +336,6 @@ export function toCSharpType(field) {
   return field.nullable ? `${base}?` : base;
 }
 
-/**
- * @param {object} field
- */
 export function toTypeScriptType(field) {
   if (field.kind === 'enum') {
     const base = field.enumValues
@@ -493,10 +374,6 @@ export function toTypeScriptType(field) {
   return field.nullable ? `${base} | null` : base;
 }
 
-/**
- * Default C# property initializer.
- * @param {object} field
- */
 export function csharpDefaultInitializer(field) {
   if (field.kind === 'relationship' && isRelationshipToMany(field)) {
     return ` = new List<${field.target}>();`;

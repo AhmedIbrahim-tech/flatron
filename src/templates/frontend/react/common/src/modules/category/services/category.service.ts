@@ -14,8 +14,10 @@ const basePath = "/api/v1/categories";
 
 export const categoryService = {
   async search(query: CategoryQuery): Promise<PaginationResult<Category>> {
-    const response = await apiClient.get<PaginationResult<Category>>(basePath, {
-      params: query,
+    const response = await apiClient.post<PaginationResult<Category>>(`${basePath}/Search`, {
+      page: query.page,
+      pageSize: query.pageSize,
+      searchTerm: query.search ?? null,
     });
     return normalizePagination(response.data);
   },

@@ -4,16 +4,9 @@ import { Component, input } from "@angular/core";
   selector: "app-loading-state",
   standalone: true,
   template: `
-    <div class="ui-loading" role="status">
-      <span class="ui-spinner" aria-hidden="true"></span>
-      <h3>{{ title() }}</h3>
-      @if (description()) {
-        <p class="ui-note">{{ description() }}</p>
-      }
-    </div>
+    <p class="ui-loading" role="status">{{ title() }}</p>
   `,
 })
 export class LoadingStateComponent {
-  readonly title = input("Loading");
-  readonly description = input<string>();
+  readonly title = input("Loading…");
 }

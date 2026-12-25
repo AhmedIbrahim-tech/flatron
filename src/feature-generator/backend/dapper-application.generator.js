@@ -1,6 +1,6 @@
 import { groupFields } from '../fields/field-mappers.js';
-import { dapperReadRepositoryName, usesDapper } from './architecture.js';
-import { entityClrName } from './clean-architecture.js';
+import { dapperReadRepositoryName } from './architecture.js';
+import { applicationFeatureNamespace, entityClrName } from './clean-architecture.js';
 import {
   mappingCtorAssign,
   mappingCtorParam,
@@ -10,9 +10,96 @@ import {
   toDtoListCall,
 } from './mapping.js';
 
-/**
- * @param {object} config
- */
+function requestAssignments(config, indent, prefix, end) {
+  const groups = groupFields(config.fields);
+  const entities = `${config.projectName}.Domain.Entities`;
+  const direct = [
+    ...[...groups.scalar, ...groups.enums].map((field) => field.name),
+    ...[...groups.toOne, ...groups.mediaSingle].map((field) => field.foreignKeyName),
+  ].map((name) => `${indent}${prefix}${name} = request.${name}${end}`);
+  const collections = [
+    ...groups.toMany.map((field) => ({ field, type: field.target })),
+    ...groups.mediaMultiple.map((field) => ({ field, type: 'StoredFile' })),
+  ].map(
+    ({ field, type }) =>
+      `${indent}${prefix}${field.collectionName} = request.${field.commandIdsName}
+${indent}    .Distinct()
+${indent}    .Select(itemId => new ${entities}.${type} { Id = itemId })
+${indent}    .ToList()${end}`,
+  );
+  return [...direct, ...collections].join('\n');
+}
+
+function referenceCheck(config) {
+  return hasReferences(config)
+    ? `        var referenceError = await _repository.ValidateReferencesAsync(entity, cancellationToken);
+        if (referenceError is not null)
+        {
+            return Result.Failure<${config.feature.singularName}Dto>(referenceError);
+        }
+
+`
+    : '';
+}
+
+export function hasReferences(config) {
+  const groups = groupFields(config.fields);
+  return groups.toOne.length + groups.toMany.length + groups.media.length > 0;
+}
+
+export function dapperCreateBody(config) {
+  return `        var entity = new ${entityClrName(config)}
+        {
+${requestAssignments(config, '            ', '', ',')}
+        };
+
+${referenceCheck(config)}        await _repository.InsertAsync(entity, cancellationToken);
+        var created = await _repository.GetByIdAsync(entity.Id, cancellationToken) ?? entity;
+        return Result.Success(${toDtoCall(config, 'created')});`;
+}
+
+export function dapperUpdateBody(config, idExpr) {
+  const { singularName } = config.feature;
+  return `        var entity = await _repository.GetByIdAsync(${idExpr}, cancellationToken);
+        if (entity is null)
+        {
+            return Result.Failure<${singularName}Dto>(
+                Error.NotFound(
+                    "${singularName}.NotFound",
+                    $"${singularName} '{${idExpr}}' was not found."));
+        }
+
+${requestAssignments(config, '        ', 'entity.', ';')}
+
+${referenceCheck(config)}        var expectedRowVersion = Convert.FromBase64String(request.RowVersion);
+        if (!await _repository.UpdateAsync(entity, expectedRowVersion, cancellationToken))
+        {
+            return Result.Failure<${singularName}Dto>(
+                Error.Conflict(
+                    "${singularName}.ConcurrencyConflict",
+                    $"${singularName} '{${idExpr}}' was modified by another user."));
+        }
+
+        var updated = await _repository.GetByIdAsync(${idExpr}, cancellationToken) ?? entity;
+        return Result.Success(${toDtoCall(config, 'updated')});`;
+}
+
+export function dapperRestoreBody(config, idExpr) {
+  const { singularName } = config.feature;
+  return `        var restored = await _repository.RestoreAsync(${idExpr}, cancellationToken)
+            ? await _repository.GetByIdAsync(${idExpr}, cancellationToken)
+            : null;
+        if (restored is null)
+        {
+            return Result.Failure<${singularName}Dto>(
+                Error.NotFound(
+                    "${singularName}.NotFound",
+                    $"Deleted ${singularName} '{${idExpr}}' was not found."));
+        }
+
+        return Result.Success(${toDtoCall(config, 'restored')});`;
+}
+
 export function renderDapperSearchHandler(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
@@ -21,10 +108,10 @@ export function renderDapperSearchHandler(config) {
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Queries.Search;
+namespace ${applicationFeatureNamespace(config, 'Queries', 'Search')};
 
 public sealed class Search${pluralName}QueryHandler
     : IRequestHandler<Search${pluralName}Query, Result<PaginationResult<${singularName}Dto>>>
@@ -53,20 +140,17 @@ public sealed class Search${pluralName}QueryHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperGetByIdHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Queries.GetById;
+namespace ${applicationFeatureNamespace(config, 'Queries', 'GetById')};
 
 public sealed class Get${singularName}ByIdQueryHandler
     : IRequestHandler<Get${singularName}ByIdQuery, Result<${singularName}Dto>>
@@ -97,34 +181,18 @@ public sealed class Get${singularName}ByIdQueryHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperCreateHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
-  const groups = groupFields(config.fields);
-
-  /** @type {string[]} */
-  const initializerLines = [];
-  for (const field of [...groups.scalar, ...groups.enums]) {
-    initializerLines.push(`            ${field.name} = request.${field.name},`);
-  }
-  for (const field of groups.toOne) {
-    initializerLines.push(`            ${field.foreignKeyName} = request.${field.foreignKeyName},`);
-  }
-  for (const field of groups.mediaSingle) {
-    initializerLines.push(`            ${field.foreignKeyName} = request.${field.foreignKeyName},`);
-  }
 
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 using ${ns}.Domain.Entities;
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Create;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Create')};
 
 public sealed class Create${singularName}CommandHandler
     : IRequestHandler<Create${singularName}Command, Result<${singularName}Dto>>
@@ -140,45 +208,23 @@ public sealed class Create${singularName}CommandHandler
         Create${singularName}Command request,
         CancellationToken cancellationToken)
     {
-        var entity = new ${entityClrName(config)}
-        {
-${initializerLines.join('\n')}
-        };
-
-        await _repository.InsertAsync(entity, cancellationToken);
-        return Result.Success(${toDtoCall(config, 'entity')});
+${dapperCreateBody(config)}
     }
 }
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperUpdateHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
-  const groups = groupFields(config.fields);
-
-  /** @type {string[]} */
-  const assignments = [];
-  for (const field of [...groups.scalar, ...groups.enums]) {
-    assignments.push(`        entity.${field.name} = request.${field.name};`);
-  }
-  for (const field of groups.toOne) {
-    assignments.push(`        entity.${field.foreignKeyName} = request.${field.foreignKeyName};`);
-  }
-  for (const field of groups.mediaSingle) {
-    assignments.push(`        entity.${field.foreignKeyName} = request.${field.foreignKeyName};`);
-  }
 
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Update;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Update')};
 
 public sealed class Update${singularName}CommandHandler
     : IRequestHandler<Update${singularName}Command, Result<${singularName}Dto>>
@@ -194,36 +240,21 @@ public sealed class Update${singularName}CommandHandler
         Update${singularName}Command request,
         CancellationToken cancellationToken)
     {
-        var entity = await _repository.GetByIdAsync(request.Id, cancellationToken);
-        if (entity is null)
-        {
-            return Result.Failure<${singularName}Dto>(
-                Error.NotFound(
-                    "${singularName}.NotFound",
-                    $"${singularName} '{request.Id}' was not found."));
-        }
-
-${assignments.join('\n')}
-
-        await _repository.UpdateAsync(entity, cancellationToken);
-        return Result.Success(${toDtoCall(config, 'entity')});
+${dapperUpdateBody(config, 'request.Id')}
     }
 }
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperDeleteHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Delete;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Delete')};
 
 public sealed class Delete${singularName}CommandHandler
     : IRequestHandler<Delete${singularName}Command, Result>
@@ -239,8 +270,7 @@ public sealed class Delete${singularName}CommandHandler
         Delete${singularName}Command request,
         CancellationToken cancellationToken)
     {
-        var entity = await _repository.GetByIdAsync(request.Id, cancellationToken);
-        if (entity is null)
+        if (!await _repository.SoftDeleteAsync(request.Id, cancellationToken))
         {
             return Result.Failure(
                 Error.NotFound(
@@ -248,27 +278,23 @@ public sealed class Delete${singularName}CommandHandler
                     $"${singularName} '{request.Id}' was not found."));
         }
 
-        await _repository.SoftDeleteAsync(request.Id, cancellationToken);
         return Result.Success();
     }
 }
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderDapperRestoreHandler(config) {
-  const { singularName, pluralName } = config.feature;
+  const { singularName } = config.feature;
   const ns = config.projectName;
 
   return `${mappingUsing(config)}using MediatR;
 using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Results;
-using ${ns}.Application.Features.${singularName}.DTOs;
-using ${ns}.Application.Features.${singularName}.Mapping;
+using ${applicationFeatureNamespace(config, 'DTOs')};
+using ${applicationFeatureNamespace(config, 'Mapping')};
 
-namespace ${ns}.Application.Features.${singularName}.Commands.Restore;
+namespace ${applicationFeatureNamespace(config, 'Commands', 'Restore')};
 
 public sealed class Restore${singularName}CommandHandler
     : IRequestHandler<Restore${singularName}Command, Result<${singularName}Dto>>
@@ -284,30 +310,14 @@ public sealed class Restore${singularName}CommandHandler
         Restore${singularName}Command request,
         CancellationToken cancellationToken)
     {
-        var entity = await _repository.GetDeletedByIdAsync(request.Id, cancellationToken);
-        if (entity is null)
-        {
-            return Result.Failure<${singularName}Dto>(
-                Error.NotFound(
-                    "${singularName}.NotFound",
-                    $"Deleted ${singularName} '{request.Id}' was not found."));
-        }
-
-        await _repository.RestoreAsync(request.Id, cancellationToken);
-        entity.IsDeleted = false;
-        entity.DeletedAtUtc = null;
-        return Result.Success(${toDtoCall(config, 'entity')});
+${dapperRestoreBody(config, 'request.Id')}
     }
 }
 `;
 }
 
-/**
- * @param {object} config
- * @param {string} display
- */
 export function renderDapperLookupHandler(config, display) {
-  const { singularName, pluralName } = config.feature;
+  const { pluralName } = config.feature;
   const ns = config.projectName;
   void display;
 
@@ -316,7 +326,7 @@ using ${ns}.Application.Abstractions.Persistence;
 using ${ns}.Application.Common.Models;
 using ${ns}.Application.Common.Results;
 
-namespace ${ns}.Application.Features.${singularName}.Queries.Lookup;
+namespace ${applicationFeatureNamespace(config, 'Queries', 'Lookup')};
 
 public sealed class Lookup${pluralName}QueryHandler
     : IRequestHandler<Lookup${pluralName}Query, Result<IReadOnlyList<LookupItemDto>>>
@@ -337,8 +347,4 @@ public sealed class Lookup${pluralName}QueryHandler
     }
 }
 `;
-}
-
-export function usesDapperHandlers(config) {
-  return usesDapper(config.orm);
 }

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { CircleAlert } from "lucide-react";
 
 type ErrorStateProps = {
   title?: string;
@@ -14,11 +13,8 @@ export function ErrorState({
 }: ErrorStateProps) {
   return (
     <div className="ui-error" role="alert">
-      <span className="ui-card-icon">
-        <CircleAlert size={16} />
-      </span>
-      <h3>{title}</h3>
-      <p className="ui-note">{description}</p>
+      <h2>{title}</h2>
+      <p>{description}</p>
       {action}
     </div>
   );

@@ -1,0 +1,57 @@
+@using __PASCAL_NAME__.Web.Navigation
+@{
+    var title = ViewData["Title"] as string;
+    var links = GeneratedNavigation.For(User).ToList();
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@(title is null ? "__DISPLAY_NAME__" : $"{title} · __DISPLAY_NAME__")</title>
+    <link rel="icon" href="~/favicon.ico" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/app-shell.css" asp-append-version="true" />
+</head>
+<body class="ui-site">
+    <a href="#main" class="ui-skip">Skip to content</a>
+    <header class="ui-nav">
+        <div class="ui-nav-inner">
+            <a href="~/" class="ui-brand">__DISPLAY_NAME__</a>
+            <nav class="ui-nav-links" aria-label="Primary">
+                @foreach (var link in links)
+                {
+                    var isCurrent = Context.Request.Path.StartsWithSegments(link.Path);
+                    <a href="@Url.Content($"~{link.Path}")" class="ui-nav-link @(isCurrent ? "is-active" : "")" aria-current="@(isCurrent ? "page" : null)">@link.Label</a>
+                }
+            </nav>
+            <div class="ui-nav-actions">
+                <partial name="_AccountLinks" optional="true" />
+            </div>
+            <button type="button" class="ui-menu-btn" aria-expanded="false" aria-controls="menu" aria-label="Menu">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h16" /></svg>
+            </button>
+        </div>
+        <nav id="menu" class="ui-mobile-panel" aria-label="Menu">
+            @foreach (var link in links)
+            {
+                var isCurrent = Context.Request.Path.StartsWithSegments(link.Path);
+                <a href="@Url.Content($"~{link.Path}")" class="ui-nav-link @(isCurrent ? "is-active" : "")" aria-current="@(isCurrent ? "page" : null)">@link.Label</a>
+            }
+            <partial name="_AccountLinks" optional="true" />
+        </nav>
+    </header>
+    <main id="main" class="ui-site-main @(ViewData["MainClass"] ?? "ui-public")">
+        @RenderBody()
+    </main>
+    <footer class="ui-footer">
+        <div class="ui-footer-inner">
+            <p>&copy; @DateTime.UtcNow.Year __DISPLAY_NAME__</p>
+        </div>
+    </footer>
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js" defer></script>
+    <script src="~/js/site.js" asp-append-version="true" defer></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

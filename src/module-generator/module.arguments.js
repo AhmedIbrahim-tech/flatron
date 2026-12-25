@@ -1,4 +1,5 @@
 import { readPackageMeta } from '../cli/arguments.js';
+import { requireValue } from '../utils/flag-value.js';
 import {
   MODULE_GENERATOR_VERSION,
   listModuleIds,
@@ -6,13 +7,9 @@ import {
   MODULES,
 } from './module.registry.js';
 
-/**
- * @param {string[]} argv
- */
 export function parseModuleArguments(argv) {
   const args = argv.slice(2);
 
-  /** @type {Record<string, unknown>} */
   const options = {
     moduleName: undefined,
     dryRun: false,
@@ -92,19 +89,6 @@ export function parseModuleArguments(argv) {
   }
 
   return options;
-}
-
-/**
- * @param {string[]} args
- * @param {number} index
- * @param {string} flag
- */
-function requireValue(args, index, flag) {
-  const value = args[index + 1];
-  if (!value || value.startsWith('-')) {
-    throw new Error(`Missing value for ${flag}.`);
-  }
-  return value;
 }
 
 export function printModuleHelp() {

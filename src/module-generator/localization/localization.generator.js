@@ -1,23 +1,23 @@
+import { insertBeforeRun, prependUsing } from '../../feature-generator/backend/source-text.js';
 import {
   finalizePlan,
-  paths,
+  modulePaths,
+  isNext,
   isReact,
+  isMinimalApi,
+  minimalApiProgramUpdate,
   dbSetUpdates,
   moduleRegistrationFile,
-  reactDashboardNavUpdate,
   routerUpdate,
 } from '../modules-orchestrator-helpers.js';
+import { reactDashboardNavUpdate } from '../../feature-generator/frontend/react/react-registries.js';
+import { viteDashboardRouteUpdate } from '../../feature-generator/frontend/react/vite-feature.generator.js';
 
-/**
- * @param {object} config
- */
 export function planLocalizationModule(config) {
+  const paths = modulePaths(config.manifest);
   const ns = config.projectName;
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
-  /** @type {{ method: string, namespace: string }[]} */
   const registrations = [];
 
   files.push({
@@ -37,9 +37,9 @@ public sealed class Language
 `,
   });
 
-  registryUpdates.push(...dbSetUpdates(ns, 'Language', 'Languages'));
+  registryUpdates.push(...dbSetUpdates(config, 'Language', 'Languages'));
   registryUpdates.push(
-    routerUpdate(ns, 'Languages', 'Languages', [
+    routerUpdate(config, 'Languages', 'Languages', [
       { name: 'Root' },
       { name: 'Lookup', suffix: '/Lookup' },
       { name: 'ById', suffix: '/{id:guid}' },
@@ -130,15 +130,82 @@ public static class LanguageSeeder
             IsActive = true,
             SortOrder = 0,
         });
+        db.Set<Language>().Add(new Language
+        {
+            Code = "ar",
+            Name = "Arabic",
+            NativeName = "العربية",
+            IsDefault = false,
+            IsActive = true,
+            SortOrder = 1,
+        });
         await db.SaveChangesAsync(ct);
     }
 }
 `,
   });
 
-  files.push({
-    relativePath: paths.api('Controllers', 'LanguagesController.cs'),
-    contents: `using Microsoft.AspNetCore.Mvc;
+  registryUpdates.push({
+    relativePath: paths.api('Program.cs'),
+    update: (existing) =>
+      insertBeforeRun(
+        prependUsing(existing, `using ${ns}.Infrastructure.Localization;`),
+        'await LanguageSeeder.SeedAsync(app.Services);',
+      ),
+  });
+
+  if (isMinimalApi(config)) {
+    files.push({
+      relativePath: paths.api('Endpoints', 'Languages', 'LanguageEndpoints.cs'),
+      contents: `using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using ${ns}.API.Contracts;
+using ${ns}.Application.Abstractions.Persistence;
+using ${ns}.Application.Common.Models;
+using ${ns}.Domain.Entities;
+
+namespace ${ns}.API.Endpoints.Languages;
+
+public static class LanguageEndpoints
+{
+    public static IEndpointRouteBuilder MapLanguageEndpoints(this IEndpointRouteBuilder app)
+    {
+        app.MapGet(Router.Languages.Lookup, async (IApplicationDbContext db, CancellationToken ct) =>
+        {
+            var items = await db.Set<Language>().AsNoTracking()
+                .Where(l => l.IsActive)
+                .OrderBy(l => l.SortOrder)
+                .Select(l => new LookupItemDto { Id = l.Id, DisplayName = l.NativeName })
+                .Take(100)
+                .ToListAsync(ct);
+            return Results.Ok(items);
+        })
+        .WithTags("Languages");
+
+        app.MapGet(Router.Languages.Root, async (IApplicationDbContext db, CancellationToken ct) =>
+        {
+            var items = await db.Set<Language>().AsNoTracking()
+                .OrderBy(l => l.SortOrder)
+                .ToListAsync(ct);
+            return Results.Ok(items);
+        })
+        .WithTags("Languages");
+
+        return app;
+    }
+}
+`,
+    });
+
+    registryUpdates.push(
+      minimalApiProgramUpdate(config, 'Languages', 'app.MapLanguageEndpoints();'),
+    );
+  } else {
+    files.push({
+      relativePath: paths.api('Controllers', 'LanguagesController.cs'),
+      contents: `using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ${ns}.API.Contracts;
 using ${ns}.Application.Abstractions.Persistence;
@@ -176,7 +243,8 @@ public sealed class LanguagesController : ApiControllerBase
     }
 }
 `,
-  });
+    });
+  }
 
   files.push({
     relativePath: paths.application('Common', 'Models', 'LookupItemDto.cs'),
@@ -192,7 +260,7 @@ public sealed record LookupItemDto
   });
 
   const { file: registrationFile, registration } = moduleRegistrationFile({
-    projectName: ns,
+    config,
     moduleName: 'Localization',
     usings: [
       `using ${ns}.Application.Abstractions.Localization;`,
@@ -211,12 +279,17 @@ public sealed record LookupItemDto
       relativePath: paths.reactModule('languages', 'pages', 'LanguagesPage.tsx'),
       writeMode: 'ifMissing',
       contents: `"use client";
+
+import { PageHeader } from "@/shared/components/common/PageHeader";
+
 export default function LanguagesPage() {
   return (
-    <main className="mx-auto max-w-5xl px-6 py-10">
-      <h1 className="text-2xl font-semibold text-zinc-900">Languages</h1>
-      <p className="mt-2 text-sm text-zinc-600">Manage active content languages. Default language is resolved from configuration, not hardcoded.</p>
-    </main>
+    <div className="ui-page">
+      <PageHeader
+        title="Languages"
+        description="Content languages come from the application configuration."
+      />
+    </div>
   );
 }
 `,
@@ -229,6 +302,22 @@ export default function LanguagesPage() {
         href: '/dashboard/languages',
       }),
     });
+    if (isNext(config)) {
+      files.push({
+        relativePath: paths.client('app', '(dashboard)', 'dashboard', 'languages', 'page.tsx'),
+        writeMode: 'ifMissing',
+        contents: 'export { default } from "@/modules/languages/pages/LanguagesPage";\n',
+      });
+    } else {
+      registryUpdates.push({
+        relativePath: paths.client('app', 'router', 'generated-routes.tsx'),
+        update: viteDashboardRouteUpdate({
+          component: 'LanguagesPage',
+          from: '@/modules/languages/pages/LanguagesPage',
+          path: '/dashboard/languages',
+        }),
+      });
+    }
   }
 
   return finalizePlan({

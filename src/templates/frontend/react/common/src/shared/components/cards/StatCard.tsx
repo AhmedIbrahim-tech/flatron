@@ -9,15 +9,13 @@ type StatCardProps = {
 
 export function StatCard({ label, value, hint, icon: Icon }: StatCardProps) {
   return (
-    <article className="ui-card ui-stat">
-      {Icon ? (
-        <span className="ui-card-icon">
-          <Icon size={16} />
-        </span>
-      ) : null}
-      <span>{label}</span>
-      <strong>{value}</strong>
-      {hint ? <span>{hint}</span> : null}
-    </article>
+    <dl className="ui-stat">
+      <dt>
+        {Icon ? <Icon size={16} aria-hidden="true" /> : null}
+        {label}
+      </dt>
+      <dd>{value}</dd>
+      {hint ? <dd className="ui-note">{hint}</dd> : null}
+    </dl>
   );
 }

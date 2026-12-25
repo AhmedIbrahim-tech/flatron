@@ -2,10 +2,11 @@
 
 import { useEffect } from "react";
 import { useCategoriesController } from "../hooks/useCategoriesController";
+import { AppLink } from "@/app/navigation/app-link";
 import { PageHeader } from "@/shared/components/common/PageHeader";
-import { EmptyState } from "@/shared/components/empty-state/EmptyState";
 import { ErrorState } from "@/shared/components/empty-state/ErrorState";
 import { LoadingState } from "@/shared/components/loaders/LoadingState";
+import { formatDate } from "@/shared/utils/format";
 
 export default function CategoryDetailsPage({ id }: { id: string }) {
   const { selected, status, error, loadById } = useCategoriesController();
@@ -17,47 +18,39 @@ export default function CategoryDetailsPage({ id }: { id: string }) {
   }, [id, loadById]);
 
   return (
-    <main className="ui-container ui-page" style={{ paddingTop: "2.5rem", paddingBottom: "3.5rem" }}>
+    <div className="ui-page ui-sample">
       <PageHeader
-        title={selected?.name ?? "Category details"}
-        description="Inspect a single category returned by GET /api/v1/categories/{id}."
+        title={selected?.name ?? "Category"}
         actions={
-          <>
-            <a href="/dashboard/category" className="ui-btn ui-btn-ghost">
-              Back to list
-            </a>
-            {id ? (
-              <a href={`/dashboard/category/${id}/edit`} className="ui-btn ui-btn-primary">
-                Edit category
-              </a>
-            ) : null}
-          </>
+          <AppLink href={`/dashboard/category/${id}/edit`} className="ui-btn ui-btn-ghost">
+            Edit category
+          </AppLink>
         }
       />
-
-      {status === "failed" && error ? <ErrorState description={error} /> : null}
-      {status === "loading" ? <LoadingState description="Loading category…" /> : null}
-
-      {!selected && status !== "loading" ? (
-        <EmptyState title="Category not loaded" description="Load the list and open a category, or check the id in the URL." />
+      {status === "failed" && error ? (
+        <ErrorState
+          title="This category could not be loaded"
+          description={error}
+          action={
+            <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
+              Back to categories
+            </AppLink>
+          }
+        />
       ) : selected ? (
-        <article className="ui-card">
-          <dl className="ui-list" style={{ margin: 0 }}>
-            <div>
-              <dt className="ui-note">Name</dt>
-              <dd style={{ margin: "0.2rem 0 0.9rem" }}>{selected.name}</dd>
-            </div>
-            <div>
-              <dt className="ui-note">Description</dt>
-              <dd style={{ margin: "0.2rem 0 0.9rem" }}>{selected.description || "—"}</dd>
-            </div>
-            <div>
-              <dt className="ui-note">Created</dt>
-              <dd style={{ margin: "0.2rem 0 0" }}>{selected.createdAtUtc || "—"}</dd>
-            </div>
-          </dl>
-        </article>
-      ) : null}
-    </main>
+        <dl className="ui-facts">
+          <div>
+            <dt>Description</dt>
+            <dd>{selected.description || "—"}</dd>
+          </div>
+          <div>
+            <dt>Added</dt>
+            <dd>{formatDate(selected.createdAtUtc)}</dd>
+          </div>
+        </dl>
+      ) : (
+        <LoadingState title="Loading category…" />
+      )}
+    </div>
   );
 }

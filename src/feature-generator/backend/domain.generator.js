@@ -6,15 +6,10 @@ import {
 import { planEnumFiles } from './enum.generator.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
 
-/**
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string, conflict?: object }[]}
- */
 export function planDomainFiles(config) {
   const { singularName } = config.feature;
   const groups = groupFields(config.fields);
 
-  /** @type {{ relativePath: string, contents: string, writeMode?: string, conflict?: object }[]} */
   const files = [
     {
       relativePath: getBackendFilePath(config, 'Domain', 'Entities', `${singularName}.cs`),
@@ -22,23 +17,15 @@ export function planDomainFiles(config) {
     },
   ];
 
-  // Enum types live under Domain/Enums and are only written when missing.
   files.push(...planEnumFiles(config));
 
   return files;
 }
 
-/**
- * Scalar, enum, FK, and navigation properties live on the entity.
- *
- * @param {object} config
- * @param {ReturnType<typeof groupFields>} groups
- */
 function renderEntity(config, groups) {
   const { singularName } = config.feature;
   const ns = config.projectName;
 
-  /** @type {string[]} */
   const lines = [];
 
   for (const field of groups.scalar) {
@@ -93,19 +80,12 @@ ${body}
 `;
 }
 
-/**
- * @param {object} field
- */
 function scalarProperty(field) {
   const type = toCSharpType(field);
   const init = csharpDefaultInitializer(field);
   return `    public ${type} ${field.name} { get; set; }${init}`;
 }
 
-/**
- * @param {string} name
- * @param {boolean} nullable
- */
 function foreignKeyProperty(name, nullable) {
   const type = nullable ? 'Guid?' : 'Guid';
   return `    public ${type} ${name} { get; set; }`;

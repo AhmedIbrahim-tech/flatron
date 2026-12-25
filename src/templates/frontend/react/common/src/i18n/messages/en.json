@@ -1,0 +1,12 @@
+{
+  "home": {
+    "title": "__DISPLAY_NAME__",
+    "description": "Browse the published records, or sign in to manage them.",
+    "ctaPrimary": "Open dashboard",
+    "ctaSecondary": "Sign in"
+  },
+  "category": {
+    "title": "Categories",
+    "description": "Organize products into named categories with a short description."
+  }
+}

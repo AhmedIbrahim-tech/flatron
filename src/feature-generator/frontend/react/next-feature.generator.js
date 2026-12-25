@@ -1,12 +1,17 @@
-import { describeField } from './field-view.js';
+import {
+  arrangeFields,
+  describeField,
+  detailImports,
+  displayImports,
+  recordFields,
+  renderDetails,
+  renderRecord,
+} from './field-view.js';
 import { getFrontendFilePath } from '../../../utils/project-paths.js';
 import { frontendSourceName } from '../emit-language.js';
 
-/**
- * Plan the Next.js App Router files that wrap a React feature module.
- * @param {object} config
- * @returns {{ relativePath: string, contents: string }[]}
- */
+const SAMPLE_PUBLIC_PAGE = 'export { default } from "@/modules/category/pages/CategoriesPage";';
+
 export function planNextFeatureFiles(config) {
   const {
     singularName: Singular,
@@ -18,7 +23,6 @@ export function planNextFeatureFiles(config) {
   const surface = config.surface ?? { dashboard: true, public: false };
   const src = (name) => frontendSourceName(config, name);
 
-  /** @type {{ relativePath: string, contents: string }[]} */
   const files = [];
 
   if (surface.dashboard) {
@@ -62,22 +66,18 @@ export function planNextFeatureFiles(config) {
     files.push({
       relativePath: publicBase(src('page.tsx')),
       contents: renderPublicListPage(config),
+      replacesSample: SAMPLE_PUBLIC_PAGE,
     });
 
-    if (ops.getById) {
-      files.push({
-        relativePath: publicBase('[id]', src('page.tsx')),
-        contents: renderPublicDetailPage(config),
-      });
-    }
+    files.push({
+      relativePath: publicBase('[id]', src('page.tsx')),
+      contents: renderPublicDetailPage(config),
+    });
   }
 
   return files;
 }
 
-/**
- * @param {object} config
- */
 function renderServerService(config) {
   const {
     singularName: Singular,
@@ -85,13 +85,11 @@ function renderServerService(config) {
   } = config.feature;
   const ops = config.operations;
 
-  /** @type {string[]} */
   const typeImports = [Singular];
   if (ops.search || ops.list) {
     typeImports.push(`${Singular}SearchRequest`);
   }
 
-  /** @type {string[]} */
   const methods = [];
 
   if (ops.search || ops.list) {
@@ -138,108 +136,126 @@ ${methods.join('\n\n')}
 `;
 }
 
-/**
- * @param {object} config
- */
+function typesModule({ kebabPluralName, camelName }) {
+  return `@/modules/${kebabPluralName}/types/${camelName}.types`;
+}
+
 function renderPublicListPage(config) {
-  const {
-    singularName: Singular,
-    pluralName: Plural,
-    camelName: camel,
-    kebabPluralName: kebabPlural,
-  } = config.feature;
+  const { pluralName: Plural, camelName: camel, kebabPluralName: kebabPlural } = config.feature;
   const enPlural = config.labels?.enPlural ?? Plural;
-  const fields = (config.fields ?? []).slice(0, 3).map((field) => describeField(field));
-  const ops = config.operations;
+  const plural = enPlural.toLowerCase();
+  const view = arrangeFields((config.fields ?? []).map((field) => describeField(field)));
+  const enSingular = config.labels?.enSingular ?? config.feature.singularName;
+  const { search: hasSearch, pagination: hasPager } = config.operations;
+  const params = [...(hasPager ? ['page'] : []), ...(hasSearch ? ['search'] : [])];
+  const readParam = {
+    page: '  const page = Math.max(1, Math.trunc(Number(query.page)) || 1);',
+    search: '  const searchTerm = String(query.search ?? "").trim();',
+  };
+  const setup = [
+    ...(params.length > 0 ? ['  const query = await searchParams;', ...params.map((name) => readParam[name])] : []),
+    `  const result = await ${camel}ServerService
+    .search({ page: ${hasPager ? 'page' : '1'}, pageSize: ${hasPager ? 10 : 100}${hasSearch ? ', searchTerm: searchTerm || null' : ''} })
+    .catch(() => null);
+  const items = result?.data ?? [];`,
+    ...(hasPager
+      ? [
+          `  const pageHref = (target: number) => ({
+    pathname: "/${kebabPlural}",
+    query: { page: target${hasSearch ? ', ...(searchTerm ? { search: searchTerm } : {})' : ''} },
+  });`,
+        ]
+      : []),
+  ];
 
-  const cells = fields
-    .map(
-      (field) =>
-        `            <div>
-              <dt className="text-xs uppercase tracking-wide text-zinc-500">${field.publicLabel}</dt>
-              <dd className="mt-1 text-sm text-zinc-900">
-                ${field.publicValue}
-              </dd>
-            </div>`,
-    )
-    .join('\n');
-
-  const detailLink = ops.getById
-    ? `          <a
-            href={\`/${kebabPlural}/\${item.id}\`}
-            className="mt-4 inline-block text-sm text-zinc-900 underline"
-          >
-            View details
-          </a>`
+  const searchForm = hasSearch
+    ? `
+      <form action="/${kebabPlural}" className="ui-toolbar" role="search">
+        <div className="ui-searchbox">
+          <input
+            key={searchTerm}
+            type="search"
+            name="search"
+            aria-label="Search ${plural}"
+            placeholder="Search ${plural}"
+            defaultValue={searchTerm}
+            className="ui-input"
+          />
+          <button type="submit" className="ui-btn ui-btn-ghost">
+            Search
+          </button>
+        </div>
+      </form>`
     : '';
-
-  const loadCall =
-    ops.search || ops.list
-      ? `  const result = await ${camel}ServerService.search({
-    page: 1,
-    pageSize: 20,
-  });
-  const items = result.data;`
-      : `  const items: ${Singular}[] = [];`;
-
-  const enumOptionConsts = Array.from(
-    new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean)),
-  );
-  const enumOptionImport =
-    enumOptionConsts.length > 0
-      ? `import { ${enumOptionConsts.join(', ')} } from "@/modules/${kebabPlural}/types/${camel}.types";\n`
-      : '';
-
-  const typeImport = !(ops.search || ops.list)
-    ? `import type { ${Singular} } from "@/modules/${kebabPlural}/types/${camel}.types";\n`
+  const pageLink = (flag, target, label) => `          {result.${flag} ? (
+            <Link href={pageHref(page ${target} 1)} className="ui-btn ui-btn-ghost">
+              ${label}
+            </Link>
+          ) : null}`;
+  const pager = hasPager
+    ? `
+      {result ? (
+        <PagerFrame pagination={result}>
+${pageLink('hasPreviousPage', '-', 'Previous')}
+${pageLink('hasNextPage', '+', 'Next')}
+        </PagerFrame>
+      ) : null}`
+    : '';
+  const noMatches = hasSearch
+    ? `searchTerm ? (
+        <EmptyState
+          title="No matches"
+          description={\`No ${plural} match “\${searchTerm}”.\`}
+          action={
+            <Link href="/${kebabPlural}" className="ui-btn ui-btn-ghost">
+              Clear search
+            </Link>
+          }
+        />
+      ) : `
+    : '';
+  const props = params.length > 0
+    ? `{
+  searchParams,
+}: {
+  searchParams: Promise<{ ${params.map((name) => `${name}?: string | string[]`).join('; ')} }>;
+}`
     : '';
 
   return `import Link from "next/link";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${enumOptionImport}${typeImport}
-export default async function ${Plural}PublicPage() {
-${loadCall}
+import { EmptyState } from "@/shared/components/empty-state/EmptyState";
+${hasPager ? 'import { PagerFrame } from "@/shared/components/Pager";\n' : ''}${displayImports(recordFields(view), typesModule(config.feature))}
+export default async function ${Plural}PublicPage(${props}) {
+${setup.join('\n')}
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-4xl flex-col gap-8 px-6 py-16">
-      <header>
-        <p className="text-sm text-zinc-500">
-          <Link href="/" className="underline">
-            Home
-          </Link>
+    <div className="ui-public">
+      <header className="ui-public-header">
+        <h1>${enPlural}</h1>
+      </header>${searchForm}
+      {!result ? (
+        <p className="ui-alert" role="alert">
+          ${enPlural} could not be loaded. Reload the page to try again.
         </p>
-        <h1 className="mt-4 text-4xl font-semibold text-zinc-900">${enPlural}</h1>
-        <p className="mt-2 text-zinc-600">
-          Browse published ${enPlural.toLowerCase()}.
-        </p>
-      </header>
-
-      {items.length === 0 ? (
-        <p className="text-sm text-zinc-600">No ${enPlural.toLowerCase()} available.</p>
-      ) : (
-        <ul className="flex flex-col gap-4">
+      ) : items.length > 0 ? (
+        <ul className="ui-records">
           {items.map((item) => (
-            <li
-              key={item.id}
-              className="border-b border-zinc-200 pb-4 last:border-b-0"
-            >
-              <dl className="grid gap-3 sm:grid-cols-3">
-${cells}
-              </dl>
-${detailLink}
-            </li>
+${renderRecord(view, {
+  link: (text) => `<Link href={\`/${kebabPlural}/\${item.id}\`}>${text}</Link>`,
+  singular: enSingular,
+})}
           ))}
         </ul>
-      )}
-    </main>
+      ) : ${noMatches}(
+        <EmptyState title="No ${plural} yet" description="Published ${plural} will appear here." />
+      )}${pager}
+    </div>
   );
 }
 `;
 }
 
-/**
- * @param {object} config
- */
 function renderPublicDetailPage(config) {
   const {
     singularName: Singular,
@@ -250,64 +266,44 @@ function renderPublicDetailPage(config) {
   const enPlural = config.labels?.enPlural ?? config.feature.pluralName;
   const fields = (config.fields ?? []).map((field) => describeField(field));
 
-  const rows = fields
-    .map(
-      (field) =>
-        `        <div>
-          <dt className="text-sm text-zinc-500">${field.publicLabel}</dt>
-          <dd className="mt-1 text-base text-zinc-900">
-            ${field.publicValue}
-          </dd>
-        </div>`,
-    )
-    .join('\n');
-
-  const enumOptionConsts = Array.from(
-    new Set(fields.map((field) => field.publicNeedsOptions).filter(Boolean)),
-  );
-  const enumOptionImport =
-    enumOptionConsts.length > 0
-      ? `import { ${enumOptionConsts.join(', ')} } from "@/modules/${kebabPlural}/types/${camel}.types";\n`
-      : '';
-
   return `import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ${camel}ServerService } from "@/modules/${kebabPlural}/services/${camel}.server.service";
-${enumOptionImport}
+${detailImports(fields, typesModule(config.feature))}
 type ${Singular}DetailPageProps = {
   params: Promise<{ id: string }>;
 };
+
+async function load${Singular}(id: string) {
+  try {
+    return await ${camel}ServerService.getById(id);
+  } catch (error) {
+    if (error instanceof Error && "status" in error && error.status === 404) {
+      notFound();
+    }
+    return null;
+  }
+}
 
 export default async function ${Singular}PublicDetailPage({
   params,
 }: ${Singular}DetailPageProps) {
   const { id } = await params;
-
-  const item = await ${camel}ServerService.getById(id).catch(() => null);
-
-  if (!item) {
-    notFound();
-  }
+  const item = await load${Singular}(id);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-8 px-6 py-16">
-      <header>
-        <p className="text-sm text-zinc-500">
-          <Link href="/${kebabPlural}" className="underline">
-            ${enPlural}
-          </Link>
+    <div className="ui-public">
+      <Link href="/${kebabPlural}" className="ui-back">
+        All ${enPlural.toLowerCase()}
+      </Link>
+      {item ? (
+${renderDetails(arrangeFields(fields), enSingular)}
+      ) : (
+        <p className="ui-alert" role="alert">
+          This ${enSingular.toLowerCase()} could not be loaded. Reload the page to try again.
         </p>
-        <h1 className="mt-4 text-4xl font-semibold text-zinc-900">${enSingular}</h1>
-      </header>
-
-      <dl className="flex flex-col gap-4">
-${rows}
-        <div>
-          <dt className="text-sm text-zinc-500">Created</dt>
-          <dd className="mt-1 text-base text-zinc-900">{item.createdAtUtc}</dd>
-        </div>
-      </dl>
-    </main>
+      )}
+    </div>
   );
 }
 `;

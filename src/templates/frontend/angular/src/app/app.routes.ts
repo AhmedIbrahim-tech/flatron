@@ -16,22 +16,22 @@ export const routes: Routes = [
   {
     path: "",
     component: WebsiteLayoutComponent,
-    children: [{ path: "", component: HomePageComponent }, ...generatedWebsiteRoutes],
+    children: [{ path: "", title: "__DISPLAY_NAME__", component: HomePageComponent }, ...generatedWebsiteRoutes],
   },
   {
     path: "",
     component: AuthLayoutComponent,
     children: [
-      { path: "login", component: LoginPageComponent },
-      { path: "register", component: RegisterPageComponent },
-      { path: "forgot-password", component: ForgotPasswordPageComponent },
+      { path: "login", title: "Sign in", component: LoginPageComponent },
+      { path: "register", title: "Create account", component: RegisterPageComponent },
+      { path: "forgot-password", title: "Reset password", component: ForgotPasswordPageComponent },
     ],
   },
   {
     path: "dashboard",
     component: DashboardLayoutComponent,
     children: [
-      { path: "", component: DashboardPageComponent },
+      { path: "", title: "Overview", component: DashboardPageComponent },
       ...generatedDashboardRoutes,
     ],
   },

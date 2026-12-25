@@ -5,50 +5,67 @@ import { validateProjectName, validatePackageManager } from '../utils/validation
 import { GenerationError } from '../utils/errors.js';
 import { defaultFrontendSelection, resolveFrontendSelection } from '../models/frontend.js';
 import { defaultBackendSelection, assertBackendCompatibility } from '../models/backend.js';
-import { loadUserPreferences, saveUserPreferences } from '../utils/user-preferences.js';
-import { validateCompatibility } from './validate-options.js';
+import { loadUserPreferences } from '../utils/user-preferences.js';
+import { validateCompatibility, validateFlagUsage } from './validate-options.js';
+import { assertModulesCompatible, resolveProjectModules } from '../module-generator/project-modules.js';
 import { normalizeBackendOptions, normalizeFrontendOptions } from './normalize-options.js';
 
-/**
- * Checks if the user supplied explicit configuration flags on the CLI.
- * @param {Record<string, unknown>} parsed
- */
 function hasExplicitConfig(parsed) {
   const flags = parsed._explicitFlags;
-  if (!flags || !(flags instanceof Set)) return false;
-  for (const flag of flags) {
-    if (
-      flag !== '--output' &&
-      flag !== '--save-defaults' &&
-      flag !== '--package-manager' &&
-      flag !== '-p' &&
-      flag !== '-o' &&
-      flag !== '--verbose'
-    ) {
-      return true;
+  if (flags && flags instanceof Set) {
+    for (const flag of flags) {
+      if (
+        flag !== '--output' &&
+        flag !== '--save-defaults' &&
+        flag !== '--package-manager' &&
+        flag !== '-p' &&
+        flag !== '-o' &&
+        flag !== '--verbose'
+      ) {
+        return true;
+      }
     }
+    return false;
   }
-  return false;
+
+  return Boolean(
+    parsed.mode !== undefined ||
+    parsed.backendType !== undefined ||
+    parsed.presentation !== undefined ||
+    parsed.architecture !== undefined ||
+    parsed.mapping !== undefined ||
+    parsed.orm !== undefined ||
+    parsed.database !== undefined ||
+    parsed.db !== undefined ||
+    parsed.auth !== undefined ||
+    parsed.authMode !== undefined ||
+    parsed.logging !== undefined ||
+    parsed.backgroundJobs !== undefined ||
+    parsed.realtime !== undefined ||
+    parsed.frontend !== undefined ||
+    parsed.frontendLibrary !== undefined ||
+    parsed.frontendTooling !== undefined ||
+    parsed.reactFramework !== undefined ||
+    parsed.backend !== undefined ||
+    parsed.frontendEnabled !== undefined
+  );
 }
 
 
-/**
- * @param {Record<string, unknown>} parsed
- */
 export async function resolveOptions(parsed) {
   const projectNameResult = await resolveProjectName(parsed);
   const names = projectNameResult.names;
 
-  // Pre-validate any explicitly supplied CLI flag combinations
-  const preCheckBackend = normalizeBackendOptions(parsed, parsed.mode ?? 'fullstack');
+  const preCheckMode = parsed.mode ?? (parsed.backend === false ? 'frontend-only' : parsed.frontendEnabled === false ? 'backend-only' : 'fullstack');
+  validateFlagUsage(parsed, preCheckMode);
+  const preCheckBackend = normalizeBackendOptions(parsed, preCheckMode);
   const preCheckFrontend = normalizeFrontendOptions(parsed);
   validateCompatibility({
-    mode: parsed.mode ?? (parsed.backend === false ? 'frontend-only' : parsed.frontendEnabled === false ? 'backend-only' : 'fullstack'),
+    mode: preCheckMode,
     backend: { ...preCheckBackend, enabled: parsed.backend !== false },
     frontend: { ...preCheckFrontend, enabled: parsed.frontendEnabled !== false },
   });
 
-  // Check for saved developer preferences
   const savedPreferences = loadUserPreferences();
   let preferencesAction = 'fresh';
 
@@ -67,16 +84,14 @@ export async function resolveOptions(parsed) {
     preferencesAction = 'use-saved';
   }
 
-  // 1. Project Mode
   const mode = await resolveCreationMode(parsed, preferencesAction, savedPreferences);
   const backendEnabled = mode === 'fullstack' || mode === 'backend-only';
   const frontendEnabled = mode === 'fullstack' || mode === 'frontend-only';
 
-  // 2. Setup Mode: Recommended Defaults vs Customize
   const setupMode = await resolveSetupMode(parsed, preferencesAction, savedPreferences, hasFlags);
 
-  let backend = null;
-  let frontend = { enabled: false, library: null, framework: null };
+  let backend;
+  let frontend;
 
   if (setupMode === 'recommended' && preferencesAction !== 'use-saved' && !hasFlags) {
     let targetFrontend = defaultFrontendSelection('next');
@@ -125,29 +140,22 @@ export async function resolveOptions(parsed) {
       ? { ...defaultFrontendSelection(), ...(savedPreferences.frontend ?? {}) }
       : { enabled: false };
   } else {
-    // Customization / Hybrid / Flag-driven Mode
     backend = backendEnabled ? await resolveCustomBackend(parsed, mode, savedPreferences) : null;
     frontend = frontendEnabled ? await resolveCustomFrontend(parsed) : { enabled: false };
   }
 
-  // Package manager selection if frontend is enabled
   const packageManager = frontend.enabled
-    ? await resolvePackageManager(parsed, savedPreferences?.packageManager)
+    ? preferencesAction === 'use-saved' && savedPreferences?.packageManager && !parsed.packageManager
+      ? savedPreferences.packageManager
+      : await resolvePackageManager(parsed, savedPreferences?.packageManager)
     : (parsed.packageManager ?? DEFAULT_OPTIONS.packageManager);
 
-  // V4 module options compatibility
-  const modules = {
-    auth: Boolean(parsed.authFlag ?? (backend?.authentication && backend.authentication !== 'none')),
-    users: Boolean(parsed.users),
-    permissions: Boolean(parsed.permissions),
-    audit: Boolean(parsed.audit),
-    notifications: Boolean(parsed.notifications),
-    localization: Boolean(parsed.localization ?? frontend.localization),
-    richText: Boolean(parsed.richText),
-    dashboard: Boolean(parsed.dashboard ?? frontend.enabled),
-    defaultRole: 'User',
-    roles: ['Admin', 'Editor', 'User'],
-  };
+  const { modules, skipped: skippedModules } = resolveProjectModules({
+    parsed,
+    mode,
+    backend: backend ? { ...backend, enabled: true } : { enabled: false },
+    frontend,
+  });
 
   const options = {
     ...names,
@@ -164,13 +172,18 @@ export async function resolveOptions(parsed) {
     dashboard: Boolean(frontend.enabled),
     realtime: backend?.realtime === 'signalr' || frontend?.realtime === 'signalr',
     modules,
+    skippedModules,
     defaultRole: 'User',
     roles: ['Admin', 'Editor', 'User'],
     saveDefaults: parsed.saveDefaults,
     verbose: Boolean(parsed.verbose),
   };
 
-  // Final compatibility validation
+  if (options.backend.enabled) {
+    options.backend.swagger = parsed.swagger !== false;
+    options.backend.healthChecks = parsed.healthChecks !== false;
+  }
+
   validateCompatibility({
     mode,
     backend: options.backend,
@@ -180,8 +193,8 @@ export async function resolveOptions(parsed) {
   if (options.backend?.enabled) {
     assertBackendCompatibility(options.backend);
   }
+  assertModulesCompatible(options);
 
-  // Final confirmation summary before generation
   if (!parsed.yes) {
     printGenerationSummary(options);
     const generateConfirmed = await confirm({
@@ -197,11 +210,6 @@ export async function resolveOptions(parsed) {
   return options;
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- * @param {string} preferencesAction
- * @param {object | null} savedPreferences
- */
 async function resolveCreationMode(parsed, preferencesAction, savedPreferences) {
   if (parsed.mode) {
     return parsed.mode;
@@ -229,12 +237,6 @@ async function resolveCreationMode(parsed, preferencesAction, savedPreferences) 
   });
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- * @param {string} preferencesAction
- * @param {object | null} savedPreferences
- * @param {boolean} [hasFlags]
- */
 async function resolveSetupMode(parsed, preferencesAction, savedPreferences, hasFlags = false) {
   if (parsed.setupMode) {
     return parsed.setupMode;
@@ -261,9 +263,6 @@ async function resolveSetupMode(parsed, preferencesAction, savedPreferences, has
   });
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- */
 async function resolveFrontendLibrary(parsed) {
   if (parsed.frontend || parsed.frontendLibrary) {
     return parsed.frontend ?? parsed.frontendLibrary;
@@ -281,9 +280,6 @@ async function resolveFrontendLibrary(parsed) {
   });
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- */
 async function resolveReactFramework(parsed) {
   if (parsed.frontendTooling || parsed.reactFramework) {
     return parsed.frontendTooling ?? parsed.reactFramework;
@@ -301,18 +297,11 @@ async function resolveReactFramework(parsed) {
   });
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- * @param {string} [mode]
- * @param {object | null} [savedPreferences]
- */
 async function resolveCustomBackend(parsed, mode = 'backend-only', savedPreferences = null) {
   const norm = normalizeBackendOptions(parsed, mode);
 
   if (parsed.yes) {
-    const presentation = mode === 'fullstack'
-      ? 'controllers'
-      : (norm.presentation ?? DEFAULT_OPTIONS.presentation);
+    const presentation = norm.presentation ?? DEFAULT_OPTIONS.presentation;
 
     const defaultAuth = (presentation === 'mvc' || presentation === 'razor-pages')
       ? 'identity'
@@ -405,7 +394,8 @@ async function resolveCustomBackend(parsed, mode = 'backend-only', savedPreferen
     ],
   }));
 
-  const realtime = norm.realtime ?? (await select({
+  const isWebApp = presentation === 'mvc' || presentation === 'razor-pages';
+  const realtime = norm.realtime ?? (isWebApp ? 'none' : await select({
     message: 'Real Time Communication:',
     choices: [
       { name: 'None', value: 'none' },
@@ -450,10 +440,6 @@ async function resolveCustomBackend(parsed, mode = 'backend-only', savedPreferen
   };
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- * @param {object} [baseFrontend]
- */
 async function resolveCustomFrontend(parsed, baseFrontend) {
   const norm = normalizeFrontendOptions(parsed);
   const library = norm.library ?? baseFrontend?.library ?? (await resolveFrontendLibrary(parsed));
@@ -467,14 +453,7 @@ async function resolveCustomFrontend(parsed, baseFrontend) {
         { name: 'None', value: 'none' },
       ],
     }));
-    const componentSystem = norm.componentSystem ?? (parsed.yes ? 'none' : await select({
-      message: 'UI Library:',
-      choices: [
-        { name: 'Angular Material', value: 'angular-material' },
-        { name: 'Ant Design Angular', value: 'antd-angular' },
-        { name: 'None', value: 'none' },
-      ],
-    }));
+    const componentSystem = norm.componentSystem ?? 'none';
     const localization = norm.localization !== undefined ? norm.localization : (parsed.yes ? true : await confirm({
       message: 'Include UI localization foundation (en/ar, RTL/LTR)?',
       default: true,
@@ -502,7 +481,6 @@ async function resolveCustomFrontend(parsed, baseFrontend) {
     };
   }
 
-  // React Customization
   const framework = norm.framework ?? baseFrontend?.framework ?? (await resolveReactFramework(parsed));
 
   if (parsed.yes) {
@@ -572,7 +550,6 @@ async function resolveCustomFrontend(parsed, baseFrontend) {
     ],
   }));
 
-  // Component System (Filter shadcn/ui out if Bootstrap is selected)
   let componentChoices = [
     { name: 'Material UI (MUI)', value: 'mui' },
     { name: 'Ant Design', value: 'antd' },
@@ -611,9 +588,6 @@ async function resolveCustomFrontend(parsed, baseFrontend) {
   };
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- */
 async function resolveProjectName(parsed) {
   if (typeof parsed.projectName === 'string' && parsed.projectName.length > 0) {
     const result = validateProjectName(parsed.projectName);
@@ -655,10 +629,6 @@ async function resolveProjectName(parsed) {
   return result;
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- * @param {string} [defaultPm]
- */
 async function resolvePackageManager(parsed, defaultPm) {
   if (typeof parsed.packageManager === 'string') {
     if (!validatePackageManager(parsed.packageManager)) {
@@ -672,7 +642,7 @@ async function resolvePackageManager(parsed, defaultPm) {
   }
 
   if (parsed.yes) {
-    return defaultPm ?? DEFAULT_OPTIONS.packageManager;
+    return DEFAULT_OPTIONS.packageManager;
   }
 
   return select({

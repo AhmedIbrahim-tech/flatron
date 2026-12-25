@@ -1,6 +1,7 @@
 export const ar = {
-  "home.title": "أساس احترافي للمنتج الذي ستبنيه.",
-  "home.description": "موقع عام، ولوحة تحكم، وعميل واجهة برمجة تطبيقات جاهز — كتطبيق متماسك وليس كشاشة بداية.",
+  "home.title": "__DISPLAY_NAME__",
+  "home.description": "تصفّح السجلات المنشورة، أو سجّل الدخول لإدارتها.",
+  "home.browse": "تصفّح",
   "home.ctaPrimary": "فتح لوحة التحكم",
   "home.ctaSecondary": "تسجيل الدخول",
 };

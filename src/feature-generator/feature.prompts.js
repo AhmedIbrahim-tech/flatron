@@ -1,5 +1,5 @@
 import { checkbox, confirm, input, select } from '@inquirer/prompts';
-import { FIELD_TYPES, normalizeField } from './fields/field-types.js';
+import { normalizeField } from './fields/field-types.js';
 import { formatFieldFlag } from './fields/field-parser.js';
 import { suggestPlural } from './feature.arguments.js';
 import { validateFeatureName, validateFieldName } from './utils/safe-generation.js';
@@ -14,19 +14,11 @@ const RESERVED_FIELD_NAMES = new Set([
   'rowversion',
 ]);
 
-/**
- * Resolves feature generation options either from flags or via the interactive wizard.
- *
- * @param {Record<string, unknown>} parsed
- * @param {{ hasBackend: boolean, hasFrontend: boolean, architecture?: string, orm?: string, frontendStrategy?: object, modules?: object }} project
- * @param {Array<string | { singularName?: string, name?: string }>} [existingFeatures]
- */
 export async function resolveFeatureOptions(parsed, project, existingFeatures = []) {
   if (parsed.yes && parsed.featureName && parsed.fields?.length) {
     return buildFromFlags(parsed, project);
   }
 
-  // 1. Feature Name
   const singularRaw =
     parsed.featureName ??
     (await input({
@@ -42,7 +34,6 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
     throw new Error(singularResult.error);
   }
 
-  // 2. Plural Name
   const suggestedPlural = suggestPlural(singularResult.name, parsed.plural);
   const pluralRaw =
     parsed.plural ??
@@ -55,7 +46,6 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
       },
     }));
 
-  // 3. Where should this feature be generated?
   const modeChoices = [
     {
       name: 'Both Backend + Frontend',
@@ -87,7 +77,6 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
           choices: modeChoices,
         }));
 
-  // 4. Feature Type
   const featureType =
     parsed.featureType ??
     (await select({
@@ -98,26 +87,23 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
       ],
     }));
 
-  // 5. Frontend Surface
   let surface = parsed.surface ?? 'dashboard';
   if (mode !== 'backend' && !parsed.surface) {
     surface = await select({
       message: 'Frontend surface:',
       choices: [
         { name: 'Dashboard (Management UI inside dashboard shell)', value: 'dashboard' },
-        { name: 'Public (Public website catalog / landing)', value: 'public' },
-        { name: 'Both (Dashboard management + Public catalog)', value: 'both' },
+        { name: 'Public (Website pages that visitors read without signing in)', value: 'public' },
+        { name: 'Both (Dashboard management + public website pages)', value: 'both' },
       ],
     });
   }
 
-  // 6. Interactive Field Builder
   const normalizedEntities = normalizeExistingFeatures(existingFeatures);
   const fields = parsed.fields?.length
     ? parsed.fields
     : await promptFields(normalizedEntities, singularResult.name, project);
 
-  // 7. Operations
   const operations = { ...parsed.operations };
   if (!parsed.yes) {
     const enabled = await checkbox({
@@ -137,7 +123,6 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
     }
   }
 
-  // 8. Labels
   const labels = {
     enSingular:
       parsed.labels?.enSingular ??
@@ -153,9 +138,7 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
       ((await input({ message: 'Arabic plural label (optional):', default: '' })) || null),
   };
 
-  // 9. Module integrations (Permissions / Localization)
-  let generatePermissions = Boolean(parsed.generatePermissions);
-  let localizeContent = Boolean(parsed.localizeContent);
+  let generatePermissions = parsed.generatePermissions === undefined ? false : resolvePermissions(parsed, project);
 
   if (!parsed.yes && project.modules) {
     if (project.modules.permissions && parsed.generatePermissions === undefined) {
@@ -164,15 +147,8 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
         default: true,
       });
     }
-    if (project.modules.localization && parsed.localizeContent === undefined) {
-      localizeContent = await confirm({
-        message: 'Localize entity content fields?',
-        default: false,
-      });
-    }
   }
 
-  // 10. Feature Review & Confirmation
   if (!parsed.yes) {
     printFeatureReview({
       featureName: singularResult.name,
@@ -207,14 +183,19 @@ export async function resolveFeatureOptions(parsed, project, existingFeatures = 
     migration: Boolean(parsed.migration),
     force: Boolean(parsed.force),
     generatePermissions,
-    localizeContent,
   };
 }
 
-/**
- * @param {Record<string, unknown>} parsed
- * @param {{ hasBackend: boolean, hasFrontend: boolean }} project
- */
+function resolvePermissions(parsed, project) {
+  const installed = Boolean(project.modules?.permissions);
+  if (parsed.generatePermissions === true && !installed) {
+    throw new Error(
+      '--permissions requires the Permissions module. Run "flatron create module permissions" first.',
+    );
+  }
+  return installed && parsed.generatePermissions !== false;
+}
+
 function buildFromFlags(parsed, project) {
   let mode = parsed.mode ?? 'fullstack';
   if (mode === 'fullstack' && (!project.hasBackend || !project.hasFrontend)) {
@@ -237,24 +218,13 @@ function buildFromFlags(parsed, project) {
     dryRun: Boolean(parsed.dryRun),
     migration: Boolean(parsed.migration),
     force: Boolean(parsed.force),
-    generatePermissions: parsed.generatePermissions !== false,
-    localizeContent: Boolean(parsed.localizeContent),
+    generatePermissions: resolvePermissions(parsed, project),
   };
 }
 
-/**
- * Interactive field builder loop: adds, edits, summarizes, and removes fields.
- *
- * @param {string[]} existingFeatures
- * @param {string} singularName
- * @param {object} [project]
- * @returns {Promise<object[]>}
- */
 async function promptFields(existingFeatures, singularName, project = null) {
-  /** @type {object[]} */
   const fields = [];
 
-  // First field prompt
   const addInitial = await confirm({
     message: `Add a field to ${singularName}?`,
     default: true,
@@ -338,18 +308,7 @@ async function promptFields(existingFeatures, singularName, project = null) {
   return fields;
 }
 
-/**
- * Prompts user for a single field definition (new or edit).
- *
- * @param {string[]} existingFeatures
- * @param {object[]} currentFields
- * @param {object} [existingField]
- * @param {object} [project]
- */
 async function promptSingleField(existingFeatures, currentFields, existingField = null, project = null) {
-  const isEditing = Boolean(existingField);
-
-  // Field Name
   const nameRaw = await input({
     message: 'Field name:',
     default: existingField ? existingField.name : undefined,
@@ -372,7 +331,6 @@ async function promptSingleField(existingFeatures, currentFields, existingField 
   const nameResult = validateFieldName(nameRaw);
   const fieldName = nameResult.name;
 
-  // Field Type
   const typeChoices = [
     { name: 'String           (text, names, codes, descriptions)', value: 'string' },
     { name: 'Integer          (32-bit whole number, count, rank)', value: 'int' },
@@ -458,22 +416,15 @@ async function promptSingleField(existingFeatures, currentFields, existingField 
     };
   }
 
-  // Scalar field
   return promptScalarField(fieldName, selectedType, existingField);
 }
 
-/**
- * @param {string} name
- * @param {string} type
- * @param {object} [existing]
- */
 async function promptScalarField(name, type, existing = null) {
   const required = await confirm({
     message: 'Required?',
     default: existing ? existing.required : true,
   });
 
-  /** @type {Record<string, unknown>} */
   const fieldInput = {
     name,
     kind: 'scalar',
@@ -561,10 +512,6 @@ async function promptScalarField(name, type, existing = null) {
   return fieldInput;
 }
 
-/**
- * @param {string} name
- * @param {object} [existing]
- */
 async function promptEnumField(name, existing = null) {
   const enumName = await input({
     message: 'Enum type name:',
@@ -609,9 +556,6 @@ async function promptEnumField(name, existing = null) {
   };
 }
 
-/**
- * @param {string} value
- */
 function splitEnumValues(value) {
   return String(value ?? '')
     .split(/[|,]/)
@@ -619,11 +563,6 @@ function splitEnumValues(value) {
     .filter(Boolean);
 }
 
-/**
- * @param {string} name
- * @param {string[]} existingFeatures
- * @param {object} [existing]
- */
 async function promptRelationshipField(name, existingFeatures, existing = null) {
   const choices = [
     ...existingFeatures.map((value) => ({ name: value, value })),
@@ -673,7 +612,6 @@ async function promptRelationshipField(name, existingFeatures, existing = null) 
     },
   });
 
-  /** @type {Record<string, unknown>} */
   const fieldInput = {
     name,
     kind: 'relationship',
@@ -722,11 +660,6 @@ async function promptRelationshipField(name, existingFeatures, existing = null) 
   return fieldInput;
 }
 
-/**
- * @param {string} name
- * @param {'file' | 'image'} kind
- * @param {object} [existing]
- */
 async function promptMediaField(name, kind, existing = null) {
   const cardinality = await select({
     message: 'Cardinality:',
@@ -737,7 +670,6 @@ async function promptMediaField(name, kind, existing = null) {
     default: existing?.cardinality ?? 'single',
   });
 
-  /** @type {Record<string, unknown>} */
   const fieldInput = {
     name,
     kind,
@@ -783,11 +715,6 @@ async function promptMediaField(name, kind, existing = null) {
   return fieldInput;
 }
 
-/**
- * Formats a single field's summary descriptor for review.
- * @param {object} field
- * @returns {string}
- */
 function formatFieldDetails(field) {
   if (field.kind === 'enum') {
     return `enum ${field.enumName} [${field.enumValues?.join(', ')}] · ${field.required ? 'required' : 'optional'}`;
@@ -824,11 +751,6 @@ function formatFieldDetails(field) {
   return `${field.type} · ${field.required ? 'required' : 'optional'}`;
 }
 
-/**
- * Prints a clean summary of current fields.
- * @param {string} singularName
- * @param {object[]} fields
- */
 function printFieldsSummary(singularName, fields) {
   process.stdout.write(`\n==================================================\n`);
   process.stdout.write(`${singularName} Fields (${fields.length})\n`);
@@ -843,10 +765,6 @@ function printFieldsSummary(singularName, fields) {
   process.stdout.write(`==================================================\n\n`);
 }
 
-/**
- * Prints final feature review and CLI command preview before confirmation.
- * @param {object} info
- */
 function printFeatureReview(info) {
   const { featureName, pluralName, mode, surface, featureType, fields, project } = info;
 
@@ -890,18 +808,11 @@ function printFeatureReview(info) {
   process.stdout.write(`==================================================\n\n`);
 }
 
-/**
- * Normalize the caller-supplied list of existing features into plain names,
- * usable as relationship targets.
- * @param {Array<string | { singularName?: string, name?: string }>} existingFeatures
- * @returns {string[]}
- */
 function normalizeExistingFeatures(existingFeatures) {
   if (!Array.isArray(existingFeatures)) {
     return [];
   }
 
-  /** @type {string[]} */
   const names = [];
   for (const entry of existingFeatures) {
     if (typeof entry === 'string' && entry.trim()) {

@@ -9,10 +9,9 @@ import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import {
   resolveReactOverlayProfile,
-  renderApiClientSource,
 } from '../src/generators/frontend/react/react-common.generator.js';
+import { renderApiClient } from '../src/generators/frontend/react/react-variants.js';
 import { planAuthFrontend } from '../src/module-generator/auth/auth-frontend.generator.js';
-import { setModuleManifestContext } from '../src/module-generator/modules-orchestrator-helpers.js';
 
 function productConfig(architecture) {
   return buildFeatureConfig({
@@ -74,7 +73,7 @@ test('CQRS mode still generates MediatR handlers', () => {
 });
 
 test('Fetch frontend api-client does not import axios', () => {
-  const source = renderApiClientSource({ httpClient: 'fetch' });
+  const source = renderApiClient('fetch');
   assert.doesNotMatch(source, /axios/);
   assert.match(source, /fetch\(/);
   const profile = resolveReactOverlayProfile({ httpClient: 'fetch' });
@@ -93,21 +92,16 @@ test('Zustand frontend skips Redux store files', () => {
     frontend: { enabled: true, library: 'react', framework: 'next', state: 'zustand' },
     paths: { backend: 'Backend', frontend: 'Frontend' },
   };
-  setModuleManifestContext(manifest);
   const plan = planAuthFrontend({
     projectName: 'TestApp',
     frontendStrategy: { library: 'react', framework: 'next' },
     manifest,
   });
-  try {
-    for (const file of plan.files) {
-      assert.doesNotMatch(file.contents, /@reduxjs\/toolkit|react-redux/);
-      assert.ok(!file.relativePath.replaceAll('\\', '/').includes('/slices/'));
-    }
-    assert.equal(plan.registryUpdates.length, 0);
-  } finally {
-    setModuleManifestContext(null);
+  for (const file of plan.files) {
+    assert.doesNotMatch(file.contents, /@reduxjs\/toolkit|react-redux/);
+    assert.ok(!file.relativePath.replaceAll('\\', '/').includes('/slices/'));
   }
+  assert.equal(plan.registryUpdates.length, 0);
 });
 
 test('JavaScript frontend uses js/jsx extensions and skips TypeScript overlay files', () => {
@@ -126,21 +120,16 @@ test('JavaScript frontend uses js/jsx extensions and skips TypeScript overlay fi
     },
     paths: { backend: 'Backend', frontend: 'Frontend' },
   };
-  setModuleManifestContext(manifest);
   const plan = planAuthFrontend({
     projectName: 'TestApp',
     frontendStrategy: { library: 'react', framework: 'next' },
     manifest,
   });
-  try {
-    for (const file of plan.files) {
-      const normalized = file.relativePath.replaceAll('\\', '/');
-      assert.ok(
-        !normalized.endsWith('.ts') && !normalized.endsWith('.tsx'),
-        `Unexpected TypeScript path ${file.relativePath}`,
-      );
-    }
-  } finally {
-    setModuleManifestContext(null);
+  for (const file of plan.files) {
+    const normalized = file.relativePath.replaceAll('\\', '/');
+    assert.ok(
+      !normalized.endsWith('.ts') && !normalized.endsWith('.tsx'),
+      `Unexpected TypeScript path ${file.relativePath}`,
+    );
   }
 });

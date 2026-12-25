@@ -1,18 +1,20 @@
 import { groupFields } from '../fields/field-mappers.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
-import { isDapperOnly, usesDapper } from './architecture.js';
+import { isMvc, isRazorPages, usesDapper } from './architecture.js';
 import { applicationFeatureBase } from './clean-architecture.js';
 import { renderDapperLookupHandler } from './dapper-application.generator.js';
 
 export const LOOKUP_DEFAULT_TAKE = 50;
-export const LOOKUP_MAX_TAKE = 100;
+const LOOKUP_MAX_TAKE = 100;
 
-/**
- * The display member used by the lookup endpoint: the first searchable string
- * scalar field, falling back to the first string field.
- * @param {object} config
- * @returns {string | null}
- */
+export const WEB_LOOKUP_MAX_TAKE = 1000;
+
+export function lookupMaxTake(config) {
+  return isMvc(config.presentation) || isRazorPages(config.presentation)
+    ? WEB_LOOKUP_MAX_TAKE
+    : LOOKUP_MAX_TAKE;
+}
+
 export function lookupDisplayMember(config) {
   const { scalar } = groupFields(config.fields);
   const searchable = scalar.find(
@@ -25,27 +27,17 @@ export function lookupDisplayMember(config) {
   return anyString ? anyString.name : null;
 }
 
-/**
- * A feature can be used as a relationship lookup target when it exposes a
- * string display member.
- * @param {object} config
- */
 export function canBeLookupTarget(config) {
   return lookupDisplayMember(config) != null;
 }
 
-/**
- * Plan the lookup query/handler and the shared LookupItemDto model.
- * @param {object} config
- * @returns {{ relativePath: string, contents: string, writeMode?: string }[]}
- */
 export function planLookupFiles(config) {
   const display = lookupDisplayMember(config);
   if (!display) {
     return [];
   }
 
-  const { singularName, pluralName } = config.feature;
+  const { pluralName } = config.feature;
   const base = (...segments) => applicationFeatureBase(config, ...segments);
 
   return [
@@ -71,10 +63,7 @@ export function planLookupFiles(config) {
   ];
 }
 
-/**
- * @param {object} config
- */
-export function renderLookupQuery(config) {
+function renderLookupQuery(config) {
   const { singularName, pluralName } = config.feature;
   const ns = config.projectName;
 
@@ -89,11 +78,7 @@ public sealed record Lookup${pluralName}Query(string? Search = null, int Take = 
 `;
 }
 
-/**
- * @param {object} config
- * @param {string} display
- */
-export function renderLookupHandler(config, display) {
+function renderLookupHandler(config, display) {
   if (usesDapper(config.orm)) {
     return renderDapperLookupHandler(config, display);
   }
@@ -112,7 +97,7 @@ public sealed class Lookup${pluralName}QueryHandler
     : IRequestHandler<Lookup${pluralName}Query, Result<IReadOnlyList<LookupItemDto>>>
 {
     private const int DefaultTake = ${LOOKUP_DEFAULT_TAKE};
-    private const int MaxTake = ${LOOKUP_MAX_TAKE};
+    private const int MaxTake = ${lookupMaxTake(config)};
 
     private readonly IApplicationDbContext _dbContext;
 
@@ -141,7 +126,7 @@ public sealed class Lookup${pluralName}QueryHandler
             .Select(entity => new LookupItemDto
             {
                 Id = entity.Id,
-                DisplayName = entity.${display},
+                DisplayName = entity.${display} ?? string.Empty,
             })
             .ToListAsync(cancellationToken);
 
@@ -151,9 +136,6 @@ public sealed class Lookup${pluralName}QueryHandler
 `;
 }
 
-/**
- * @param {object} config
- */
 export function renderLookupItemDto(config) {
   const ns = config.projectName;
 

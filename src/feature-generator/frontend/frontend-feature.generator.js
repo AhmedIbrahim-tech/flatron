@@ -5,32 +5,29 @@ import { planReactModuleFiles } from './react/react-feature.generator.js';
 import { planNextFeatureFiles } from './react/next-feature.generator.js';
 import { planViteFeatureFiles, buildViteRouteRegistryUpdate } from './react/vite-feature.generator.js';
 import {
-  buildGeneratedReducers,
-  buildGeneratedDashboardNav,
+  reactDashboardNavUpdate,
+  reactPublicNavUpdate,
+  reactReducerUpdate,
 } from './react/react-registries.js';
 import { planSharedReactControls } from './react/shared-controls.generator.js';
 import { planAngularFeatureFiles } from './angular/angular-feature.generator.js';
 import {
   buildAngularGeneratedRoutes,
   buildAngularDashboardNav,
+  buildAngularPublicNav,
 } from './angular/angular-registries.js';
 import { planSharedAngularControls } from './angular/shared-controls.generator.js';
 import { getFrontendFilePath } from '../../utils/project-paths.js';
 import { emitFrontendLanguage, emitSource, frontendSourceName } from './emit-language.js';
 import { isReduxState } from '../feature-profile.js';
 
-/**
- * @param {object} config
- */
 export async function planFrontendFeature(config) {
   if (!config.generation.frontend) {
     return { files: [], registryUpdates: [] };
   }
 
   const strategy = config.frontendStrategy ?? {};
-  /** @type {{ relativePath: string, contents: string, writeMode?: string }[]} */
   const files = [];
-  /** @type {{ relativePath: string, update: (existing: string) => string }[]} */
   const registryUpdates = [];
 
   if (strategy.library === 'react') {
@@ -55,7 +52,14 @@ export async function planFrontendFeature(config) {
       });
     }
 
+    const { camelPluralName, kebabPluralName, pluralName } = config.feature;
+
     if (isReduxState(config)) {
+      const updateReducers = reactReducerUpdate({
+        reducerKey: camelPluralName,
+        importName: `${camelPluralName}Reducer`,
+        importPath: `@/modules/${kebabPluralName}/slices/${camelPluralName}.slice`,
+      });
       registryUpdates.push({
         relativePath: getFrontendFilePath(
           config,
@@ -63,11 +67,16 @@ export async function planFrontendFeature(config) {
           'store',
           frontendSourceName(config, 'generated-reducers.ts'),
         ),
-        update: (existing) => emitSource(buildGeneratedReducers(config, existing), config),
+        update: (existing) => emitSource(updateReducers(existing), config),
       });
     }
 
     if (config.surface.dashboard) {
+      const updateNavigation = reactDashboardNavUpdate({
+        navKey: camelPluralName,
+        label: config.labels?.enPlural ?? pluralName,
+        href: `/dashboard/${kebabPluralName}`,
+      });
       registryUpdates.push({
         relativePath: getFrontendFilePath(
           config,
@@ -75,7 +84,24 @@ export async function planFrontendFeature(config) {
           'navigation',
           frontendSourceName(config, 'generated-dashboard-nav.ts'),
         ),
-        update: (existing) => emitSource(buildGeneratedDashboardNav(config, existing), config),
+        update: (existing) => emitSource(updateNavigation(existing), config),
+      });
+    }
+
+    const publicNavigation = getFrontendFilePath(
+      config,
+      'src',
+      'navigation',
+      frontendSourceName(config, 'generated-public-nav.ts'),
+    );
+    if (config.surface.public && (await pathExists(path.join(config.projectRoot ?? '', publicNavigation)))) {
+      const updateNavigation = reactPublicNavUpdate({
+        label: config.labels?.enPlural ?? pluralName,
+        href: `/${kebabPluralName}`,
+      });
+      registryUpdates.push({
+        relativePath: publicNavigation,
+        update: (existing) => emitSource(updateNavigation(existing), config),
       });
     }
   }
@@ -101,14 +127,22 @@ export async function planFrontendFeature(config) {
         update: (existing) => buildAngularDashboardNav(config, existing).contents,
       });
     }
+
+    const publicNavigation = getFrontendFilePath(config, 'src', 'app', 'navigation', 'generated-public-nav.ts');
+    if (config.surface.public && (await pathExists(path.join(config.projectRoot ?? '', publicNavigation)))) {
+      registryUpdates.push({
+        relativePath: publicNavigation,
+        update: (existing) => buildAngularPublicNav(config, existing),
+      });
+    }
   }
 
-  return { files: emitFrontendLanguage(files, config), registryUpdates };
+  return {
+    files: emitFrontendLanguage(files, config),
+    registryUpdates,
+  };
 }
 
-/**
- * @param {object} config
- */
 export function frontendConflictPaths(config) {
   const strategy = config.frontendStrategy ?? {};
   const kebabPlural = config.feature?.kebabPlural ?? config.feature?.kebabPluralName;
@@ -124,10 +158,6 @@ export function frontendConflictPaths(config) {
   return [];
 }
 
-/**
- * @param {string} projectRoot
- * @param {{ relativePath: string, update: (existing: string) => string }} entry
- */
 export async function applyRegistryUpdate(projectRoot, entry) {
   const fullPath = path.join(projectRoot, entry.relativePath);
   const existing = (await pathExists(fullPath))

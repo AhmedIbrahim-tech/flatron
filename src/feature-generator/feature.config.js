@@ -17,9 +17,6 @@ import {
   resolvePermissionsEnabled,
 } from './feature-profile.js';
 
-/**
- * @param {object} input
- */
 export function buildFeatureConfig(input) {
   const nameResult = validateFeatureName(input.singularName);
   if (!nameResult.ok) {
@@ -50,7 +47,7 @@ export function buildFeatureConfig(input) {
   const ops = input.operations ?? {};
 
   const operations = {
-    list: true,
+    list: ops.search !== false || generation.frontend,
     getById: true,
     create: featureType === 'crud' && ops.create !== false,
     update: featureType === 'crud' && ops.update !== false,
@@ -158,7 +155,6 @@ export function buildFeatureConfig(input) {
     migration: Boolean(input.migration),
     force: Boolean(input.force),
     generatePermissions: Boolean(input.generatePermissions),
-    localizeContent: Boolean(input.localizeContent),
     projectRoot: input.projectRoot,
     projectName,
     packageManager: input.packageManager ?? manifest.packageManager ?? 'npm',

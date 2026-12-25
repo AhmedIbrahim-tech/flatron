@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireValue } from '../utils/flag-value.js';
 import { validatePackageManager } from '../utils/validation.js';
 import { validateAndNormalizeOption, validateBooleanConflicts } from './validate-options.js';
 
@@ -64,22 +65,17 @@ const BOOLEAN_FLAGS = {
   '--verbose': ['verbose', true],
 };
 
-/**
- * @param {string[]} argv
- */
 export function parseArguments(argv) {
   const args = argv.slice(2);
-  /** @type {Record<string, boolean>} */
   const explicitBooleans = {};
 
-  /** @type {Record<string, unknown>} */
   const options = {
     projectName: undefined,
     output: process.cwd(),
     yes: false,
     verbose: false,
-    mode: undefined, // 'fullstack' | 'backend-only' | 'frontend-only'
-    setupMode: undefined, // 'recommended' | 'customize'
+    mode: undefined,
+    setupMode: undefined,
     useSavedPreferences: undefined,
     saveDefaults: undefined,
     packageManager: undefined,
@@ -273,7 +269,6 @@ export function parseArguments(argv) {
     }
 
     if (arg === '--auth' || arg === '--auth-mode') {
-      // Check if next arg is a value or if --auth was used as a boolean flag
       const next = args[index + 1];
       if (next && !next.startsWith('-')) {
         const normalized = validateAndNormalizeOption('auth', next, arg);
@@ -388,10 +383,29 @@ export function parseArguments(argv) {
     options.projectName = arg;
   }
 
-  // Validate boolean conflicts
   validateBooleanConflicts(explicitBooleans);
 
-  // Derive backend/frontend enablement from mode if specified
+  if (options.authFlag === false) {
+    if (options.auth !== undefined && options.auth !== 'none') {
+      throw new Error(`Cannot use --no-auth together with --auth ${options.auth}.`);
+    }
+    options.auth = 'none';
+    options.authMode = 'none';
+  }
+  if (options.sqlServer === true) {
+    if (options.db !== undefined && options.db !== 'sqlserver') {
+      throw new Error(`Cannot use --sql-server together with --db ${options.db}.`);
+    }
+    options.db = 'sqlserver';
+    options.database = 'sqlserver';
+  } else if (options.sqlServer === false) {
+    if (options.db === 'sqlserver') {
+      throw new Error('Cannot use --no-sql-server together with --db sqlserver.');
+    }
+    options.db = options.db ?? 'sqlite';
+    options.database = options.db;
+  }
+
   if (options.mode === 'fullstack') {
     options.backend = options.backend ?? true;
     options.frontendEnabled = options.frontendEnabled ?? true;
@@ -404,19 +418,6 @@ export function parseArguments(argv) {
   }
 
   return options;
-}
-
-/**
- * @param {string[]} args
- * @param {number} index
- * @param {string} flag
- */
-function requireValue(args, index, flag) {
-  const value = args[index + 1];
-  if (!value || value.startsWith('-')) {
-    throw new Error(`Missing value for ${flag}.`);
-  }
-  return value;
 }
 
 export function printHelp() {
@@ -454,6 +455,11 @@ Backend Options (.NET backend projects target .NET 10):
   --logging <logging>                serilog | builtin
   --signalr / --no-signalr           Enable / disable SignalR
   --hangfire / --no-hangfire         Enable / disable Hangfire
+  --no-swagger                       Leave out Swagger / OpenAPI
+  --no-health-checks                 Leave out the /health endpoint
+
+Application Modules (installed during project creation):
+  --users --permissions --audit --notifications --domain-localization --rich-text
 
 Frontend Options:
   --frontend <framework>             react | angular
@@ -463,14 +469,14 @@ Frontend Options:
   --state <state>                    redux | zustand | ngrx | none
   --http <client>                    axios | fetch | angular-http
   --forms <forms>                    rhf-zod | angular-reactive | none
-  --ui <ui>                          shadcn | mui | antd | angular-material | antd-angular | none
+  --ui <ui>                          shadcn | mui | antd | none (Angular: none)
   --localization / --no-localization Enable / disable localization
 
 General Options:
   -y, --yes                          Use defaults without prompting
   --verbose                          Show full output from internal commands
   -o, --output <dir>                 Parent directory for the new project (default: cwd)
-  -p, --package-manager <name>       npm | yarn | pnpm | bun
+  -p, --package-manager <name>       npm | yarn | pnpm
   -h, --help                         Show help
   -v, --version                      Show version
 

@@ -7,6 +7,7 @@ import {
   createCategorySchema,
   type CreateCategoryFormValues,
 } from "../schemas/category.schema";
+import { AppLink } from "@/app/navigation/app-link";
 import { PageHeader } from "@/shared/components/common/PageHeader";
 import { ErrorState } from "@/shared/components/empty-state/ErrorState";
 
@@ -21,22 +22,20 @@ export default function CreateCategoryPage() {
   });
 
   return (
-    <main className="ui-container ui-page" style={{ paddingTop: "2.5rem", paddingBottom: "3.5rem" }}>
+    <div className="ui-page ui-sample">
       <PageHeader
         title="Create category"
-        description="Add a category name and optional description."
         actions={
-          <a href="/dashboard/category" className="ui-btn ui-btn-ghost">
-            Back to list
-          </a>
+          <AppLink href="/dashboard/category" className="ui-btn ui-btn-ghost">
+            Back to categories
+          </AppLink>
         }
       />
 
       {status === "failed" && error ? <ErrorState description={error} /> : null}
 
       <form
-        className="ui-card"
-        style={{ margin: "1.2rem 0" }}
+        className="ui-form"
         onSubmit={form.handleSubmit((values) => create(values))}
       >
         <label className="ui-field">
@@ -47,10 +46,12 @@ export default function CreateCategoryPage() {
           Description
           <textarea className="ui-input" rows={3} {...form.register("description")} />
         </label>
-        <button type="submit" className="ui-btn ui-btn-primary" disabled={status === "loading"}>
-          Save category
-        </button>
+        <div className="ui-form-actions">
+          <button type="submit" className="ui-btn ui-btn-primary" disabled={status === "loading"}>
+            Save category
+          </button>
+        </div>
       </form>
-    </main>
+    </div>
   );
 }

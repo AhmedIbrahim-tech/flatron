@@ -12,3 +12,5 @@ coverage/
 .idea/
 .vscode/
 *.tsbuildinfo
+*.tgz
+scratch/

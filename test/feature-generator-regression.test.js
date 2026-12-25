@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import { planFrontendFeature } from '../src/feature-generator/frontend/frontend-feature.generator.js';
-import { renderApiClientSource } from '../src/generators/frontend/react/react-common.generator.js';
+import { buildAngularPublicNav } from '../src/feature-generator/frontend/angular/angular-registries.js';
+import { reactPublicNavUpdate } from '../src/feature-generator/frontend/react/react-registries.js';
+import { renderApiClient } from '../src/generators/frontend/react/react-variants.js';
 
 function backendConfig(overrides = {}) {
   const backend = {
@@ -219,14 +226,83 @@ test('Website surface does not register create/edit Vite routes', async () => {
   assert.ok(paths(files).some((item) => item.endsWith('ProductsPublicPage.tsx')));
 });
 
+test('A public surface generates readable list and details pages for every frontend', async () => {
+  const stacks = {
+    vite: [{ framework: 'vite' }, ['pages/ProductsPublicPage.tsx', 'pages/ProductDetailsPage.tsx']],
+    viteJavaScript: [
+      { framework: 'vite', language: 'javascript' },
+      ['pages/ProductsPublicPage.jsx', 'pages/ProductDetailsPage.jsx'],
+    ],
+    next: [{ framework: 'next' }, ['(website)/products/page.tsx', '(website)/products/[id]/page.tsx']],
+    angular: [
+      { library: 'angular', framework: null, state: 'ngrx' },
+      ['products.public.routes.ts', 'product-details-page/product-details-page.component.ts'],
+    ],
+    angularSignals: [
+      { library: 'angular', framework: null, state: 'none' },
+      ['products.public.routes.ts', 'product-details-page/product-details-page.component.ts'],
+    ],
+  };
+
+  for (const [name, [frontend, expected]] of Object.entries(stacks)) {
+    const open = await planFrontendFeature(frontendConfig(frontend, 'both'));
+    const closed = await planFrontendFeature(frontendConfig(frontend, 'dashboard'));
+    for (const suffix of expected.map((file) => file.replace(/^products\.public/, 'product.public'))) {
+      const page = open.files.find((file) => file.relativePath.replaceAll('\\', '/').endsWith(suffix));
+      assert.ok(page, `${name} generates ${suffix}`);
+      assert.doesNotMatch(page.contents, /Create(?!d)|Edit|Delete(?!d)|Restore/, `${name} ${suffix} only reads`);
+      assert.ok(!paths(closed.files).some((file) => file.endsWith(suffix)), `${name} dashboard has no ${suffix}`);
+    }
+  }
+});
+
+test('Vite and Angular route visitors to the details page and link to it from the list', async () => {
+  const vite = await planFrontendFeature(frontendConfig({ framework: 'vite' }, 'both'));
+  const routes = vite.registryUpdates
+    .find((entry) => entry.relativePath.includes('generated-routes'))
+    .update('');
+  const website = routes.match(/generatedWebsiteRoutes: RouteObject\[\] = \[([\s\S]*?)\];/)[1];
+  assert.match(website, /path: "\/products\/:id", element: <ProductDetailsPage \/>/);
+  assert.match(joined(vite.files), /PublicPage[\s\S]*to=\{productAppRoutes\.public\.detail\w*\(item\.id\)\}/);
+
+  const angular = await planFrontendFeature(
+    frontendConfig({ library: 'angular', framework: null, state: 'ngrx' }, 'both'),
+  );
+  assert.match(joined(angular.files), /path: ":id", title: "Product", component: ProductDetailsPageComponent/);
+  assert.match(joined(angular.files), /\[routerLink\]="\['\/products', item\.id\]"/);
+});
+
+test('A public feature is added to the site navigation once and keeps the links that are there', () => {
+  const older = (key) => `export const generatedPublicNav: PublicNavItem[] = [\n  {\n    label: "Mine",\n    ${key}: "/mine",\n  },\n];\n`;
+  const angularConfig = { feature: { kebabPluralName: 'products', pluralName: 'Products' } };
+  const updates = {
+    href: reactPublicNavUpdate({ label: 'Products', href: '/products' }),
+    path: (existing) => buildAngularPublicNav(angularConfig, existing),
+  };
+  for (const [key, update] of Object.entries(updates)) {
+    const once = update(older(key));
+    assert.match(once, new RegExp(`${key}: "/mine"[\\s\\S]*${key}: "/products"`));
+    assert.equal(update(once), once);
+  }
+});
+
+test('Next.js public lists read search and page from the address', async () => {
+  const { files } = await planFrontendFeature(frontendConfig({ framework: 'next' }, 'public'));
+  const list = files.find((file) => file.relativePath.replaceAll('\\', '/').endsWith('(website)/products/page.tsx')).contents;
+  assert.match(list, /searchParams: Promise<\{ page\?: string \| string\[\]; search\?: string \| string\[\] \}>/);
+  assert.match(list, /name="search"/);
+  assert.match(list, /href=\{pageHref\(page \+ 1\)\}/);
+  assert.match(list, /href=\{`\/products\/\$\{item\.id\}`\}/);
+});
+
 test('Fetch api client supports generics, FormData, and interceptors', () => {
-  const source = renderApiClientSource({ httpClient: 'fetch' });
+  const source = renderApiClient('fetch');
   assert.doesNotMatch(source, /axios/);
   assert.match(source, /instanceof FormData/);
   assert.match(source, /send<T>/);
   assert.match(source, /interceptors/);
   assert.match(source, /headers\.set/);
-  assert.match(source, /headers\["Content-Type"\] = "application\/json"/);
+  assert.match(source, /headers\.set\("Content-Type", "application\/json"\)/);
 });
 
 test('AutoMapper mapping generates a profile instead of a manual ToDto class', () => {
@@ -245,4 +321,116 @@ test('hasBackend is false when backend.enabled is false', () => {
   const config = frontendConfig();
   assert.equal(config.backend.enabled, false);
   assert.equal(config.authentication, 'none');
+});
+
+const TEMPLATES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'templates', 'frontend');
+
+async function categoryRoutes(frontend, template) {
+  const base = frontendConfig(frontend, 'both');
+  const config = buildFeatureConfig({
+    singularName: 'Category',
+    pluralName: 'Categories',
+    fields: [{ name: 'Name', type: 'string' }],
+    surface: 'both',
+    manifest: {
+      projectName: 'TestApp',
+      backend: { enabled: false, authentication: 'none' },
+      frontend: base.frontend,
+      paths: { backend: null, frontend: 'Frontend' },
+    },
+    projectRoot: '/test',
+    projectName: 'TestApp',
+    frontendStrategy: { library: base.frontend.library, framework: base.frontend.framework },
+    mode: 'frontend',
+  });
+  const { registryUpdates } = await planFrontendFeature(config);
+  const entry = registryUpdates.find((update) => update.relativePath.includes('generated-routes'));
+  const sample = fs.readFileSync(path.join(TEMPLATES, ...template), 'utf8').replaceAll('\r\n', '\n');
+  const routes = entry.update(sample);
+  assert.equal(entry.update(routes), routes, 'the update is idempotent');
+  return routes;
+}
+
+test('A Category feature takes over the sample route in Vite without duplicate imports', async () => {
+  const routes = await categoryRoutes(
+    { framework: 'vite' },
+    ['react', 'vite', 'src', 'app', 'router', 'generated-routes.tsx'],
+  );
+  const names = [...routes.matchAll(/^import (\w+) from/gm)].map((match) => match[1]);
+  assert.equal(new Set(names).size, names.length, `duplicate import in\n${routes}`);
+  assert.equal(routes.match(/path: "\/categories"/g).length, 1);
+  assert.match(routes, /path: "\/categories", element: <CategoriesPublicPage \/>/);
+  assert.match(routes, /path: "\/dashboard\/categories", element: <FeatureCategoriesPage \/>/);
+  assert.match(routes, /path: "\/dashboard\/category", element: <CategoriesPage \/>/);
+});
+
+test('A Category feature takes over the sample route in Angular', async () => {
+  const routes = await categoryRoutes(
+    { library: 'angular', framework: null, state: 'ngrx' },
+    ['angular', 'src', 'app', 'router', 'generated-routes.ts'],
+  );
+  const [website, dashboard] = routes.split('export const generatedDashboardRoutes');
+  assert.equal(website.match(/path: "categories"/g).length, 1);
+  assert.match(website, /categoryPublicRoutes/);
+  assert.match(dashboard, /path: "category",/);
+  assert.match(dashboard, /path: "categories",/);
+});
+
+test('A Category feature replaces the untouched sample page in Next.js, but not an edited one', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flatron-sample-'));
+  const cli = path.join(TEMPLATES, '..', '..', '..', 'bin', 'flatron.js');
+  const page = path.join(root, 'Frontend', 'src', 'app', '(website)', 'categories', 'page.tsx');
+  const sample = fs.readFileSync(
+    path.join(TEMPLATES, 'react', 'next', 'src', 'app', '(website)', 'categories', 'page.tsx'),
+    'utf8',
+  );
+  const create = () =>
+    spawnSync(
+      process.execPath,
+      [cli, 'create', 'feature', 'Category', '--plural', 'Categories', '--field', 'Name:string:required', '--surface', 'both', '--yes'],
+      { cwd: root, encoding: 'utf8' },
+    );
+  try {
+    fs.mkdirSync(path.dirname(page), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, '.fullstack-app.json'),
+      JSON.stringify({
+        projectName: 'TestApp',
+        mode: 'frontend-only',
+        backend: { enabled: false },
+        frontend: frontendConfig().frontend,
+        paths: { backend: null, frontend: 'Frontend' },
+        modules: {},
+        features: {},
+      }),
+    );
+
+    fs.writeFileSync(page, `${sample}// edited\n`);
+    const refused = create();
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stdout + refused.stderr, /conflicts with/);
+    assert.match(fs.readFileSync(page, 'utf8'), /\/\/ edited/);
+
+    fs.writeFileSync(page, sample);
+    const created = create();
+    assert.equal(created.status, 0, created.stdout + created.stderr);
+    assert.doesNotMatch(fs.readFileSync(page, 'utf8'), /modules\/category\//);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Angular features use NgRx only when the project does', async () => {
+  const plan = async (state) =>
+    (await planFrontendFeature(frontendConfig({ library: 'angular', framework: null, state }, 'both'))).files;
+
+  const plain = await plan('none');
+  assert.doesNotMatch(joined(plain), /@ngrx|store\/product\.(state|actions|reducer|effects|selectors)/);
+  assert.deepEqual(paths(plain).filter((item) => item.includes('/store/')).map((item) => item.split('/').pop()), [
+    'product.store.ts',
+  ]);
+
+  const ngrx = await plan('ngrx');
+  assert.match(joined(ngrx), /from "@ngrx\/store"/);
+  assert.ok(!paths(ngrx).some((item) => item.endsWith('product.store.ts')));
 });
