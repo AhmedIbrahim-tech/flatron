@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { buildFeatureConfig } from '../src/feature-generator/feature.config.js';
 import { planBackendFeature } from '../src/feature-generator/backend/backend-feature.generator.js';
 import { planFrontendFeature } from '../src/feature-generator/frontend/frontend-feature.generator.js';
+import { buildAngularPublicNav } from '../src/feature-generator/frontend/angular/angular-registries.js';
+import { reactPublicNavUpdate } from '../src/feature-generator/frontend/react/react-registries.js';
 import { renderApiClient } from '../src/generators/frontend/react/react-variants.js';
 
 function backendConfig(overrides = {}) {
@@ -268,6 +270,20 @@ test('Vite and Angular route visitors to the details page and link to it from th
   );
   assert.match(joined(angular.files), /path: ":id", title: "Product", component: ProductDetailsPageComponent/);
   assert.match(joined(angular.files), /\[routerLink\]="\['\/products', item\.id\]"/);
+});
+
+test('A public feature is added to the site navigation once and keeps the links that are there', () => {
+  const older = (key) => `export const generatedPublicNav: PublicNavItem[] = [\n  {\n    label: "Mine",\n    ${key}: "/mine",\n  },\n];\n`;
+  const angularConfig = { feature: { kebabPluralName: 'products', pluralName: 'Products' } };
+  const updates = {
+    href: reactPublicNavUpdate({ label: 'Products', href: '/products' }),
+    path: (existing) => buildAngularPublicNav(angularConfig, existing),
+  };
+  for (const [key, update] of Object.entries(updates)) {
+    const once = update(older(key));
+    assert.match(once, new RegExp(`${key}: "/mine"[\\s\\S]*${key}: "/products"`));
+    assert.equal(update(once), once);
+  }
 });
 
 test('Next.js public lists read search and page from the address', async () => {

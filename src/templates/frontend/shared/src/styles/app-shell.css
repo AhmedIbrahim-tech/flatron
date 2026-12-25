@@ -988,6 +988,7 @@ textarea.ui-input {
 
 .ui-form-foot a {
   color: var(--ui-accent);
+  text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
@@ -1188,6 +1189,7 @@ textarea.ui-input {
 }
 
 .ui-pager p {
+  unicode-bidi: plaintext;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }

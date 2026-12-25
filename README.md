@@ -84,6 +84,8 @@ flatron create module
 flatron create module auth
 ```
 
+A dashboard feature is for signed-in people. Add `--surface public` or `--surface both` to give visitors a list page and a details page they can read without signing in. Creating, editing and deleting always require sign-in when the project has authentication.
+
 Both commands accept:
 
 | Flag | Effect |
