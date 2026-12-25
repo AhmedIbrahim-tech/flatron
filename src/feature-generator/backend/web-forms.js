@@ -172,7 +172,8 @@ export function planWebServiceRegistration(config, usingLine, statement) {
 export function fieldLabel(name) {
   return String(name)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/ [A-Z](?=[a-z]|$| )/g, (word) => word.toLowerCase());
 }
 
 function formRequestLimit(config) {
@@ -234,13 +235,13 @@ function renderFormModel(config) {
     lines.push(property([display(field.name)], `Guid? ${field.foreignKeyName} { get; set; }`));
     lines.push(property([display(field.name)], `IFormFile? ${field.name}Upload { get; set; }`));
     if (!isRequiredMedia(field)) {
-      lines.push(property([`Display(Name = "Remove ${fieldLabel(field.name)}")`], `bool Remove${field.name} { get; set; }`));
+      lines.push(property([`Display(Name = "Remove ${fieldLabel(field.name).toLowerCase()}")`], `bool Remove${field.name} { get; set; }`));
     }
   }
 
   for (const field of groups.mediaMultiple) {
     lines.push(property([display(field.collectionName)], `List<Guid> ${field.commandIdsName} { get; set; } = [];`));
-    lines.push(property([`Display(Name = "Add ${fieldLabel(field.collectionName)}")`], `List<IFormFile> ${field.collectionName}Uploads { get; set; } = [];`));
+    lines.push(property([`Display(Name = "Add ${fieldLabel(field.collectionName).toLowerCase()}")`], `List<IFormFile> ${field.collectionName}Uploads { get; set; } = [];`));
   }
 
   const usings = ['using System.ComponentModel.DataAnnotations;'];

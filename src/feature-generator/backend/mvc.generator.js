@@ -5,7 +5,7 @@ import {
   methodPermissionAttribute,
   publicReadAttribute,
 } from './authorization.js';
-import { formHasDependencies, formLimitAttributes, formSteps, webNames } from './web-forms.js';
+import { fieldLabel, formHasDependencies, formLimitAttributes, formSteps, webNames } from './web-forms.js';
 import {
   renderDeleteBody,
   renderDetailsBody,
@@ -100,6 +100,7 @@ function renderMvcController(config) {
                 var result = await ${names.call(operation, argument)};
                 if (result.IsSuccess)
                 {
+                    TempData["Notice"] = "${fieldLabel(singular)} ${operation === 'create' ? 'added' : 'updated'}.";
                     return RedirectToAction(nameof(Index));
                 }
 
@@ -200,7 +201,13 @@ ${save('update', `${form}.ToUpdate(model)`)}
 ${permission('Delete')}    public async Task<IActionResult> DeleteConfirmed(Guid id, CancellationToken cancellationToken)
     {
         var result = await ${names.call('delete', 'id')};
-        return result.IsSuccess ? RedirectToAction(nameof(Index)) : NotFound();
+        if (result.IsFailure)
+        {
+            return NotFound();
+        }
+
+        TempData["Notice"] = "${fieldLabel(singular)} deleted.";
+        return RedirectToAction(nameof(Index));
     }`,
     );
   }

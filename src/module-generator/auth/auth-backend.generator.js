@@ -61,22 +61,26 @@ import {
 import {
   renderAuthController,
   renderHasPermissionAttribute,
-  renderLoginView,
   renderLoginViewModel,
   renderMinimalApiAuthEndpoints,
   renderMvcAccountController,
   renderPermissionAuthorizationHandler,
   renderPermissionPolicyProvider,
   renderPermissionRequirement,
-  renderRazorLoginPage,
   renderRazorLoginPageModel,
-  renderRazorLogoutPage,
   renderRazorLogoutPageModel,
-  renderRazorRegisterPage,
   renderRazorRegisterPageModel,
-  renderRegisterView,
   renderRegisterViewModel,
 } from './auth-presentation.generator.js';
+import {
+  renderAccessDenied,
+  renderAccountLinks,
+  renderLoginView,
+  renderRazorLoginPage,
+  renderRazorLogoutPage,
+  renderRazorRegisterPage,
+  renderRegisterView,
+} from './auth-web-views.js';
 
 const DEFAULT_ROLES = ['Admin', 'Editor', 'User'];
 
@@ -308,6 +312,8 @@ export function planAuthBackend(config) {
       { relativePath: web('ViewModels', 'Account', 'RegisterViewModel.cs'), contents: renderRegisterViewModel(ctx) },
       { relativePath: web('Views', 'Account', 'Login.cshtml'), contents: renderLoginView(ctx) },
       { relativePath: web('Views', 'Account', 'Register.cshtml'), contents: renderRegisterView(ctx) },
+      { relativePath: web('Views', 'Account', 'AccessDenied.cshtml'), contents: renderAccessDenied({ isRazor: false }) },
+      { relativePath: web('Views', 'Shared', '_AccountLinks.cshtml'), contents: renderAccountLinks() },
     );
   } else if (presentation === 'razor-pages') {
     files.push(
@@ -316,6 +322,8 @@ export function planAuthBackend(config) {
       { relativePath: web('Pages', 'Account', 'Register.cshtml'), contents: renderRazorRegisterPage(ctx) },
       { relativePath: web('Pages', 'Account', 'Register.cshtml.cs'), contents: renderRazorRegisterPageModel(ctx) },
       { relativePath: web('Pages', 'Account', 'Logout.cshtml'), contents: renderRazorLogoutPage(ctx) },
+      { relativePath: web('Pages', 'Account', 'AccessDenied.cshtml'), contents: renderAccessDenied({ isRazor: true }) },
+      { relativePath: web('Pages', 'Shared', '_AccountLinks.cshtml'), contents: renderAccountLinks() },
       { relativePath: web('Pages', 'Account', 'Logout.cshtml.cs'), contents: renderRazorLogoutPageModel(ctx) },
     );
   }

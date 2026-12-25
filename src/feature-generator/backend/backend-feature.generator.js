@@ -12,6 +12,7 @@ import {
   planFileStorageRegistry,
 } from './file-storage.generator.js';
 import { planPublicFileAccess } from './public-access.js';
+import { planWebNavigation } from './web-navigation.js';
 import { assertBackendFeatureSupported } from './feature-support.js';
 import { preserveSourceFormat } from './source-text.js';
 import { planWebFormFiles, planWebFormRegistryUpdates } from './web-forms.js';
@@ -100,7 +101,7 @@ export function planBackendRegistryUpdates(config, context = {}) {
   if (hasMediaField(config.fields)) {
     updates.push(...planFileFeatureUpdates(config));
   }
-  updates.push(...planPublicFileAccess(config));
+  updates.push(...planPublicFileAccess(config), ...planWebNavigation(config));
 
   return updates.map((entry) => ({ ...entry, update: preserveSourceFormat(entry.update) }));
 }

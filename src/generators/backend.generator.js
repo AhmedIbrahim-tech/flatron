@@ -17,6 +17,7 @@ import {
   renderApiServiceExtensions,
   renderWebServiceExtensions,
 } from '../feature-generator/backend/clean-architecture.js';
+import { writeWebShell } from './web-shell.js';
 
 export async function generateBackend(options) {
   assertDotnetAvailable();
@@ -104,13 +105,6 @@ export async function generateBackend(options) {
       AssemblyName: `${options.pascalName}.${project.folder}`,
     });
 
-    if (isWebProject && project.folder === 'Web') {
-      await fixScopedStylesheetLink(
-        path.join(backendDir, 'Web', presentation === 'mvc' ? 'Views' : 'Pages', 'Shared', '_Layout.cshtml'),
-        `${options.pascalName}.Web`,
-      );
-    }
-
     await removeFilesMatching(path.join(backendDir, project.folder), (filePath) => {
       const base = path.basename(filePath);
       return base === 'WeatherForecast.cs' || base === 'WeatherForecastController.cs' || base === 'Class1.cs';
@@ -127,14 +121,6 @@ export async function generateBackend(options) {
   logger.success('Backend packages installed');
 
   await overlayBackendTemplates(options, backendConfig, backendDir);
-}
-
-async function fixScopedStylesheetLink(layoutPath, assemblyName) {
-  if (!(await pathExists(layoutPath))) {
-    return;
-  }
-  const layout = await fs.readFile(layoutPath, 'utf8');
-  await writeFile(layoutPath, layout.replace('~/Web.styles.css', `~/${assemblyName}.styles.css`));
 }
 
 function addProjectReferences(cwd, presentationFolder) {
@@ -400,6 +386,7 @@ async function overlayBackendTemplates(options, config, backendDir) {
 
   if (isWebProject) {
     await fs.rm(path.join(backendDir, 'API'), { recursive: true, force: true });
+    await writeWebShell(path.join(backendDir, 'Web'), presentation, replacements);
     await ensureDir(path.join(backendDir, 'Web', 'DependencyInjection'));
     if (presentation === 'mvc') {
       await ensureDir(path.join(backendDir, 'Web', 'ViewModels'));
@@ -964,6 +951,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+app.UseStatusCodePagesWithReExecute("${exceptionPath}");
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 

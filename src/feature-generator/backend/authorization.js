@@ -6,6 +6,7 @@ import { upsertUsing } from '../../utils/csharp-source.js';
 import { allowsPublicRead, usesIdentityAuth } from '../feature-profile.js';
 import { isMvc, isRazorPages } from './architecture.js';
 import { planPublicFileAccess } from './public-access.js';
+import { planWebNavigation } from './web-navigation.js';
 import { preserveSourceFormat } from './source-text.js';
 
 export function usesPermissionAttributes(config) {
@@ -175,7 +176,7 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
     }
   }
 
-  const fileAccess = planPublicFileAccess({
+  const projectConfig = {
     manifest,
     paths: manifest.paths,
     projectRoot,
@@ -183,8 +184,11 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
     projectFeatures: manifest.features ?? {},
     presentation,
     authentication: 'identity',
-  });
-  for (const { relativePath, update } of fileAccess) {
+  };
+  for (const { relativePath, update } of [
+    ...planPublicFileAccess(projectConfig),
+    ...planWebNavigation(projectConfig),
+  ]) {
     const absolute = path.join(projectRoot, relativePath);
     const source = (await pathExists(absolute)) ? await fs.readFile(absolute, 'utf8') : '';
     const next = preserveSourceFormat(update)(source);

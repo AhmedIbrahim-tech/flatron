@@ -461,6 +461,13 @@ public sealed class AccountController : Controller
         return RedirectToAction(nameof(Login));
     }
 
+    [HttpGet]
+    [AllowAnonymous]
+    public IActionResult AccessDenied()
+    {
+        return View();
+    }
+
     [HttpPost]
     [Authorize]
     [ValidateAntiForgeryToken]
@@ -557,6 +564,13 @@ public sealed class AccountController : Controller
         return RedirectToAction(nameof(Login));
     }
 
+    [HttpGet]
+    [AllowAnonymous]
+    public IActionResult AccessDenied()
+    {
+        return View();
+    }
+
     [HttpPost]
     [Authorize]
     [ValidateAntiForgeryToken]
@@ -613,110 +627,6 @@ public sealed class RegisterViewModel
 
     public string DisplayName { get; set; } = string.Empty;
 }
-`;
-}
-
-export function renderLoginView({ ns }) {
-  return `@model ${ns}.Web.ViewModels.Account.LoginViewModel
-@{
-    ViewData["Title"] = "Log In";
-}
-
-<div class="row justify-content-center">
-    <div class="col-md-5">
-        <h2 class="mb-4">Log In</h2>
-        <form asp-action="Login" method="post">
-            <input type="hidden" asp-for="ReturnUrl" />
-            <div asp-validation-summary="All" class="text-danger mb-3"></div>
-            <div class="mb-3">
-                <label asp-for="Email" class="form-label"></label>
-                <input asp-for="Email" class="form-control" />
-                <span asp-validation-for="Email" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Password" class="form-label"></label>
-                <input asp-for="Password" class="form-control" />
-                <span asp-validation-for="Password" class="text-danger"></span>
-            </div>
-            <div class="mb-3 form-check">
-                <input asp-for="RememberMe" class="form-check-input" />
-                <label asp-for="RememberMe" class="form-check-label"></label>
-            </div>
-            <button type="submit" class="btn btn-primary w-100">Log In</button>
-        </form>
-    </div>
-</div>
-`;
-}
-
-export function renderRegisterView({ ns }) {
-  return `@model ${ns}.Web.ViewModels.Account.RegisterViewModel
-@{
-    ViewData["Title"] = "Register";
-}
-
-<div class="row justify-content-center">
-    <div class="col-md-5">
-        <h2 class="mb-4">Create Account</h2>
-        <form asp-action="Register" method="post">
-            <div asp-validation-summary="All" class="text-danger mb-3"></div>
-            <div class="mb-3">
-                <label asp-for="DisplayName" class="form-label"></label>
-                <input asp-for="DisplayName" class="form-control" />
-                <span asp-validation-for="DisplayName" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Email" class="form-label"></label>
-                <input asp-for="Email" class="form-control" />
-                <span asp-validation-for="Email" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Password" class="form-label"></label>
-                <input asp-for="Password" class="form-control" />
-                <span asp-validation-for="Password" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="ConfirmPassword" class="form-label"></label>
-                <input asp-for="ConfirmPassword" class="form-control" />
-                <span asp-validation-for="ConfirmPassword" class="text-danger"></span>
-            </div>
-            <button type="submit" class="btn btn-primary w-100">Register</button>
-        </form>
-    </div>
-</div>
-`;
-}
-
-export function renderRazorLoginPage({ ns }) {
-  return `@page
-@model ${ns}.Web.Pages.Account.LoginModel
-@{
-    ViewData["Title"] = "Log In";
-}
-
-<div class="row justify-content-center">
-    <div class="col-md-5">
-        <h2 class="mb-4">Log In</h2>
-        <form method="post">
-            <div asp-validation-summary="All" class="text-danger mb-3"></div>
-            <div class="mb-3">
-                <label asp-for="Input.Email" class="form-label"></label>
-                <input asp-for="Input.Email" class="form-control" />
-                <span asp-validation-for="Input.Email" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Input.Password" class="form-label"></label>
-                <input asp-for="Input.Password" class="form-control" />
-                <span asp-validation-for="Input.Password" class="text-danger"></span>
-            </div>
-            <div class="mb-3 form-check">
-                <input asp-for="Input.RememberMe" class="form-check-input" />
-                <label asp-for="Input.RememberMe" class="form-check-label"></label>
-            </div>
-            <button type="submit" class="btn btn-primary w-100">Log In</button>
-        </form>
-    </div>
-</div>
 `;
 }
 
@@ -862,45 +772,6 @@ public sealed class LoginModel : PageModel
 `;
 }
 
-export function renderRazorRegisterPage({ ns }) {
-  return `@page
-@model ${ns}.Web.Pages.Account.RegisterModel
-@{
-    ViewData["Title"] = "Register";
-}
-
-<div class="row justify-content-center">
-    <div class="col-md-5">
-        <h2 class="mb-4">Create Account</h2>
-        <form method="post">
-            <div asp-validation-summary="All" class="text-danger mb-3"></div>
-            <div class="mb-3">
-                <label asp-for="Input.DisplayName" class="form-label"></label>
-                <input asp-for="Input.DisplayName" class="form-control" />
-                <span asp-validation-for="Input.DisplayName" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Input.Email" class="form-label"></label>
-                <input asp-for="Input.Email" class="form-control" />
-                <span asp-validation-for="Input.Email" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Input.Password" class="form-label"></label>
-                <input asp-for="Input.Password" class="form-control" />
-                <span asp-validation-for="Input.Password" class="text-danger"></span>
-            </div>
-            <div class="mb-3">
-                <label asp-for="Input.ConfirmPassword" class="form-label"></label>
-                <input asp-for="Input.ConfirmPassword" class="form-control" />
-                <span asp-validation-for="Input.ConfirmPassword" class="text-danger"></span>
-            </div>
-            <button type="submit" class="btn btn-primary w-100">Register</button>
-        </form>
-    </div>
-</div>
-`;
-}
-
 export function renderRazorRegisterPageModel({ ns, architecture }) {
   const isServices = architecture === 'services';
 
@@ -1028,25 +899,6 @@ public sealed class RegisterModel : PageModel
         return RedirectToPage("/Account/Login");
     }
 }
-`;
-}
-
-export function renderRazorLogoutPage({ ns }) {
-  return `@page
-@model ${ns}.Web.Pages.Account.LogoutModel
-@{
-    ViewData["Title"] = "Log out";
-}
-
-<div class="row justify-content-center">
-    <div class="col-md-5">
-        <h2 class="mb-4">Log Out</h2>
-        <form method="post">
-            <p>Are you sure you want to log out?</p>
-            <button type="submit" class="btn btn-danger w-100">Log Out</button>
-        </form>
-    </div>
-</div>
 `;
 }
 

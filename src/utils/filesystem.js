@@ -46,7 +46,7 @@ function applyName(name, replacements) {
   return result;
 }
 
-function applyReplacements(contents, replacements) {
+export function applyReplacements(contents, replacements) {
   let result = contents;
   for (const [token, value] of Object.entries(replacements)) {
     result = result.split(token).join(value);

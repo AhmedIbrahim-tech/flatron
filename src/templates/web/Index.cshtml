@@ -1,0 +1,38 @@
+@using __PASCAL_NAME__.Web.Navigation
+@{
+    ViewData["MainClass"] = "";
+    var links = GeneratedNavigation.For(User).ToList();
+}
+
+<div class="ui-container ui-home">
+    <section>
+        <h1>__DISPLAY_NAME__</h1>
+        @if (links.Count > 0)
+        {
+            <div class="ui-actions">
+                <a href="@Url.Content($"~{links[0].Path}")" class="ui-btn ui-btn-primary">View @links[0].Label.ToLowerInvariant()</a>
+            </div>
+        }
+        else
+        {
+            <p class="ui-lead">There is nothing to browse yet.</p>
+        }
+    </section>
+    @if (links.Count > 0)
+    {
+        <section aria-labelledby="home-browse">
+            <h2 id="home-browse">Browse</h2>
+            <ul class="ui-index">
+                @foreach (var link in links)
+                {
+                    <li>
+                        <a href="@Url.Content($"~{link.Path}")">
+                            <span>@link.Label</span>
+                            <svg class="ui-flip" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg>
+                        </a>
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+</div>

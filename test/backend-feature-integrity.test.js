@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { connectWebLayout, planWebNavigation } from '../src/feature-generator/backend/web-navigation.js';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -467,9 +468,42 @@ test('Pages of a public feature show management links to signed-in users only', 
       planBackendFeature(makeConfig({ presentation, surface, authentication: 'identity' })).find((file) =>
         /Index\.cshtml$/.test(file.relativePath),
       ).contents;
-    assert.equal(index('both').match(/User\.Identity\?\.IsAuthenticated == true/g).length, 2);
+    const open = index('both').replace(/^( *)@if \(User\.Identity\?\.IsAuthenticated == true\)\n\1\{\n[\s\S]*?\n\1\}/gm, '');
+    assert.match(index('both'), /"(?:\.\/)?Create"[\s\S]*"(?:\.\/)?Edit"[\s\S]*"(?:\.\/)?Delete"/);
+    assert.doesNotMatch(open, /"(?:\.\/)?(?:Create|Edit|Delete)"/);
+    assert.match(open, /"(?:\.\/)?Details"/);
     assert.doesNotMatch(index('dashboard'), /IsAuthenticated/);
   }
+});
+
+test('Web projects list every feature in the navigation and hide protected ones from visitors', () => {
+  const plan = (overrides) =>
+    planWebNavigation({
+      ...makeConfig({ presentation: 'mvc', authentication: 'identity', ...overrides }),
+      projectFeatures: { Order: { entity: 'Order', plural: 'Orders', publicRead: false } },
+    });
+  const navigation = (updates) => updates.find(({ relativePath }) => /GeneratedNavigation\.cs$/.test(relativePath)).update('');
+  assert.match(navigation(plan({ surface: 'both' })), /new\("Orders", "\/Orders", false\),\n\s+new\("Products", "\/Products", true\)/);
+  assert.match(navigation(plan({ surface: 'dashboard' })), /new\("Products", "\/Products", false\)/);
+  assert.match(navigation(plan({ authentication: 'none' })), /new\("Orders", "\/Orders", true\)/);
+  assert.deepEqual(planWebNavigation(makeConfig({ presentation: 'controllers' })), []);
+});
+
+test('An existing layout receives the stylesheet and links once and keeps its own content', () => {
+  const layout = `<head>
+    <title>Mine</title>
+</head>
+<body>
+    <ul class="navbar-nav flex-grow-1">
+        <li class="nav-item"><a href="/about">About</a></li>
+    </ul>
+</body>
+`;
+  const updated = connectWebLayout(layout, 'Acme');
+  assert.equal(updated.match(/app-shell\.css/g).length, 1);
+  assert.match(updated, /About<\/a><\/li>\n {8}@foreach \(var link in Acme\.Web\.Navigation[\s\S]*<\/ul>\n {4}<partial name="_AccountLinks" optional="true" \/>/);
+  assert.equal(connectWebLayout(updated, 'Acme'), updated);
+  assert.equal(connectWebLayout('<body>custom</body>', 'Acme'), '<body>custom</body>');
 });
 
 test('Shared C# files keep a leading byte order mark at the start', () => {

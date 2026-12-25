@@ -1,6 +1,6 @@
 import { getBackendFilePath } from '../../utils/project-paths.js';
 import { authorizationUsings, pageAuthorizationAttribute } from './authorization.js';
-import { formHasDependencies, formLimitAttributes, formSteps, webNames } from './web-forms.js';
+import { fieldLabel, formHasDependencies, formLimitAttributes, formSteps, webNames } from './web-forms.js';
 import {
   renderDeleteBody,
   renderDetailsBody,
@@ -164,7 +164,13 @@ function renderDeletePageModel(config) {
       `    public async Task<IActionResult> OnPostAsync(Guid id, CancellationToken cancellationToken)
     {
         var result = await ${names.call('delete', 'id')};
-        return result.IsSuccess ? RedirectToPage("./Index") : NotFound();
+        if (result.IsFailure)
+        {
+            return NotFound();
+        }
+
+        TempData["Notice"] = "${fieldLabel(names.singular)} deleted.";
+        return RedirectToPage("./Index");
     }`,
     ],
   });
@@ -181,6 +187,7 @@ function saveBody(config, operation, argument) {
                 var result = await ${names.call(operation, argument)};
                 if (result.IsSuccess)
                 {
+                    TempData["Notice"] = "${fieldLabel(names.singular)} ${operation === 'create' ? 'added' : 'updated'}.";
                     return RedirectToPage("./Index");
                 }
 
