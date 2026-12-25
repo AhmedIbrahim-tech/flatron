@@ -49,7 +49,11 @@ test('EF Core + Identity + JWT remains a supported combination', () => {
     manifest,
   });
   assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('RoleSeeder.cs')));
-  assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').endsWith('DatabaseSeeder.cs')));
+  assert.ok(!files.some((file) => file.relativePath.endsWith('DatabaseSeeder.cs')));
+  assert.match(
+    files.find((file) => file.relativePath.endsWith('AuthApplicationBuilderExtensions.cs')).contents,
+    /<RoleSeeder>[\s\S]*<PermissionSeeder>[\s\S]*<AdminUserSeeder>[\s\S]*<DatabaseSeeder>/,
+  );
   assert.ok(files.some((file) => /AddEntityFrameworkStores/.test(file.contents)));
   assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').includes('Infrastructure/Identity/Entities/ApplicationUser.cs')));
   assert.ok(files.some((file) => file.relativePath.replaceAll('\\', '/').includes('Infrastructure/Authentication/Services/JwtTokenService.cs')));

@@ -1,12 +1,15 @@
 const BOM = '\uFEFF';
 
-export function preserveBom(update) {
+export function preserveSourceFormat(update) {
   return (source) => {
     const text = source ?? '';
-    if (!text.startsWith(BOM)) {
-      return update(text);
+    const bom = text.startsWith(BOM) ? BOM : '';
+    const usesCrlf = text.includes('\r\n');
+    const next = update(text.slice(bom.length).replaceAll('\r\n', '\n'));
+    if (next == null) {
+      return next;
     }
-    return `${BOM}${update(text.slice(1))}`;
+    return `${bom}${usesCrlf ? next.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n') : next}`;
   };
 }
 

@@ -1058,10 +1058,7 @@ public interface IDbConnectionFactory
     connectionUsing = 'using Microsoft.Data.Sqlite;';
   }
 
-  const typeHandlers = {
-    sqlite: { className: 'SqliteTypeHandlers', render: renderSqliteTypeHandlers },
-    postgresql: { className: 'PostgreSqlTypeHandlers', render: renderPostgreSqlTypeHandlers },
-  }[config.database];
+  const typeHandlers = dapperTypeHandlers(config.database, pascalName);
 
   const impl = `using System.Data;
 using Microsoft.Extensions.Configuration;
@@ -1096,9 +1093,18 @@ ${typeHandlers ? `
   if (typeHandlers) {
     await writeFile(
       path.join(targetDir, 'Infrastructure', 'Persistence', `${typeHandlers.className}.cs`),
-      typeHandlers.render(pascalName),
+      typeHandlers.contents,
     );
   }
+}
+
+export function dapperTypeHandlers(database, ns) {
+  if (database === 'sqlite') {
+    return { className: 'SqliteTypeHandlers', contents: renderSqliteTypeHandlers(ns) };
+  }
+  return database === 'postgresql'
+    ? { className: 'PostgreSqlTypeHandlers', contents: renderPostgreSqlTypeHandlers(ns) }
+    : null;
 }
 
 export function renderPostgreSqlTypeHandlers(ns) {

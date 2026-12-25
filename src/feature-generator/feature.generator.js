@@ -20,6 +20,8 @@ import {
 } from './utils/manifest.js';
 import { getBackendDirectory, getFrontendDirectory } from '../utils/project-paths.js';
 import { withProjectRollback } from '../utils/project-transaction.js';
+import { applyLegacyRepairs, isLegacyProject } from '../module-generator/legacy-project.js';
+import { readPackageMeta } from '../cli/arguments.js';
 import { isDapperOnly } from './backend/architecture.js';
 import { usesPermissionAttributes } from './backend/authorization.js';
 import { promises as fs } from 'node:fs';
@@ -34,6 +36,16 @@ export async function generateFeature(resolvedOptions) {
   }
 
   const manifest = await readManifest(projectRoot);
+  if (!resolvedOptions.dryRun && (await isLegacyProject(projectRoot, manifest))) {
+    return withProjectRollback(projectRoot, async () => {
+      await applyLegacyRepairs(projectRoot, manifest, readPackageMeta().version);
+      return planAndWriteFeature(resolvedOptions, projectRoot, manifest);
+    });
+  }
+  return planAndWriteFeature(resolvedOptions, projectRoot, manifest);
+}
+
+async function planAndWriteFeature(resolvedOptions, projectRoot, manifest) {
   const projectName = manifest.projectName;
   if (!projectName) {
     throw new Error('Project manifest is missing projectName. Re-run flatron or set projectName in .fullstack-app.json.');

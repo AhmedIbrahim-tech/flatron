@@ -8,6 +8,8 @@ import { ANGULAR_ACCESS_TOKEN_PROVIDER, ANGULAR_SIGNALR_SERVICE } from './signal
 import { BOOTSTRAP_STYLESHEET, toBootstrapSource } from '../bootstrap-classes.js';
 import { STAGING_DIR_NAME, promoteStagingClient } from '../client-setup.js';
 
+export const ANGULAR_STATE_PACKAGES = ['@ngrx/store@20', '@ngrx/effects@20', '@ngrx/store-devtools@20'];
+
 export async function generateAngularFrontend(options) {
   const frontendDir = options.frontendDirectory ?? (options.paths?.frontend
     ? (options.paths.frontend === '.' ? options.targetDirectory : path.join(options.targetDirectory, options.paths.frontend))
@@ -51,7 +53,7 @@ export async function generateAngularFrontend(options) {
   const isNgRx = options.frontend?.state !== 'none';
 
   if (isNgRx) {
-    add(options.packageManager, ['@ngrx/store@20', '@ngrx/effects@20', '@ngrx/store-devtools@20'], {
+    add(options.packageManager, ANGULAR_STATE_PACKAGES, {
       cwd: clientDir,
       step: 'Install NgRx',
     });

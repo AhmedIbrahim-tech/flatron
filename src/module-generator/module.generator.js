@@ -21,9 +21,9 @@ import {
 import { pathExists, writeFile, ensureDir } from '../utils/filesystem.js';
 import { runCommand } from '../utils/command.js';
 import { requireAuthorizationOnGeneratedEndpoints } from '../feature-generator/backend/authorization.js';
-import { preserveBom } from '../feature-generator/backend/source-text.js';
+import { preserveSourceFormat } from '../feature-generator/backend/source-text.js';
 import { createEfMigration, describeMigrationCommand, presentationProject } from '../utils/ef-migrations.js';
-import { detectTargetFramework } from '../utils/dotnet.js';
+import { detectTargetFramework, ensureInfrastructureFrameworkReference } from '../utils/dotnet.js';
 import { buildDotnetAddPackageArgs } from '../utils/nuget-packages.js';
 import { add as installNpmPackages } from '../utils/package-manager.js';
 import { logger } from '../utils/logger.js';
@@ -50,10 +50,13 @@ import { getBackendDirectory, getFrontendDirectory } from '../utils/project-path
 import {
   backUpFiles,
   findUserFileConflicts,
+  toPortablePath,
   tracksGeneratedFiles,
   withProjectRollback,
 } from '../utils/project-transaction.js';
 import { applyFrontendLanguage } from './frontend-language.js';
+import { applyLegacyRepairs, describeRepairs, isLegacyProject, planLegacyRepairs } from './legacy-project.js';
+import { readPackageMeta } from '../cli/arguments.js';
 import { upsertUsing } from '../utils/csharp-source.js';
 import { upsertInfrastructureRegistration } from '../feature-generator/backend/clean-architecture.js';
 
@@ -111,6 +114,18 @@ export async function generateModule(options) {
   }
 
   const manifest = await readManifest(projectRoot);
+  const isLegacy = await isLegacyProject(projectRoot, manifest);
+  if (isLegacy && !options.dryRun) {
+    return withProjectRollback(projectRoot, async () => {
+      await applyLegacyRepairs(projectRoot, manifest, readPackageMeta().version);
+      return installModule({ ...options, projectRoot, moduleId, manifest });
+    });
+  }
+  const repairs = isLegacy ? (await planLegacyRepairs(projectRoot, manifest)).repairs : [];
+  return installModule({ ...options, projectRoot, moduleId, manifest, repairs });
+}
+
+async function installModule({ projectRoot, moduleId, manifest, repairs = [], ...options }) {
   const frontendStrategy = resolveFrontendStrategy(manifest);
   const projectName = inferProjectName(projectRoot, manifest);
 
@@ -154,6 +169,7 @@ export async function generateModule(options) {
       projectName,
       projectRoot,
       manifest,
+      repairs,
       frontendStrategy,
       defaultRole: options.defaultRole ?? 'User',
       roles: options.roles ?? ['Admin', 'Editor', 'User'],
@@ -167,14 +183,16 @@ export async function generateModule(options) {
     plans.push(applyFrontendLanguage(plan, manifest));
   }
 
-  const conflicts = await findUserFileConflicts(
+  const differing = await findUserFileConflicts(
     projectRoot,
     plans.flatMap((plan) => plan.files ?? []),
     { includeIfMissing: options.force },
   );
 
+  const conflicts = options.force ? differing : await mergeIntoExistingFiles(projectRoot, plans, differing);
+
   if (options.dryRun) {
-    printDryRun(moduleId, plans, manifest, conflicts);
+    printDryRun(moduleId, plans, manifest, { conflicts, repairs });
     return { dryRun: true, moduleId, plans, conflicts };
   }
 
@@ -183,9 +201,7 @@ export async function generateModule(options) {
       ? 'would overwrite files you have changed'
       : 'replaces these files, and this project was created by a version of Flatron that did not record whether you edited them';
     throw new Error(
-      `Installing ${MODULES[moduleId].name} ${reason}:\n${conflicts
-        .map((file) => `  - ${file}`)
-        .join('\n')}\nNothing was changed. Use --force to replace them; the current versions are copied to .flatron/backup first.`,
+      `Installing ${MODULES[moduleId].name} ${reason}:\n${describeConflicts(plans, conflicts)}\nNothing was changed. Make the changes listed above and run the command again, or use --force to replace the files; the current versions are copied to .flatron/backup first.`,
     );
   }
 
@@ -216,6 +232,35 @@ export async function generateModule(options) {
   return { moduleId, plans, manifest };
 }
 
+async function mergeIntoExistingFiles(projectRoot, plans, differing) {
+  const conflicts = [];
+  for (const file of plans.flatMap((plan) => plan.files ?? [])) {
+    const portable = toPortablePath(file.relativePath);
+    if (!differing.includes(portable)) {
+      continue;
+    }
+    const existing = await fs.readFile(path.join(projectRoot, file.relativePath), 'utf8');
+    const merged = file.merge ? preserveSourceFormat(file.merge)(existing) : null;
+    if (merged === null) {
+      conflicts.push(portable);
+    } else {
+      file.contents = merged;
+      file.writeMode = 'merge';
+    }
+  }
+  return conflicts;
+}
+
+function describeConflicts(plans, conflicts) {
+  const files = plans.flatMap((plan) => plan.files ?? []);
+  return conflicts
+    .map((conflict) => {
+      const step = files.find((file) => toPortablePath(file.relativePath) === conflict)?.manualStep;
+      return `  - ${conflict}${step ? `: ${step}` : ''}`;
+    })
+    .join('\n');
+}
+
 async function applyModulePlans(context) {
   const { projectRoot, projectName, manifest, frontendStrategy, moduleId, plans, options } = context;
 
@@ -233,7 +278,7 @@ async function applyModulePlans(context) {
     }
 
     if (plan.id === 'localization' && manifest?.backend?.enabled !== false) {
-      await ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest);
+      await ensureInfrastructureFrameworkReference(getBackendDirectory(projectRoot, manifest) ?? projectRoot);
     }
 
     await installPlanPackages(projectRoot, plan, manifest.packageManager ?? 'npm', frontendStrategy, manifest);
@@ -368,7 +413,7 @@ async function applyRegistryUpdates(projectRoot, plan) {
     } else {
       await ensureDir(path.dirname(absolute));
     }
-    const next = preserveBom(update.update)(existing);
+    const next = preserveSourceFormat(update.update)(existing);
     await writeFile(absolute, next);
   }
 }
@@ -657,26 +702,7 @@ async function ensureAuthPackages(projectRoot, manifest) {
     }
   }
 
-  await ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest);
-}
-
-async function ensureInfraAspNetCoreFrameworkRef(projectRoot, manifest) {
-  const backendDir = getBackendDirectory(projectRoot, manifest) ?? projectRoot;
-  const infraCsproj = path.join(backendDir, 'Infrastructure', 'Infrastructure.csproj');
-  if (await pathExists(infraCsproj)) {
-    let contents = await fs.readFile(infraCsproj, 'utf8');
-    if (!/<FrameworkReference\s+[^>]*Include="Microsoft\.AspNetCore\.App"/i.test(contents)) {
-      contents = contents.replace(
-        /^[ \t]*<PackageReference\s+[^>]*Include="Microsoft\.Extensions\.(?:Configuration|DependencyInjection|Logging)\.Abstractions"[^>]*\/>\r?\n/gm,
-        '',
-      );
-      contents = contents.replace(
-        /<\/Project>/,
-        `  <ItemGroup>\n    <FrameworkReference Include="Microsoft.AspNetCore.App" />\n  </ItemGroup>\n</Project>`,
-      );
-      await writeFile(infraCsproj, contents);
-    }
-  }
+  await ensureInfrastructureFrameworkReference(getBackendDirectory(projectRoot, manifest) ?? projectRoot);
 }
 
 async function ensureCorsAllowCredentials(projectRoot, frontendStrategy, manifest) {
@@ -821,9 +847,13 @@ function markModuleEnabled(manifest, moduleId) {
   }
 }
 
-function printDryRun(moduleId, plans, manifest, conflicts = []) {
+function printDryRun(moduleId, plans, manifest, { conflicts, repairs }) {
   process.stdout.write(`\nDry run for module: ${moduleId}\n`);
   process.stdout.write(`Generator version: ${MODULE_GENERATOR_VERSION}\n\n`);
+
+  if (repairs.length > 0) {
+    process.stdout.write(`Repairs for files generated by an older version:\n${describeRepairs(repairs)}\n\n`);
+  }
 
   for (const plan of plans) {
     process.stdout.write(`## ${plan.id}\n`);

@@ -6,7 +6,7 @@ import { upsertUsing } from '../../utils/csharp-source.js';
 import { allowsPublicRead, usesIdentityAuth } from '../feature-profile.js';
 import { isMvc, isRazorPages } from './architecture.js';
 import { planPublicFileAccess } from './public-access.js';
-import { preserveBom } from './source-text.js';
+import { preserveSourceFormat } from './source-text.js';
 
 export function usesPermissionAttributes(config) {
   return usesIdentityAuth(config) && config.permissions === true;
@@ -168,9 +168,9 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
       continue;
     }
     const source = await fs.readFile(absolute, 'utf8');
-    const next = preserveBom(requireAuthorizationInSource)(source);
+    const next = preserveSourceFormat(requireAuthorizationInSource)(source);
     if (next !== source) {
-      await writeFile(absolute, publicFiles.has(relative) ? preserveBom(allowPublicReadInSource)(next) : next);
+      await writeFile(absolute, publicFiles.has(relative) ? preserveSourceFormat(allowPublicReadInSource)(next) : next);
       changed.push(relative);
     }
   }
@@ -187,7 +187,7 @@ export async function requireAuthorizationOnGeneratedEndpoints(projectRoot, mani
   for (const { relativePath, update } of fileAccess) {
     const absolute = path.join(projectRoot, relativePath);
     const source = (await pathExists(absolute)) ? await fs.readFile(absolute, 'utf8') : '';
-    const next = preserveBom(update)(source);
+    const next = preserveSourceFormat(update)(source);
     if (next !== source) {
       await writeFile(absolute, next);
     }

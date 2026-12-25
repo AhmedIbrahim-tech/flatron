@@ -35,6 +35,7 @@ import {
   renderUserInfoDto,
   toRoleConst,
 } from './auth-application.generator.js';
+import { mergeAppPermissions } from './auth-existing-files.js';
 import {
   renderAdminUserSeeder,
   renderApplicationRole,
@@ -42,7 +43,6 @@ import {
   renderAuthApplicationBuilderExtensions,
   renderAuthCookieService,
   renderAuthDependencyInjection,
-  renderDatabaseSeeder,
   renderDevelopmentEmailSender,
   renderIJwtTokenService,
   renderIRefreshTokenService,
@@ -205,10 +205,6 @@ export function planAuthBackend(config) {
       contents: renderDevelopmentEmailSender(ctx),
     },
     {
-      relativePath: paths.infrastructure('Seeders', 'DatabaseSeeder.cs'),
-      contents: renderDatabaseSeeder(ctx),
-    },
-    {
       relativePath: paths.infrastructure('Seeders', 'Identity', 'RoleSeeder.cs'),
       contents: renderRoleSeeder(ctx),
     },
@@ -259,7 +255,12 @@ export function planAuthBackend(config) {
 
   files.push(
     { relativePath: appAuthz('AppRoles.cs'), contents: renderAppRoles(ctx) },
-    { relativePath: appAuthz('AppPermissions.cs'), contents: renderAppPermissions(ctx) },
+    {
+      relativePath: appAuthz('AppPermissions.cs'),
+      contents: renderAppPermissions(ctx),
+      merge: mergeAppPermissions({ projectName: ns, manifest: config.manifest }),
+      manualStep: 'add a public static class PermissionConstants with an "All" list',
+    },
   );
 
   if (architecture === 'services') {

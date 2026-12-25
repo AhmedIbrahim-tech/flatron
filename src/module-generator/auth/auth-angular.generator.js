@@ -3,6 +3,7 @@ import { ANGULAR_ACCESS_TOKEN_PROVIDER } from '../../generators/frontend/angular
 import { isCookieAuthMode } from '../../models/backend.js';
 import { modulePaths } from '../modules-orchestrator-helpers.js';
 import { planAccountStyles } from '../dashboard/dashboard-shell-slots.js';
+import { mergeAngularAuthPage } from './auth-existing-files.js';
 
 export function planAuthAngularModule(config) {
   const paths = modulePaths(config.manifest);
@@ -38,11 +39,21 @@ export function planAuthAngularModule(config) {
       relativePath: authFeatureBase('login.page.ts'),
       contents: renderLoginPage(),
       writeMode: 'replace',
+      merge: mergeAngularAuthPage(
+        'AuthActions.login({ credentials: { email: this.email().trim(), password: this.password() } })',
+      ),
+      manualStep: 'dispatch AuthActions.login when the form is submitted',
     },
     {
       relativePath: authFeatureBase('register.page.ts'),
       contents: renderRegisterPage(),
       writeMode: 'replace',
+      merge: mergeAngularAuthPage(
+        `AuthActions.register({
+      input: { displayName: this.name().trim(), email: this.email().trim(), password: this.password() },
+    })`,
+      ),
+      manualStep: 'dispatch AuthActions.register when the form is submitted',
     },
   ];
 

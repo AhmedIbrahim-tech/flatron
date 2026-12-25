@@ -13,7 +13,7 @@ import {
 } from './file-storage.generator.js';
 import { planPublicFileAccess } from './public-access.js';
 import { assertBackendFeatureSupported } from './feature-support.js';
-import { preserveBom } from './source-text.js';
+import { preserveSourceFormat } from './source-text.js';
 import { planWebFormFiles, planWebFormRegistryUpdates } from './web-forms.js';
 import { hasMediaField } from '../fields/field-mappers.js';
 import { getBackendFilePath } from '../../utils/project-paths.js';
@@ -102,7 +102,7 @@ export function planBackendRegistryUpdates(config, context = {}) {
   }
   updates.push(...planPublicFileAccess(config));
 
-  return updates.map((entry) => ({ ...entry, update: preserveBom(entry.update) }));
+  return updates.map((entry) => ({ ...entry, update: preserveSourceFormat(entry.update) }));
 }
 
 export function backendConflictPaths(config) {

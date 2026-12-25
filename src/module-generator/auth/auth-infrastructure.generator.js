@@ -865,56 +865,6 @@ public sealed class DevelopmentEmailSender : IEmailSender
 `;
 }
 
-export function renderDatabaseSeeder({ ns }) {
-  return `using Microsoft.Extensions.Logging;
-using ${ns}.Infrastructure.Seeders.Identity;
-
-namespace ${ns}.Infrastructure.Seeders;
-
-public sealed class DatabaseSeeder
-{
-    private readonly RoleSeeder? _roleSeeder;
-    private readonly PermissionSeeder? _permissionSeeder;
-    private readonly AdminUserSeeder? _adminUserSeeder;
-    private readonly ILogger<DatabaseSeeder> _logger;
-
-    public DatabaseSeeder(
-        ILogger<DatabaseSeeder> logger,
-        RoleSeeder? roleSeeder = null,
-        PermissionSeeder? permissionSeeder = null,
-        AdminUserSeeder? adminUserSeeder = null)
-    {
-        _logger = logger;
-        _roleSeeder = roleSeeder;
-        _permissionSeeder = permissionSeeder;
-        _adminUserSeeder = adminUserSeeder;
-    }
-
-    public async Task SeedAsync(CancellationToken cancellationToken = default)
-    {
-        _logger.LogInformation("Starting database seeding...");
-
-        if (_roleSeeder is not null)
-        {
-            await _roleSeeder.SeedAsync(cancellationToken);
-        }
-
-        if (_permissionSeeder is not null)
-        {
-            await _permissionSeeder.SeedAsync(cancellationToken);
-        }
-
-        if (_adminUserSeeder is not null)
-        {
-            await _adminUserSeeder.SeedAsync(cancellationToken);
-        }
-
-        _logger.LogInformation("Database seeding completed.");
-    }
-}
-`;
-}
-
 export function renderRoleSeeder(ctx) {
   const { ns } = ctx;
   return `using Microsoft.AspNetCore.Identity;
@@ -1345,6 +1295,7 @@ export function renderAuthApplicationBuilderExtensions({ ns }) {
   return `using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using ${ns}.Infrastructure.Seeders;
+using ${ns}.Infrastructure.Seeders.Identity;
 
 namespace ${ns}.Infrastructure.DependencyInjection;
 
@@ -1362,8 +1313,11 @@ public static class AuthApplicationBuilderExtensions
         CancellationToken cancellationToken = default)
     {
         using var scope = services.CreateScope();
-        var seeder = scope.ServiceProvider.GetRequiredService<DatabaseSeeder>();
-        await seeder.SeedAsync(cancellationToken);
+        var provider = scope.ServiceProvider;
+        await provider.GetRequiredService<RoleSeeder>().SeedAsync(cancellationToken);
+        await provider.GetRequiredService<PermissionSeeder>().SeedAsync(cancellationToken);
+        await provider.GetRequiredService<AdminUserSeeder>().SeedAsync(cancellationToken);
+        await provider.GetRequiredService<DatabaseSeeder>().SeedAsync(cancellationToken);
     }
 }
 `;

@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { reactReducerUpdate } from '../../feature-generator/frontend/react/react-registries.js';
 import { toJavaScriptFile, toJavaScriptFileName } from '../../generators/frontend/react/javascript.js';
@@ -5,6 +6,11 @@ import { ACCESS_TOKEN_MODULE } from '../../generators/frontend/react/react-varia
 import { isCookieAuthMode } from '../../models/backend.js';
 import { planAccountSlot } from '../dashboard/dashboard-shell-slots.js';
 import { modulePaths } from '../modules-orchestrator-helpers.js';
+import {
+  mergeReactAuthPage,
+  mergeReactDashboardLayout,
+  mergeReactProviders,
+} from './auth-existing-files.js';
 import {
   ACCOUNT_MENU,
   ACCOUNT_MENU_IMPORT,
@@ -41,6 +47,8 @@ export function planAuthReactModule(config) {
 
   const moduleBase = paths.reactModule('auth');
   const libApiBase = paths.client('lib', 'api');
+
+  assertFetchClientSupportsAuth(config, profile, libApiBase);
 
   const files = [];
 
@@ -206,6 +214,20 @@ export function planAuthReactModule(config) {
   };
 }
 
+function assertFetchClientSupportsAuth(config, profile, libApiBase) {
+  const client = path.join(libApiBase, profile.language === 'javascript' ? 'api-client.js' : 'api-client.ts');
+  const absolute = path.join(config.projectRoot ?? '', client);
+  const isRepaired = config.repairs?.some(({ file }) => path.resolve(file) === path.resolve(absolute));
+  if (profile.httpClient !== 'fetch' || !config.projectRoot || !existsSync(absolute) || isRepaired) {
+    return;
+  }
+  if (!readFileSync(absolute, 'utf8').includes('class FetchClientError')) {
+    throw new Error(
+      `Authentication needs a FetchClientError class exported from ${client}, and this file has changes that Flatron will not overwrite. Throw a FetchClientError with "config" and "response" for failed requests, pass a Headers object to the interceptors, and run the command again.`,
+    );
+  }
+}
+
 function planNextWiring(config, profile, hasAccountSlot) {
   const paths = modulePaths(config.manifest);
   const appBase = paths.client('app');
@@ -215,18 +237,24 @@ function planNextWiring(config, profile, hasAccountSlot) {
       relativePath: path.join(appBase, 'providers.tsx'),
       contents: renderAuthProviders(profile, true),
       writeMode: 'replace',
+      merge: mergeReactProviders,
+      manualStep: 'wrap {children} in <AuthInitializer>',
     },
     {
       relativePath: path.join(appBase, '(auth)', 'login', 'page.tsx'),
       contents: `export { default } from "@/modules/auth/pages/LoginPage";
 `,
       writeMode: 'replace',
+      merge: mergeReactAuthPage('AuthSignInForm', 'LoginForm'),
+      manualStep: 'render <LoginForm /> from "@/modules/auth/components/LoginForm"',
     },
     {
       relativePath: path.join(appBase, '(auth)', 'register', 'page.tsx'),
       contents: `export { default } from "@/modules/auth/pages/RegisterPage";
 `,
       writeMode: 'replace',
+      merge: mergeReactAuthPage('AuthRegisterForm', 'RegisterForm'),
+      manualStep: 'render <RegisterForm /> from "@/modules/auth/components/RegisterForm"',
     },
     {
       relativePath: path.join(appBase, '(dashboard)', 'layout.tsx'),
@@ -261,6 +289,8 @@ export default function DashboardGroupLayout({
 }
 `,
       writeMode: 'replace',
+      merge: mergeReactDashboardLayout(hasAccountSlot),
+      manualStep: 'wrap the dashboard in <AuthGate>',
     },
   ];
 }
@@ -274,18 +304,24 @@ function planViteWiring(config, profile, hasAccountSlot) {
       relativePath: path.join(appBase, 'providers.tsx'),
       contents: renderAuthProviders(profile, false),
       writeMode: 'replace',
+      merge: mergeReactProviders,
+      manualStep: 'wrap {children} in <AuthInitializer>',
     },
     {
       relativePath: path.join(appBase, 'pages', 'LoginPage.tsx'),
       contents: `export { default as LoginPage } from "@/modules/auth/pages/LoginPage";
 `,
       writeMode: 'replace',
+      merge: mergeReactAuthPage('AuthSignInForm', 'LoginForm'),
+      manualStep: 'render <LoginForm /> from "@/modules/auth/components/LoginForm"',
     },
     {
       relativePath: path.join(appBase, 'pages', 'RegisterPage.tsx'),
       contents: `export { default as RegisterPage } from "@/modules/auth/pages/RegisterPage";
 `,
       writeMode: 'replace',
+      merge: mergeReactAuthPage('AuthRegisterForm', 'RegisterForm'),
+      manualStep: 'render <RegisterForm /> from "@/modules/auth/components/RegisterForm"',
     },
     {
       relativePath: path.join(appBase, 'layouts', 'DashboardLayout.tsx'),
@@ -322,6 +358,8 @@ export function DashboardLayout() {
 }
 `,
       writeMode: 'replace',
+      merge: mergeReactDashboardLayout(hasAccountSlot),
+      manualStep: 'wrap the dashboard in <AuthGate>',
     },
   ];
 }

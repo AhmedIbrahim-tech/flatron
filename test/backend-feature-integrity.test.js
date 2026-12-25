@@ -12,7 +12,7 @@ import {
 import { requireAuthorizationInSource, requireAuthorizationOnGeneratedEndpoints } from '../src/feature-generator/backend/authorization.js';
 import { allowPublicFilesInSource, planPublicFileAccess } from '../src/feature-generator/backend/public-access.js';
 import { extendFileUploadPolicy, renderFileUploadPolicy } from '../src/feature-generator/backend/file-policy.js';
-import { preserveBom } from '../src/feature-generator/backend/source-text.js';
+import { preserveSourceFormat } from '../src/feature-generator/backend/source-text.js';
 import {
   renderHangfireDashboardEndpoint,
   renderHangfireDashboardFilter,
@@ -473,7 +473,7 @@ test('Pages of a public feature show management links to signed-in users only', 
 });
 
 test('Shared C# files keep a leading byte order mark at the start', () => {
-  const updated = preserveBom((source) => `using A;\n${source}`)('\uFEFFusing B;\n');
+  const updated = preserveSourceFormat((source) => `using A;\n${source}`)('\uFEFFusing B;\n');
   assert.equal(updated, '\uFEFFusing A;\nusing B;\n');
 
   const updates = planBackendRegistryUpdates(makeConfig({ presentation: 'minimal-api' }));

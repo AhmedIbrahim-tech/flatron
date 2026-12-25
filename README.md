@@ -105,6 +105,16 @@ npx flatron --help
 
 ---
 
+## Adding Modules to Older Projects
+
+Projects created with 1.1.0 can run `flatron create module auth --yes --migration` without `--force`.
+
+- Flatron repairs known 1.1.0 defects in the generated files and prints every file it repairs.
+- Sign-in is merged into the pages, layouts, and permission list you already have. Your edits, features, and data stay.
+- If a page no longer looks like the generated one, nothing is written. The message lists the change to make by hand; make it and run the command again.
+- Add `--dry-run` to see the repairs and conflicts first.
+- Dapper-only projects cannot use authentication because Identity requires EF Core.
+
 ## Secrets in Generated Projects
 
 Generated settings contain no passwords or signing keys.

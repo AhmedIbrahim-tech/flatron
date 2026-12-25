@@ -25,6 +25,13 @@ export function planProtectedAuditEndpoints(config) {
   });
 }
 
+function addAuditUserFields(source) {
+  return ['CreatedByUserId', 'UpdatedByUserId', 'DeletedByUserId'].reduce(
+    (text, name) => upsertTypeMember(text, 'BaseEntity', `    public Guid? ${name} { get; set; }`),
+    source,
+  );
+}
+
 export async function resolveBaseEntityUpgrade(config) {
   const paths = modulePaths(config.manifest);
   const relative = paths.domain('Common', 'BaseEntity.cs');
@@ -55,11 +62,12 @@ export async function resolveBaseEntityUpgrade(config) {
   }
 
   try {
-    let next = existing;
-    next = upsertTypeMember(next, 'BaseEntity', '    public Guid? CreatedByUserId { get; set; }');
-    next = upsertTypeMember(next, 'BaseEntity', '    public Guid? UpdatedByUserId { get; set; }');
-    next = upsertTypeMember(next, 'BaseEntity', '    public Guid? DeletedByUserId { get; set; }');
-    files.push({ relativePath: relative, contents: next, writeMode: 'replace' });
+    files.push({
+      relativePath: relative,
+      contents: addAuditUserFields(existing),
+      merge: addAuditUserFields,
+      writeMode: 'replace',
+    });
   } catch {
     notes.push(
       'BaseEntity is not a recognizable class; emitting interceptor-only audit.',
